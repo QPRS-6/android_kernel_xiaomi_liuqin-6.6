@@ -346,6 +346,34 @@ liuqin 的 overlay dts 只要在开头 `#include "liuqin-legacy-bindings.h"` 就
 | `kernel/panic.c` + `init/main.c` + `arch/arm64/kernel/setup.c` | 启动进度/错误码画到 ABL splash 显存（`0xb8000000`，20.7 MB） | 这台机器没有可用串口；ramoops 每次重启被 DDR 初始化冲掉；`/dev/mem` 被封；pstore/blk 依赖 UFS 太晚 | 内核能正常启动、adb 可用后全部删除 |
 | `kernel/panic.c` + `CONFIG_PANIC_TIMEOUT=0` | panic 后不重启并画红条 | 便于肉眼读取崩溃点 | 同上 |
 
+### 5.10 厂商设备树命名 vs 6.6 上游驱动名（SM8450 = "waipio"）
+
+厂商 DT 全部使用 `qcom,waipio-*` 命名，6.6 上游把同一颗芯片叫 `sm8450`。
+两者**不是别名**，of_match 表里少一个就整条链起不来：
+
+| DT compatible | 需要的配置 | 漏了会怎样 |
+| --- | --- | --- |
+| `qcom,waipio-gcc` / `qcom,waipio-*-cc` | `CONFIG_SM_GCC_WAIPIO` 等 | 时钟全无 |
+| `qcom,waipio-pinctrl` | `CONFIG_PINCTRL_WAIPIO` | GPIO 全无 |
+| `qcom,waipio-<noc>_noc`、`qcom,waipio-clk_virt`、`qcom,waipio-mc_virt` | `CONFIG_INTERCONNECT_QCOM_WAIPIO` | **所有投互连票的外设永久 -EPROBE_DEFER**（i2c、ufshcd、USB PHY、显示…），表现为一长串 `deferred probe pending` |
+
+`CONFIG_INTERCONNECT_QCOM_SM8450` 对厂商 DT 无效，两个都要开。
+
+### interconnect：从属 bcm voter 降级为可选
+
+`drivers/interconnect/qcom/icc-rpmh.c`，`qcom_icc_rpmh_probe()`。
+
+厂商 DT 里 `mc_virt` / `mmss_noc` / `cam_noc` 等的 `qcom,bcm-voters` 是
+`<&apps_bcm_voter &disp_bcm_voter>`。`disp_bcm_voter` 是 `rsc@af20000`
+（display RSC）的子节点，5.10 由 techpack 的 `sde_rsc` 负责 populate，
+6.6 没有这个驱动 → 子节点永不创建 → 这些 NoC 全部 -517。
+
+补丁：第一个 voter（hlos）仍然必需，其余拿不到就置 NULL 继续。
+`qcom_icc_bcm_voter_add()` / `_commit()` 都对 NULL 安全，代价只是
+display BCM 不再收到带宽投票（bootloader 留下的配置仍然有效）。
+
+回收条件：等 display RSC 有驱动（或 DT 把 `bcm_voter` 挪到 `/soc` 下）后恢复严格检查。
+
 进度标记的读法：splash 区按 1.73 MB 切成 16 条带，前 9 条是"位图"
 （1、2、4、…、256），`liuqin_fb_paint_bits()` 用来显示解析出的数值，
 最后一条是"已 panic"的红色。
