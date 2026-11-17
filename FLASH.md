@@ -55,12 +55,38 @@ fastboot reboot
 
 ## 回滚
 
+设备是 **A/B（`slot-count:2`，当前 `slot:a`）**，`fastboot flash boot` 默认写当前槽，
+所以回滚就是重刷原厂三分区：
+
 ```bash
-fastboot flash boot        <原厂 boot.img>
-fastboot flash dtbo        <原厂 dtbo.img>
-fastboot flash vbmeta      <原厂 vbmeta.img>
-fastboot flash vendor_dlkm <原厂 vendor_dlkm.img>
+cd ../incoming/liuqin
+fastboot flash boot        boot.img
+fastboot flash vendor_boot vendor_boot.img
+fastboot flash dtbo        dtbo.img
+fastboot reboot
 ```
+
+### 卡在 fastboot（ABL 不肯启动）的自救顺序
+
+1. `fastboot --set-active=a` —— 把当前槽重新标成 bootable + 重试次数复位
+   （A/B 的槽状态存在 `misc` 的 `bootloader_control` 里，连续启动失败会被拉黑）
+2. `fastboot erase misc` —— 清 BCB（只清这块，**绝不碰 `metadata`**，那里有加密 key）
+3. `fastboot oem poweroff` 后长按电源 10 秒彻底断电，再单按电源
+4. 以上都不行再重刷原厂三分区
+
+判断在哪个模式：`fastboot getvar is-userspace`
+→ `no` = 真 bootloader（ABL 阶段就拒绝了镜像）
+→ `yes` = fastbootd（用户态，说明内核起来了、init 挂了）
+
+### 分区格式备忘（踩过的坑）
+
+| 位置 | 格式 | 说明 |
+| --- | --- | --- |
+| `vendor_boot` 的 dtb 字段 | **裸 FDT 零填充拼接** | 原厂 14 个 dtb、共 6443739 字节，后一个紧接着前一个，没有任何对齐填充。喂 TOC 镜像（`d7b7ab1e`）→ ABL 直接停在 fastboot |
+| `dtbo` 分区 | **TOC 镜像**（`mkdtboimg create`，magic `d7b7ab1e`） | 原厂 44 条；空 dtbo（0 条）也会让 ABL 停在 fastboot |
+| `boot` 分区 | 标准 boot header v4 | kernel + 原厂 ramdisk，cmdline 为空 |
+
+用 `tools/liuqin/walk_dtb_section.py` 可以核对拼出来的 dtb 段是否和原厂同样的排布。
 
 ## 已知限制
 
