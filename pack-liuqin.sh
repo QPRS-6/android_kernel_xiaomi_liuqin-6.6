@@ -66,11 +66,20 @@ python3 "${TOOLS}/mkbootimg.py" \
 
 ################################################################################
 ## dtbo.img
-if [ -f "${DIST_DIR}/dtbo.img" ]; then
+#
+# The dtbo overlay is applied on top of the platform DTB that lives in
+# vendor_boot, so the two must come from the same source. We take the platform
+# dtb from ${STOCK_DIR}/vendor_boot.img, therefore the dtbo must come from the
+# same place. Set DTBO_FROM_SOURCE=1 to ship a dtbo built from our devicetree
+# instead (only when you also rebuild the platform dtb).
+if [ "${DTBO_FROM_SOURCE:-0}" != 1 ] && [ -f "${STOCK_DIR}/dtbo.img" ]; then
+	msg "using ${STOCK_DIR}/dtbo.img (must pair with that vendor_boot's dtb)"
+	cp -f "${STOCK_DIR}/dtbo.img" "${DIST_DIR}/dtbo.img"
+elif [ -f "${DIST_DIR}/dtbo.img" ]; then
 	msg "keeping the dtbo.img built from source"
 elif [ -f "${STOCK_DIR}/dtbo.img" ]; then
-	msg "using the stock dtbo.img (vendor modules expect the 5.10 devicetree)"
-	cp "${STOCK_DIR}/dtbo.img" "${DIST_DIR}/dtbo.img"
+	cp -f "${STOCK_DIR}/dtbo.img" "${DIST_DIR}/dtbo.img"
+	msg "using ${STOCK_DIR}/dtbo.img"
 else
 	msg "warning: no dtbo.img available"
 fi
