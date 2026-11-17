@@ -49,7 +49,7 @@ build_display() {
 	# driver's private include dir in 6.6
 	"${KMAKE[@]}" M="${QCOM}/display-drivers" \
 		DISPLAY_ROOT="${QCOM}/display-drivers" \
-		KCFLAGS="-Wno-error -I${KERNEL_DIR}/drivers/clk/qcom" \
+		KCFLAGS="-Wno-error -I${KERNEL_DIR}/drivers/clk/qcom -I${KERNEL_DIR}/include/linux" \
 		KBUILD_EXTRA_SYMBOLS="${QCOM}/mmrm-driver/Module.symvers"
 }
 
