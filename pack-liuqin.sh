@@ -119,6 +119,12 @@ if [ -f "${DIST_DIR}/vendor_ramdisk.lz4" ]; then
 		VB_BOOTCONFIG="${WORK_DIR}/vendor_boot/bootconfig.permissive"
 		VB_CMDLINE="${VB_CMDLINE} androidboot.selinux=permissive enforcing=0"
 	fi
+	# DIAG=1: rule out pointer auth / BTI / KASLR problems and keep every
+	# message, for the first bring-up boots.
+	if [ "${DIAG:-0}" = 1 ]; then
+		msg "diag: arm64.nopauth nokaslr ignore_loglevel"
+		VB_CMDLINE="${VB_CMDLINE} arm64.nopauth arm64.nobti nokaslr ignore_loglevel"
+	fi
 	python3 "${TOOLS}/mkbootimg.py" \
 		--header_version 4 \
 		--pagesize "${VB_PAGESIZE:-0x00001000}" \

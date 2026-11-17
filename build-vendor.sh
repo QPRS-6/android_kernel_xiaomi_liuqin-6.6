@@ -135,42 +135,13 @@ build_vendor_ramdisk() {
 		staged=$((staged + 1))
 	}
 
-	# 1. the modules the platform needs (modules.list.msm.waipio) plus their
-	#    dependency closure, so that first-stage mount can work
-	local list="${KERNEL_DIR}/modules.list.msm.waipio"
-	local full
-	full=$(mktemp -d)
-	mkdir -p "${full}/lib/modules/${KVER}"
-	find "${OUT_DIR}" -name '*.ko' -exec cp -n -t "${full}/lib/modules/${KVER}/" {} +
-	depmod -b "${full}" "${KVER}" 2>/dev/null || true
-	if [ -f "${full}/lib/modules/${KVER}/modules.dep" ] && [ -f "${list}" ]; then
-		local want
-		want=$(mktemp)
-		cp "${list}" "${want}"
-		local changed=1
-		while [ "${changed}" = 1 ]; do
-			changed=0
-			while IFS= read -r line; do
-				local base
-				base=$(basename "${line%%:*}")
-				grep -qxF "${base}" "${want}" || continue
-				local dep
-				for dep in ${line#*:}; do
-					local dbase
-					dbase=$(basename "${dep}")
-					if ! grep -qxF "${dbase}" "${want}"; then
-						echo "${dbase}" >> "${want}"
-						changed=1
-					fi
-				done
-			done < "${full}/lib/modules/${KVER}/modules.dep"
-		done
-		while IFS= read -r name; do
-			add_module "$(find "${full}/lib/modules/${KVER}" -name "${name}" -print -quit)"
-		done < <(sort -u "${want}")
-		rm -f "${want}"
-	fi
-	rm -rf "${full}"
+	# 1. every module our kernel built. The vendor kernel keeps its drivers as
+	#    modules too (the stock vintage ramdisk carries 352 of them), and a
+	#    missing one (arm-smmu, qcom_scm, qcom_smem...) breaks first stage mount,
+	#    so ship the whole set and let depmod order the dependencies.
+	while IFS= read -r -d '' ko; do
+		add_module "${ko}"
+	done < <(find "${OUT_DIR}" -name '*.ko' -print0 2>/dev/null)
 
 	# 2. the vendor modules (display/GPU, audio/camera/wlan once ported)
 	while IFS= read -r -d '' ko; do
