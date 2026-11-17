@@ -1064,12 +1064,20 @@ static void __init liuqin_mark(unsigned int stage)
 	/* reference line: full width, so "did we get here at all" is obvious */
 	liuqin_fb_fill(p, LIUQIN_FB_REF_ROW, 6, 0, LIUQIN_FB_WIDTH, 0x00ffffff);
 
-	/* four squares, left to right = bit 8, 4, 2, 1 */
+	/*
+	 * A white plate with four blocks on it. Red = 1, black = 0: the contrast
+	 * survives both the photo's colour cast and LCD moire, unlike the first
+	 * version where "off" blocks were black on the dark splash and vanished.
+	 */
+	liuqin_fb_fill(p, LIUQIN_FB_BAR_TOP, LIUQIN_FB_BAR_ROWS,
+		       0, LIUQIN_FB_WIDTH, 0x00ffffff);
+
 	for (i = 0; i < 4; i++) {
 		bool on = stage & (1u << (3 - i));
 
-		liuqin_fb_fill(p, LIUQIN_FB_BAR_TOP, LIUQIN_FB_BAR_ROWS,
-			       100 + i * 500, 400, on ? 0x00ffffff : 0x00000000);
+		liuqin_fb_fill(p, LIUQIN_FB_BAR_TOP + 30, LIUQIN_FB_BAR_ROWS - 60,
+			       150 + i * 650, 500,
+			       on ? 0x00ff0000 : 0x00000000);
 	}
 
 	dcache_clean_poc((unsigned long)p, (unsigned long)p + size);
