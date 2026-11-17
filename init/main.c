@@ -1048,14 +1048,19 @@ void liuqin_fb_paint(unsigned int panic)
 	for (chunk = 0; chunk < LIUQIN_CHUNKS; chunk++) {
 		u32 color = 0x00000000;
 		u32 *p = base + chunk * LIUQIN_CHUNK_WORDS;
+		/* Leave the tail of every chunk black so that adjacent reached
+		 * chunks show up as separate countable bars. */
+		unsigned int bar = LIUQIN_CHUNK_WORDS * 6 / 10;
 
 		if (chunk < liuqin_fb_stage)
 			color = 0x00ffffff;	/* white: stage reached */
 		if (panic && chunk == LIUQIN_CHUNKS - 1)
 			color = 0x00ff0000;	/* red: panic happened */
 
-		for (i = 0; i < LIUQIN_CHUNK_WORDS; i++)
+		for (i = 0; i < bar; i++)
 			p[i] = color;
+		for (; i < LIUQIN_CHUNK_WORDS; i++)
+			p[i] = 0x00000000;
 	}
 
 	dcache_clean_poc((unsigned long)base,
@@ -1560,6 +1565,7 @@ static void __init do_pre_smp_initcalls(void)
 static int run_init_process(const char *init_filename)
 {
 	const char *const *p;
+	int ret;
 
 	argv_init[0] = init_filename;
 	pr_info("Run %s as init process\n", init_filename);
@@ -1569,7 +1575,17 @@ static int run_init_process(const char *init_filename)
 	pr_debug("  with environment:\n");
 	for (p = envp_init; *p; p++)
 		pr_debug("    %s\n", *p);
-	return kernel_execve(init_filename, argv_init, envp_init);
+
+	/*
+	 * 11 bands means we are inside the exec attempt; kernel_execve() only
+	 * returns on failure, in which case 12 bands show up. So 11 bands at the
+	 * panic means userspace init really started (and died), 12 means the
+	 * binary could not be executed at all.
+	 */
+	liuqin_mark(11);
+	ret = kernel_execve(init_filename, argv_init, envp_init);
+	liuqin_mark(12);
+	return ret;
 }
 
 static int try_to_run_init_process(const char *init_filename)
