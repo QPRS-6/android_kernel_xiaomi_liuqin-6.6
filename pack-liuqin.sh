@@ -103,7 +103,17 @@ if [ -f "${DIST_DIR}/vendor_ramdisk.lz4" ]; then
 	# previous one ends). The dtbo partition, by contrast, uses the mkdtboimg
 	# table-of-contents format - feeding a TOC image to the vendor_boot dtb
 	# section makes ABL skip the boot and sit in fastboot.
-	if [ "${SELF_DT:-0}" = 1 ]; then
+	if [ -n "${PLATFORM_DTB:-}" ]; then
+		# A pre-patched platform devicetree (see tools/liuqin/patch_platform_dtb.py).
+		# The ABL applies the stock overlay on top of it, so all the labels the
+		# overlay needs must still be there - the tool verifies that.
+		msg "dtb section: ${PLATFORM_DTB}"
+		[ -f "${PLATFORM_DTB}" ] || die "${PLATFORM_DTB} not found"
+		rm -f "${WORK_DIR}/dtb.self.img"
+		cat "${PLATFORM_DTB}" > "${WORK_DIR}/dtb.self.img"
+		VB_DTB="${WORK_DIR}/dtb.self.img"
+		VB_OUT="${DIST_DIR}/vendor_boot.selfdt.img"
+	elif [ "${SELF_DT:-0}" = 1 ]; then
 		msg "dtb section: our own devicetree (capep + cape + cape-family, plain concat)"
 		rm -f "${WORK_DIR}/dtb.self.img"
 		cat "${DIST_DIR}/capep.dtb" "${DIST_DIR}/cape.dtb" \
