@@ -61,16 +61,15 @@ struct liuqin_board_slot {
 
 static struct liuqin_board_slot liuqin_board[] = {
 	{ "msm-dwc3" },		/* USB controller */
-	{ "^a600000.ssusb:" },	/* dwc3's own messages, not deferred-probe lines */
+	{ "^a600000.ssusb:" },	/* dwc3's own messages */
 	{ "^88e3000.hsphy:" },	/* USB2 PHY's own messages */
-	{ "liuqin: eusb2" },	/* our eusb2 PHY diagnostics */
+	{ "liuqin: eusb2" },	/* our eusb2 PHY step markers */
 	{ "liuqin: repeater" },	/* i2c redriver diagnostics */
+	{ "liuqin: mod" },	/* interesting module init results */
 	{ "liuqin: rpmh" },	/* RPMh clock provider */
 	{ "UDC" },		/* gadget registered */
 	{ "ufshcd" },
 	{ "liuqin: voter" },	/* interconnect degradation */
-	{ "msm_drm" },		/* display */
-	{ "kgsl" },		/* GPU */
 	{ "^88e8000.ssphy:" },	/* USB3/DP PHY's own messages */
 	{ "deferred probe" },
 	{ "probe of" },		/* last failing probe */
@@ -318,6 +317,13 @@ void liuqin_fb_stash_module(const char *name)
 		liuqin_module_name[i] = (name[i] >= 0x20 && name[i] < 0x7f) ?
 					name[i] : ' ';
 	liuqin_module_name[i] = '\0';
+}
+
+/* Name of the module most recently handed to the loader. Used by the failure
+ * print in kernel/module/main.c, where the real name is already freed. */
+const char *liuqin_fb_module_name(void)
+{
+	return liuqin_module_name;
 }
 
 void liuqin_fb_note_module(const char *name, int err)

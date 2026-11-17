@@ -2596,8 +2596,14 @@ static noinline int do_init_module(struct module *mod)
 		 * such a module, so leaving it idle is safe enough for bring-up;
 		 * revert once the port is done.
 		 */
-		pr_warn("liuqin: %s init failed (%d), ignoring\n", mod->name, ret);
+		pr_warn("liuqin: mod %s init failed (%d), ignoring\n", mod->name, ret);
 		ret = 0;
+	} else if (strstr(mod->name, "eusb2") || strstr(mod->name, "repeater") ||
+		   strstr(mod->name, "dwc3")) {
+		/* LIUQIN bring-up: those three decide whether USB comes up, and a
+		 * module that was never loaded looks exactly like one whose probe
+		 * deferred, which wasted a lot of time. */
+		pr_err("liuqin: mod %s init ok\n", mod->name);
 	}
 	if (ret > 0) {
 		pr_warn("%s: '%s'->init suspiciously returned %d, it should "
@@ -3255,8 +3261,18 @@ static int init_module_from_file(struct file *f, const char __user * uargs, int 
 		extern void liuqin_fb_note_module(const char *name, int err);
 		int err = load_module(&info, uargs, flags);
 
-		if (err < 0)
+		/*
+		 * LIUQIN bring-up: a module that fails to load prints nothing at
+		 * all, which looks exactly like one whose probe deferred. Name
+		 * it and the errno on the panel.
+		 */
+		if (err < 0) {
+			extern const char *liuqin_fb_module_name(void);
+
+			pr_err("liuqin: mod load failed (%d): %s\n", err,
+			       liuqin_fb_module_name());
 			liuqin_fb_note_module(NULL, err);
+		}
 		return err;
 	}
 }
