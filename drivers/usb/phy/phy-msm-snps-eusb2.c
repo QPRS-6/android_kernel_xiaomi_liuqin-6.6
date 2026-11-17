@@ -989,7 +989,7 @@ static int msm_eusb2_phy_probe(struct platform_device *pdev)
 	int ret = 0;
 	struct usb_repeater *ur = NULL;
 
-	dev_info(dev, "liuqin: eusb2 phy probe\n");
+	dev_err(dev, "liuqin: eusb2 step 1 (entry)\n");
 
 	phy = devm_kzalloc(dev, sizeof(*phy), GFP_KERNEL);
 	if (!phy) {
@@ -1011,6 +1011,8 @@ static int msm_eusb2_phy_probe(struct platform_device *pdev)
 		ur = NULL;
 	}
 
+	dev_err(dev, "liuqin: eusb2 step 2 (repeater %s)\n", ur ? "ok" : "absent");
+
 	res = platform_get_resource_byname(pdev, IORESOURCE_MEM,
 						"eusb2_phy_base");
 	if (!res) {
@@ -1025,6 +1027,8 @@ static int msm_eusb2_phy_probe(struct platform_device *pdev)
 		ret = -ENODEV;
 		goto err_ret;
 	}
+
+	dev_err(dev, "liuqin: eusb2 step 3 (base ok)\n");
 
 	res = platform_get_resource_byname(pdev, IORESOURCE_MEM, "eud_enable_reg");
 	if (res) {
@@ -1051,6 +1055,8 @@ static int msm_eusb2_phy_probe(struct platform_device *pdev)
 		goto err_ret;
 	}
 
+	dev_err(dev, "liuqin: eusb2 step 4 (eud regs ok)\n");
+
 	phy->ref_clk_src = devm_clk_get(dev, "ref_clk_src");
 	if (IS_ERR(phy->ref_clk_src)) {
 		dev_err(dev, "clk get failed for ref_clk_src\n");
@@ -1058,12 +1064,16 @@ static int msm_eusb2_phy_probe(struct platform_device *pdev)
 		goto err_ret;
 	}
 
+	dev_err(dev, "liuqin: eusb2 step 5 (ref_clk_src ok)\n");
+
 	phy->ref_clk = devm_clk_get_optional(dev, "ref_clk");
 	if (IS_ERR(phy->ref_clk)) {
 		dev_err(dev, "clk get failed for ref_clk\n");
 		ret = PTR_ERR(phy->ref_clk);
 		goto err_ret;
 	}
+
+	dev_err(dev, "liuqin: eusb2 step 6 (ref_clk ok)\n");
 
 	phy->phy_reset = devm_reset_control_get(dev, "phy_reset");
 	if (IS_ERR(phy->phy_reset)) {
@@ -1079,12 +1089,16 @@ static int msm_eusb2_phy_probe(struct platform_device *pdev)
 		goto err_ret;
 	}
 
+	dev_err(dev, "liuqin: eusb2 step 7 (reset ok)\n");
+
 	phy->vdd = devm_regulator_get(dev, "vdd");
 	if (IS_ERR(phy->vdd)) {
 		dev_err(dev, "unable to get vdd supply\n");
 		ret = PTR_ERR(phy->vdd);
 		goto err_ret;
 	}
+
+	dev_err(dev, "liuqin: eusb2 step 8 (vdd ok)\n");
 
 	phy->vdda12 = devm_regulator_get(dev, "vdda12");
 	if (IS_ERR(phy->vdda12)) {
@@ -1155,6 +1169,8 @@ static int msm_eusb2_phy_probe(struct platform_device *pdev)
 		msm_eusb2_phy_clocks(phy, true);
 		msm_eusb2_repeater_reset_and_init(phy);
 	}
+
+	dev_err(dev, "liuqin: eusb2 step 9 (vdda12 ok)\n");
 
 	/* Placed at the end to ensure the probe is complete */
 	ret = usb_add_phy_dev(&phy->phy);

@@ -61,17 +61,17 @@ struct liuqin_board_slot {
 
 static struct liuqin_board_slot liuqin_board[] = {
 	{ "msm-dwc3" },		/* USB controller */
-	{ "a600000.ssusb:" },
-	{ "88e3000.hsphy:" },	/* USB2 PHY, its own messages only */
+	{ "^a600000.ssusb:" },	/* dwc3's own messages, not deferred-probe lines */
+	{ "^88e3000.hsphy:" },	/* USB2 PHY's own messages */
 	{ "liuqin: eusb2" },	/* our eusb2 PHY diagnostics */
 	{ "liuqin: repeater" },	/* i2c redriver diagnostics */
+	{ "liuqin: rpmh" },	/* RPMh clock provider */
 	{ "UDC" },		/* gadget registered */
 	{ "ufshcd" },
 	{ "liuqin: voter" },	/* interconnect degradation */
-	{ "interconnect" },
 	{ "msm_drm" },		/* display */
 	{ "kgsl" },		/* GPU */
-	{ "88e8000.ssphy:" },	/* USB3/DP PHY */
+	{ "^88e8000.ssphy:" },	/* USB3/DP PHY's own messages */
 	{ "deferred probe" },
 	{ "probe of" },		/* last failing probe */
 };
@@ -83,8 +83,21 @@ static void liuqin_board_note(const char *line)
 	unsigned int i;
 
 	for (i = 0; i < LIUQIN_BOARD_SLOTS; i++) {
-		if (!strstr(line, liuqin_board[i].key))
+		const char *key = liuqin_board[i].key;
+
+		/*
+		 * A key starting with '^' must match at the beginning of the
+		 * line. The deferred-probe summary repeats the device name
+		 * ("platform 88e3000.hsphy: deferred probe pending"), so a plain
+		 * substring key would overwrite the device's own error with it.
+		 */
+		if (key[0] == '^') {
+			if (strncmp(line, key + 1, strlen(key + 1)))
+				continue;
+		} else if (!strstr(line, key)) {
 			continue;
+		}
+
 		strscpy(liuqin_board[i].line, line, LIUQIN_TXT_COLS + 1);
 		return;
 	}

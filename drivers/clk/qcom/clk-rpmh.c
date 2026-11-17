@@ -1000,6 +1000,9 @@ static int clk_rpmh_probe(struct platform_device *pdev)
 	}
 
 	dev_dbg(&pdev->dev, "Registered RPMh clocks\n");
+	/* LIUQIN bring-up: prove the provider bound; consumers of ref_clk_src
+	 * (eUSB2 PHY, ufshcd, the NoCs) defer silently without it. */
+	dev_err(&pdev->dev, "liuqin: rpmh clk ready\n");
 
 	return 0;
 }
