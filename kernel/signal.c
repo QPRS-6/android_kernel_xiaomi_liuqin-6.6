@@ -1890,6 +1890,17 @@ int force_sig_seccomp(int syscall, int reason, bool force_coredump)
 {
 	struct kernel_siginfo info;
 
+	/*
+	 * LIUQIN bring-up: show which syscall seccomp killed, as nine bits
+	 * (1,2,4,...,256) on the bootloader splash buffer. This is the common
+	 * exit of both SECCOMP_RET_TRAP and SECCOMP_RET_KILL.
+	 */
+	{
+		extern void liuqin_fb_paint_bits(unsigned int value);
+
+		liuqin_fb_paint_bits((unsigned int)syscall);
+	}
+
 	clear_siginfo(&info);
 	info.si_signo = SIGSYS;
 	info.si_code = SYS_SECCOMP;
