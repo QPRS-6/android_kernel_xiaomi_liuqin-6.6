@@ -1,0 +1,132 @@
+// SPDX-License-Identifier: GPL-2.0
+/*
+ * Liuqin bring-up: render the tail of the kernel log onto the bootloader's
+ * splash framebuffer.
+ *
+ * This device offers no usable log channel: the DDR is reinitialised on every
+ * boot (so ramoops never survives), /dev/mem is blocked, ramoops files are
+ * never exposed by the vendor kernel, pstore/blk needs UFS which comes up far
+ * too late, and the framebuffer console only appears if SimpleDRM manages to
+ * bind. Painting text ourselves through the linear mapping always works, so a
+ * panic shows its own log on the panel and can simply be photographed.
+ */
+#include <linux/font.h>
+#include <linux/init.h>
+#include <linux/kmsg_dump.h>
+#include <linux/mm.h>
+#include <linux/string.h>
+#include <linux/types.h>
+#include <asm/cacheflush.h>
+#include <asm/memory.h>
+
+#define LIUQIN_FB_PHYS		0xb8000000UL
+#define LIUQIN_FB_STRIDE	11520		/* 2880 px * 4, u32 units below */
+#define LIUQIN_TXT_COLS		178
+#define LIUQIN_TXT_LINES	44
+#define LIUQIN_TXT_SCALE	2
+
+static char liuqin_lines[LIUQIN_TXT_LINES][LIUQIN_TXT_COLS + 1];
+static int liuqin_head;
+static int liuqin_count;
+
+static void liuqin_push_line(const char *text, int len)
+{
+	char *dst = liuqin_lines[liuqin_head];
+	int i;
+
+	if (len > LIUQIN_TXT_COLS)
+		len = LIUQIN_TXT_COLS;
+
+	for (i = 0; i < len; i++)
+		dst[i] = (text[i] >= 0x20 && text[i] < 0x7f) ? text[i] : ' ';
+	dst[len] = '\0';
+
+	liuqin_head = (liuqin_head + 1) % LIUQIN_TXT_LINES;
+	if (liuqin_count < LIUQIN_TXT_LINES)
+		liuqin_count++;
+}
+
+static void liuqin_draw_char(u32 *fb, const struct font_desc *font,
+			     int x, int y, unsigned char c)
+{
+	const u8 *glyph = font->data + c * font->height;
+	int row, col;
+
+	for (row = 0; row < font->height; row++) {
+		u8 bits = glyph[row];
+		u32 *line = fb + (y + row * LIUQIN_TXT_SCALE) *
+			    (LIUQIN_FB_STRIDE / 4);
+
+		for (col = 0; col < font->width; col++) {
+			u32 color = (bits & (0x80 >> col)) ?
+				    0x00ffffff : 0x00000000;
+			u32 *p = line + x + col * LIUQIN_TXT_SCALE;
+			int k;
+
+			for (k = 0; k < LIUQIN_TXT_SCALE; k++)
+				p[k] = color;
+		}
+	}
+}
+
+void liuqin_fb_dump_log(void)
+{
+	const struct font_desc *font = find_font("VGA8x16");
+	u32 *fb = (u32 *)phys_to_virt(LIUQIN_FB_PHYS);
+	int line, col, first, height;
+
+	if (!font || !fb)
+		return;
+
+	height = LIUQIN_TXT_LINES * font->height * LIUQIN_TXT_SCALE;
+
+	/* Clear the text area. */
+	for (line = 0; line < height; line++)
+		memset(fb + line * (LIUQIN_FB_STRIDE / 4), 0,
+		       2880 * 4);
+
+	first = liuqin_head - liuqin_count;
+	if (first < 0)
+		first += LIUQIN_TXT_LINES;
+
+	for (line = 0; line < liuqin_count; line++) {
+		const char *s = liuqin_lines[(first + line) % LIUQIN_TXT_LINES];
+
+		for (col = 0; s[col] && col < LIUQIN_TXT_COLS; col++)
+			liuqin_draw_char(fb, font,
+					 col * font->width * LIUQIN_TXT_SCALE,
+					 line * font->height * LIUQIN_TXT_SCALE,
+					 s[col]);
+	}
+
+	dcache_clean_poc((unsigned long)fb,
+			 (unsigned long)fb + (unsigned long)height * LIUQIN_FB_STRIDE);
+}
+
+static struct kmsg_dumper liuqin_dumper;
+
+static void liuqin_kmsg_dump(struct kmsg_dumper *dumper,
+			     enum kmsg_dump_reason reason)
+{
+	struct kmsg_dump_iter iter;
+	char buf[LIUQIN_TXT_COLS + 1];
+	size_t len;
+
+	kmsg_dump_rewind(&iter);
+	liuqin_head = 0;
+	liuqin_count = 0;
+
+	while (kmsg_dump_get_line(&iter, true, buf, sizeof(buf) - 1, &len))
+		liuqin_push_line(buf, (int)len);
+
+	liuqin_fb_dump_log();
+}
+
+static int __init liuqin_fbtext_init(void)
+{
+	liuqin_dumper.dump = liuqin_kmsg_dump;
+	liuqin_dumper.max_reason = KMSG_DUMP_OOPS;
+
+	return kmsg_dump_register(&liuqin_dumper);
+}
+late_initcall(liuqin_fbtext_init);
