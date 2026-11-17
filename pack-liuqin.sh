@@ -97,17 +97,17 @@ if [ -f "${DIST_DIR}/vendor_ramdisk.lz4" ]; then
 	msg "repacking vendor_boot.img with our modules"
 	rm -rf "${WORK_DIR}/vendor_boot"
 	# SELF_DT=1 replaces the stock dtb section with the platform devicetree we
-	# build ourselves. The bootloader expects a DTBO-style image with a table of
-	# contents (it matches the entries by qcom,msm-id/qcom,board-id); a plain
-	# concatenation of dtbs is accepted but only the first FDT is ever used, so
-	# build a real image and keep capep first.
+	# build ourselves. The bootloader expects the platform devicetrees as a
+	# plain concatenation of FDT blobs with *no* padding between them (the stock
+	# section is 14 such blobs, 6443739 bytes, each starting right where the
+	# previous one ends). The dtbo partition, by contrast, uses the mkdtboimg
+	# table-of-contents format - feeding a TOC image to the vendor_boot dtb
+	# section makes ABL skip the boot and sit in fastboot.
 	if [ "${SELF_DT:-0}" = 1 ]; then
-		msg "dtb section: our own devicetree (capep + cape + cape-family)"
+		msg "dtb section: our own devicetree (capep + cape + cape-family, plain concat)"
 		rm -f "${WORK_DIR}/dtb.self.img"
-		python3 "${TOOLS}/mkdtboimg.py" create "${WORK_DIR}/dtb.self.img" \
-			--page_size=4096 \
-			"${DIST_DIR}/capep.dtb" "${DIST_DIR}/cape.dtb" \
-			"${DIST_DIR}/cape-family.dtb"
+		cat "${DIST_DIR}/capep.dtb" "${DIST_DIR}/cape.dtb" \
+			"${DIST_DIR}/cape-family.dtb" > "${WORK_DIR}/dtb.self.img"
 		VB_DTB="${WORK_DIR}/dtb.self.img"
 		VB_OUT="${DIST_DIR}/vendor_boot.selfdt.img"
 	else
