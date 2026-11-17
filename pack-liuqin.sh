@@ -46,11 +46,18 @@ BOOT_ARGS=$(python3 "${TOOLS}/unpack_bootimg.py" \
 	--format mkbootimg)
 [ -f "${WORK_DIR}/boot/ramdisk" ] || die "stock ramdisk not extracted"
 
-# reuse every stock argument, but plug in our kernel
-BOOT_ARGS=$(printf '%s' "${BOOT_ARGS}" | sed -e 's|--kernel [^ ]*|--kernel '"${IMAGE}"'|')
-msg "repacking boot.img"
-# shellcheck disable=SC2086
-python3 "${TOOLS}/mkbootimg.py" ${BOOT_ARGS} \
+# unpack_bootimg prints the arguments needed to rebuild the image; reuse the
+# version fields and build the rest ourselves (the stock cmdline is empty and
+# quoting its empty value through the shell is fragile)
+OS_VERSION=$(printf '%s' "${BOOT_ARGS}" | grep -o -- '--os_version [^ ]*' | awk '{print $2}')
+OS_PATCH=$(printf '%s' "${BOOT_ARGS}" | grep -o -- '--os_patch_level [^ ]*' | awk '{print $2}')
+msg "repacking boot.img (os_version ${OS_VERSION:-12.0.0}, patch ${OS_PATCH:-2025-09})"
+python3 "${TOOLS}/mkbootimg.py" \
+	--header_version 4 \
+	--os_version "${OS_VERSION:-12.0.0}" \
+	--os_patch_level "${OS_PATCH:-2025-09}" \
+	--cmdline "" \
+	--kernel "${IMAGE}" \
 	--ramdisk "${WORK_DIR}/boot/ramdisk" \
 	--output "${DIST_DIR}/boot.img"
 
