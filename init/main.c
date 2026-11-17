@@ -1500,6 +1500,8 @@ static void __init do_initcall_level(int level, char *command_line)
 {
 	initcall_entry_t *fn;
 
+	liuqin_mark(level + 1);	/* 1..8: initcall level reached */
+
 	parse_args(initcall_level_names[level],
 		   command_line, __start___param,
 		   __stop___param - __start___param,
@@ -1757,19 +1759,25 @@ static noinline void __init kernel_init_freeable(void)
 	lockup_detector_init();
 
 	smp_init();
-	liuqin_mark(12);	/* CPUs are up */
+	liuqin_mark(0);		/* CPUs are up; initcalls not started yet */
 	sched_init_smp();
 
 	workqueue_init_topology();
 	padata_init();
 	page_alloc_init_late();
 
+	liuqin_mark(0);		/* everything up to do_basic_setup is done */
+
 	do_basic_setup();
+
+	liuqin_mark(9);		/* all initcalls finished */
 
 	kunit_run_all_tests();
 
 	wait_for_initramfs();
 	console_on_rootfs();
+
+	liuqin_mark(10);	/* about to exec the userspace init */
 
 	/*
 	 * check if there is an early userspace init.  If yes, let it do all
