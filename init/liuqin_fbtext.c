@@ -77,6 +77,9 @@ static bool liuqin_is_noise(const char *line)
 		return true;
 	if (strstr(line, "pstore_blk:") || strstr(line, "UDC core:"))
 		return true;
+	if (!strncmp(line, "read descriptors", 16) ||
+	    !strncmp(line, "read strings", 12))
+		return true;
 	if (strstr(line, "thermal_check_panel") ||
 	    strstr(line, "screen_state_check"))
 		return true;
@@ -382,23 +385,6 @@ void liuqin_fb_dump_log(void)
 						 2 * font->height * LIUQIN_TXT_SCALE,
 						 liuqin_fault_info[col]);
 		}
-	}
-
-	/* init's failing syscalls, pinned to the bottom of the screen. */
-	first = liuqin_syscall_head - liuqin_syscall_count;
-	if (first < 0)
-		first += LIUQIN_SYSCALL_LINES;
-
-	for (line = 0; line < liuqin_syscall_count; line++) {
-		const char *s = liuqin_syscall_lines[(first + line) %
-						    LIUQIN_SYSCALL_LINES];
-		int row = LIUQIN_TXT_LINES - LIUQIN_SYSCALL_LINES + line;
-
-		for (col = 0; s[col] && col < LIUQIN_TXT_COLS; col++)
-			liuqin_draw_char(fb, font,
-					 col * font->width * LIUQIN_TXT_SCALE,
-					 row * font->height * LIUQIN_TXT_SCALE,
-					 s[col]);
 	}
 
 	dcache_clean_poc((unsigned long)fb,
