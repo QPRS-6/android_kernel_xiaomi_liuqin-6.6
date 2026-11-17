@@ -1005,6 +1005,44 @@ static int __init task_struct_vendor_size_setup(char *str)
 early_param("android_arch_task_struct_size", task_struct_vendor_size_setup);
 #endif
 
+/*
+ * LIUQIN bring-up markers. The bootloader keeps the panel scanning out its
+ * splash buffer at 0xb8000000, and that is the only log channel this device
+ * leaves us: ramoops never survives a reboot (the DDR is reinitialised), the
+ * vendor kernel cannot expose /sys/fs/pstore, /dev/mem is blocked, and
+ * pstore/blk needs UFS, which comes up far too late for an early panic.
+ * Painting the top of the framebuffer therefore turns the screen into a
+ * progress indicator. arch/arm64/kernel/setup.c paints red/yellow/green inside
+ * setup_arch(); from here on the colour names the initcall level being run.
+ */
+#define LIUQIN_FB_PHYS	0xb8000000UL
+#define LIUQIN_FB_SIZE	SZ_64K
+
+static const u32 liuqin_level_colors[] = {
+	0x00800000,	/* 0 pure     dark red */
+	0x00ff8000,	/* 1 core     orange */
+	0x0080ff00,	/* 2 postcore yellow-green */
+	0x00008000,	/* 3 arch     dark green */
+	0x000000ff,	/* 4 subsys   blue */
+	0x008000ff,	/* 5 fs       violet */
+	0x0000ffff,	/* 6 device   cyan */
+	0x00c0c0c0,	/* 7 late     grey */
+};
+
+static void __init liuqin_mark(u32 color)
+{
+	void __iomem *p = ioremap(LIUQIN_FB_PHYS, LIUQIN_FB_SIZE);
+	unsigned int i;
+
+	if (!p)
+		return;
+
+	for (i = 0; i < LIUQIN_FB_SIZE; i += 4)
+		writel(color, p + i);
+
+	iounmap(p);
+}
+
 asmlinkage __visible __init __no_sanitize_address __noreturn __no_stack_protector
 void start_kernel(void)
 {
@@ -1426,6 +1464,8 @@ static void __init do_initcall_level(int level, char *command_line)
 {
 	initcall_entry_t *fn;
 
+	liuqin_mark(liuqin_level_colors[level]);
+
 	parse_args(initcall_level_names[level],
 		   command_line, __start___param,
 		   __stop___param - __start___param,
@@ -1681,6 +1721,7 @@ static noinline void __init kernel_init_freeable(void)
 	lockup_detector_init();
 
 	smp_init();
+	liuqin_mark(0x00ff00ff);	/* magenta: CPUs are up */
 	sched_init_smp();
 
 	workqueue_init_topology();
