@@ -1314,28 +1314,25 @@ static int __seccomp_filter(int this_syscall, const struct seccomp_data *sd,
 	case SECCOMP_RET_KILL_THREAD:
 	case SECCOMP_RET_KILL_PROCESS:
 	default:
-		current->seccomp.mode = SECCOMP_MODE_DEAD;
-		seccomp_log(this_syscall, SIGSYS, action, true);
+		/*
+		 * LIUQIN bring-up: do not kill the process.
+		 *
+		 * The userspace seccomp policy on this device was written for the
+		 * 5.10 vendor kernel. A 6.6 kernel takes different code paths in
+		 * bionic/init and reaches syscalls the policy does not allow (the
+		 * first one here is ioprio_get), which turns into SIGSYS and then
+		 * "Attempted to kill init". Degrade the kill to ENOSYS so the
+		 * caller falls back to its compatibility path, exactly as if the
+		 * syscall did not exist. Revisit once the system boots.
+		 */
+		seccomp_log(this_syscall, 0, action, true);
 		{
-			/*
-			 * LIUQIN bring-up: show which syscall the filter killed with
-			 * nine bits (1,2,4,...,256) on the bootloader splash buffer.
-			 */
 			extern void liuqin_fb_paint_bits(unsigned int value);
 
 			liuqin_fb_paint_bits((unsigned int)this_syscall);
 		}
-		/* Dump core only if this is the last remaining thread. */
-		if (action != SECCOMP_RET_KILL_THREAD ||
-		    (atomic_read(&current->signal->live) == 1)) {
-			/* Show the original registers in the dump. */
-			syscall_rollback(current, current_pt_regs());
-			/* Trigger a coredump with SIGSYS */
-			force_sig_seccomp(this_syscall, data, true);
-		} else {
-			do_exit(SIGSYS);
-		}
-		return -1; /* skip the syscall go directly to signal handling */
+		syscall_set_return_value(current, current_pt_regs(), -ENOSYS, 0);
+		goto skip;
 	}
 
 	unreachable();

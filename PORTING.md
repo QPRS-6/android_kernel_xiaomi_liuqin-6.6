@@ -337,3 +337,16 @@ reg = <PM8350_ADC7_AMUX_THM1_100K_PU>;
 
 liuqin 的 overlay dts 只要在开头 `#include "liuqin-legacy-bindings.h"` 就能复用
 `xiaomi-sm8475-common.dtsi` 这套 5.10 风格的公共设备树。
+
+## Bring-up 期间的临时补丁（系统起来后要逐个回收）
+
+| 位置 | 内容 | 原因 | 回收条件 |
+| --- | --- | --- | --- |
+| `kernel/seccomp.c` | `SECCOMP_RET_KILL_*` 降级为 `-ENOSYS` | ROM 的 seccomp 策略是按 5.10 内核写的；6.6 上 init/bionic 会走到策略没允许的路径（目前抓到的是 `ioprio_get`），被 KILL → `SIGSYS` → `Attempted to kill init`。降级成 ENOSYS 等于"装作这个调用不存在"，bionic 会走兼容回退 | 用户态 seccomp 策略更新（或厂商提供 6.6 版本）后恢复 |
+| `kernel/panic.c` + `init/main.c` + `arch/arm64/kernel/setup.c` | 启动进度/错误码画到 ABL splash 显存（`0xb8000000`，20.7 MB） | 这台机器没有可用串口；ramoops 每次重启被 DDR 初始化冲掉；`/dev/mem` 被封；pstore/blk 依赖 UFS 太晚 | 内核能正常启动、adb 可用后全部删除 |
+| `kernel/panic.c` + `CONFIG_PANIC_TIMEOUT=0` | panic 后不重启并画红条 | 便于肉眼读取崩溃点 | 同上 |
+
+进度标记的读法：splash 区按 1.73 MB 切成 16 条带，前 9 条是"位图"
+（1、2、4、…、256），`liuqin_fb_paint_bits()` 用来显示解析出的数值，
+最后一条是"已 panic"的红色。
+
