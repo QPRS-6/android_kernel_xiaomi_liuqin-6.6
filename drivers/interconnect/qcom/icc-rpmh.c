@@ -499,13 +499,28 @@ int qcom_icc_rpmh_probe(struct platform_device *pdev)
 			if (desc->voters[i] && !is_voter_disabled(qp->dev, desc->voters[i])) {
 				qp->voters[i] = of_bcm_voter_get(qp->dev, desc->voters[i]);
 				if (IS_ERR(qp->voters[i])) {
-					/* LIUQIN bring-up: this used to fail silently and
-					 * left every interconnect consumer deferring.
+					/*
+					 * LIUQIN bring-up: the "disp" voter is
+					 * bcm_voter under the display RSC
+					 * (rsc@af20000). Nothing binds that RSC in
+					 * this kernel (vendor ships techpack's
+					 * sde_rsc), so its children are never
+					 * populated and the voter never shows up,
+					 * which made every NoC with a disp voter
+					 * defer for ever. Keep the primary voter
+					 * mandatory, degrade the others to NULL -
+					 * all commit paths are NULL safe.
 					 */
-					dev_err(qp->dev, "liuqin: bcm voter %s: %ld\n",
-						desc->voters[i],
-						PTR_ERR(qp->voters[i]));
-					return PTR_ERR(qp->voters[i]);
+					if (i == 0) {
+						dev_err(qp->dev, "liuqin: bcm voter %s: %ld\n",
+							desc->voters[i],
+							PTR_ERR(qp->voters[i]));
+						return PTR_ERR(qp->voters[i]);
+					}
+					dev_warn(qp->dev, "liuqin: voter %s unavailable (%ld), continuing\n",
+						 desc->voters[i],
+						 PTR_ERR(qp->voters[i]));
+					qp->voters[i] = NULL;
 				}
 			}
 		}
