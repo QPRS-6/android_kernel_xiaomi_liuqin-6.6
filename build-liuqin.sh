@@ -34,6 +34,9 @@ CLANG_TAG="${CLANG_TAG:-android-15.0.0_r1}"
 TOOLCHAIN_ROOT="${TOOLCHAIN_ROOT:-${KERNEL_DIR}/../toolchains}"
 CLANG_DIR="${CLANG_DIR:-${TOOLCHAIN_ROOT}/clang-${CLANG_VERSION}}"
 CLANG_URL="${CLANG_URL:-https://android.googlesource.com/platform/prebuilts/clang/host/linux-x86/+archive/refs/tags/${CLANG_TAG}/clang-${CLANG_VERSION}.tar.gz}"
+# Locally built host helpers (bc, ...) so the build does not depend on the host
+# distribution (Arch dropped `ed`/`bc` from a default install).
+LOCAL_BIN="${TOOLCHAIN_ROOT}/local/bin"
 
 CONFIG_DIR="arch/arm64/configs"
 BASE_DEFCONFIG="gki_defconfig"
@@ -59,16 +62,16 @@ msg() { printf '\033[1;32m==>\033[0m %s\n' "$*"; }
 die() { printf '\033[1;31m!!!\033[0m %s\n' "$*" >&2; exit 1; }
 
 prepare_toolchain() {
-	if [ -x "${CLANG_DIR}/bin/clang" ]; then
-		return
+	if [ ! -x "${CLANG_DIR}/bin/clang" ]; then
+		msg "AOSP clang ${CLANG_VERSION} not found, downloading to ${CLANG_DIR}"
+		mkdir -p "${CLANG_DIR}"
+		curl -L --fail -o "${CLANG_DIR}.tar.gz" "${CLANG_URL}" ||
+			die "failed to download ${CLANG_URL}"
+		tar -C "${CLANG_DIR}" -xf "${CLANG_DIR}.tar.gz"
+		rm -f "${CLANG_DIR}.tar.gz"
+		[ -x "${CLANG_DIR}/bin/clang" ] || die "unpacking clang failed"
 	fi
-	msg "AOSP clang ${CLANG_VERSION} not found, downloading to ${CLANG_DIR}"
-	mkdir -p "${CLANG_DIR}"
-	curl -L --fail -o "${CLANG_DIR}.tar.gz" "${CLANG_URL}" ||
-		die "failed to download ${CLANG_URL}"
-	tar -C "${CLANG_DIR}" -xf "${CLANG_DIR}.tar.gz"
-	rm -f "${CLANG_DIR}.tar.gz"
-	[ -x "${CLANG_DIR}/bin/clang" ] || die "unpacking clang failed"
+	export PATH="${CLANG_DIR}/bin:${LOCAL_BIN}:${PATH}"
 }
 
 check_tools() {
@@ -84,7 +87,7 @@ check_tools() {
 do_config() {
 	msg "generating .config (${BASE_DEFCONFIG} + ${FRAGMENTS[*]##*/})"
 	mkdir -p "${OUT_DIR}"
-	PATH="${CLANG_DIR}/bin:${PATH}" make "${MAKE_ARGS[@]}" "${BASE_DEFCONFIG}"
+	make "${MAKE_ARGS[@]}" "${BASE_DEFCONFIG}"
 
 	local frags=()
 	for f in "${FRAGMENTS[@]}"; do
@@ -95,7 +98,7 @@ do_config() {
 		KCONFIG_CONFIG="${OUT_DIR}/.config" \
 			scripts/kconfig/merge_config.sh -m -r -y "${OUT_DIR}/.config" "${frags[@]}"
 	fi
-	PATH="${CLANG_DIR}/bin:${PATH}" make "${MAKE_ARGS[@]}" olddefconfig
+	make "${MAKE_ARGS[@]}" olddefconfig
 
 	# Non fatal sanity checks: the device overlay cannot be built without cape.
 	grep -q '^CONFIG_ARCH_CAPE=y' "${OUT_DIR}/.config" ||
@@ -104,7 +107,7 @@ do_config() {
 
 build_image() {
 	msg "building kernel image + in-tree modules (-j${JOBS})"
-	PATH="${CLANG_DIR}/bin:${PATH}" make "${MAKE_ARGS[@]}" -j"${JOBS}" Image modules
+	make "${MAKE_ARGS[@]}" -j"${JOBS}" Image modules
 }
 
 build_dtbs() {
@@ -115,7 +118,7 @@ build_dtbs() {
 	else
 		msg "note: arch/arm64/boot/dts/${DEVICE_OVERLAY} does not exist yet, building platform dtbs only"
 	fi
-	PATH="${CLANG_DIR}/bin:${PATH}" make "${MAKE_ARGS[@]}" -j"${JOBS}" "${targets[@]}"
+	make "${MAKE_ARGS[@]}" -j"${JOBS}" "${targets[@]}"
 }
 
 collect() {

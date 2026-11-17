@@ -55,6 +55,15 @@ cd ~/文档/kernel/android_kernel_xiaomi_liuqin-6.6
 来源 `android.googlesource.com`，与 `build.config.constants` 里的
 `CLANG_VERSION=r510928` 一致）。
 
+宿主依赖（Arch 上内核构建还需要这几个，缺了会报 `bc: 未找到命令`）：
+
+```bash
+sudo pacman -S --needed bc zip
+```
+
+`bc` 用于生成 `include/generated/timeconst.h`；如果不想装系统包，`../toolchains/local/bin/bc`
+里已经放了一份本地编译的 bc，`build-liuqin.sh` 优先用它。
+
 配置合成顺序（`build-liuqin.sh` 里定义）：
 
 ```
@@ -77,10 +86,24 @@ gki_defconfig
 
 1. **拿到 liuqin 的 5.10 设备树**（阻塞项）
    原厂 OSS 仓库把 `arch/arm64/boot/dts/vendor` 整目录 `.gitignore` 掉了，所以
-   `Xiaomi_Kernel_OpenSource:liuqin-t-oss` 里没有设备树。需要下面任意一种：
-   - 完整 5.10 vendor dts 目录：`liuqin-sm8475.dtsi`、`liuqin-pinctrl.dtsi`、
-     `liuqin-pm8008.dtsi`、`liuqin-sm8475-pm8008-overlay.dts` 等；
-   - 或者 liuqin 的 `dtbo.img`（+ 可选 `boot.img`），我用 `dtc -I dtb -O dts` 反编译还原。
+   `Xiaomi_Kernel_OpenSource:liuqin-t-oss` 里没有设备树。目前走的路线是反编译原厂镜像：
+
+   ```bash
+   # 先把 dtbo.img（必要时加 boot.img / vendor_boot.img）放到
+   #   ~/文档/kernel/incoming/liuqin/
+   cd ~/文档/kernel/android_kernel_xiaomi_liuqin-6.6
+   export PATH=$PWD/out/scripts/dtc:$PATH     # 用内核自带 dtc/fdtoverlay
+   ./tools/liuqin/dump_dt.py \
+       ~/文档/kernel/incoming/liuqin/dtbo.img \
+       ~/文档/kernel/incoming/liuqin/boot.img \
+       -o dt-dump
+   ```
+
+   产物：
+   - `dt-dump/dtb_*.dts`：dtbo 里每个 overlay 的源码；
+   - `dt-dump/*.merged.dts`：平台基础 dtb + overlay 合并后的完整设备树
+     （写 liuqin 的 6.6 dtsi 主要参考这个）；
+   - 同时会打印每个 entry 的 `id/rev`（dtbo 里各 overlay 的匹配信息）。
 2. 把 5.10 的 liuqin 设备树按 6.6 的 cape/waipio dtsi 与 xiaomi-sm8475-common.dtsi 重写，
    加入 `arch/arm64/boot/dts/vendor/qcom/`，并在同目录 `Makefile` 里注册：
    ```make
