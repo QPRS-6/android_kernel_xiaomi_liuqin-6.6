@@ -2918,6 +2918,17 @@ static int load_module(struct load_info *info, const char __user *uargs,
 	if (err)
 		goto free_copy;
 
+	/*
+	 * LIUQIN bring-up: stash the module name here, while it still points into
+	 * the live copy of the module. Reading info->name after load_module()
+	 * returns touches freed memory (free_copy releases info->hdr) and oopses.
+	 */
+	if (info->name) {
+		extern void liuqin_fb_stash_module(const char *name);
+
+		liuqin_fb_stash_module(info->name);
+	}
+
 	err = early_mod_check(info, flags);
 	if (err)
 		goto free_copy;
@@ -3229,16 +3240,15 @@ static int init_module_from_file(struct file *f, const char __user * uargs, int 
 
 	{
 		/*
-		 * LIUQIN bring-up: record which module fails and why, so the panel
-		 * can name it. info.name is only set once load_module() has parsed
-		 * the ELF, so fall back to a generic tag.
+		 * LIUQIN bring-up: record which module failed and why, so the panel
+		 * can name it. info.name points into memory that free_copy() has
+		 * already released by now, so only the stashed copy is safe to use.
 		 */
 		extern void liuqin_fb_note_module(const char *name, int err);
 		int err = load_module(&info, uargs, flags);
 
 		if (err < 0)
-			liuqin_fb_note_module(info.name ? info.name : "(unknown)",
-					      err);
+			liuqin_fb_note_module(NULL, err);
 		return err;
 	}
 }

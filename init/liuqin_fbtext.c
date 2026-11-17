@@ -209,6 +209,9 @@ static long liuqin_last_ret;
 /* Last module that failed to load, drawn as the third line. */
 static char liuqin_bad_module[48];
 
+/* Copy of the module name, taken while the module image is still live. */
+static char liuqin_module_name[40];
+
 /* Where the oops happened, drawn as the third line instead when set. */
 static char liuqin_fault_info[80];
 
@@ -224,36 +227,46 @@ void liuqin_fb_note_syscall(int scno, long ret)
 	liuqin_last_ret = ret;
 }
 
-void liuqin_fb_note_module(const char *name, int err)
+void liuqin_fb_stash_module(const char *name)
 {
 	int i;
 
 	for (i = 0; i < 32 && name && name[i]; i++)
-		liuqin_bad_module[i] = (name[i] >= 0x20 && name[i] < 0x7f) ?
-				       name[i] : ' ';
-	liuqin_bad_module[i] = '\0';
-	/* append the error code */
-	if (i < 40) {
-		liuqin_bad_module[i++] = ' ';
-		liuqin_bad_module[i++] = 'e';
-		liuqin_bad_module[i++] = 'r';
-		liuqin_bad_module[i++] = 'r';
-		liuqin_bad_module[i++] = ' ';
-		if (err < 0) {
-			liuqin_bad_module[i++] = '-';
-			err = -err;
-		}
-		if (err >= 100) {
-			liuqin_bad_module[i++] = '0' + err / 100;
-			err %= 100;
-		}
-		if (err >= 10) {
-			liuqin_bad_module[i++] = '0' + err / 10;
-			err %= 10;
-		}
-		liuqin_bad_module[i++] = '0' + err;
-		liuqin_bad_module[i] = '\0';
+		liuqin_module_name[i] = (name[i] >= 0x20 && name[i] < 0x7f) ?
+					name[i] : ' ';
+	liuqin_module_name[i] = '\0';
+}
+
+void liuqin_fb_note_module(const char *name, int err)
+{
+	const char *src = name ? name : liuqin_module_name;
+	int i = 0;
+
+	while (i < 32 && src[i])
+		i++;
+	/* keep whatever the stash put there, only append the error code */
+	if (i == 0) {
+		memcpy(liuqin_bad_module, "(unknown)", 10);
+		i = 9;
+	} else {
+		memcpy(liuqin_bad_module, src, i);
 	}
+
+	liuqin_bad_module[i++] = ' ';
+	liuqin_bad_module[i++] = 'e';
+	liuqin_bad_module[i++] = 'r';
+	liuqin_bad_module[i++] = 'r';
+	liuqin_bad_module[i++] = ' ';
+	if (err < 0) {
+		liuqin_bad_module[i++] = '-';
+		err = -err;
+	}
+	if (err >= 100)
+		liuqin_bad_module[i++] = '0' + (err / 100) % 10;
+	if (err >= 10)
+		liuqin_bad_module[i++] = '0' + (err / 10) % 10;
+	liuqin_bad_module[i++] = '0' + err % 10;
+	liuqin_bad_module[i] = '\0';
 }
 
 void liuqin_fb_panic_banner(const char *msg)
