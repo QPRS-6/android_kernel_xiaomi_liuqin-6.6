@@ -68,6 +68,7 @@ static struct liuqin_board_slot liuqin_board[] = {
 	{ "usbmod dwc3_msm" },	/* per-module load/init state */
 	{ "usbmod phy_msm_snps_eusb2" },
 	{ "usbmod repeater" },
+	{ "usbfail" },		/* any usb module that failed to load/init */
 	{ "liuqin: rpmh" },	/* RPMh clock provider */
 	{ "UDC" },		/* gadget registered */
 	{ "liuqin: voter" },	/* interconnect degradation */

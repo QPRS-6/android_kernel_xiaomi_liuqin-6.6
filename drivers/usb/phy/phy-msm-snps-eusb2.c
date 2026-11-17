@@ -1219,7 +1219,32 @@ static struct platform_driver msm_eusb2_phy_driver = {
 	},
 };
 
-module_platform_driver(msm_eusb2_phy_driver);
+/*
+ * LIUQIN bring-up: module_platform_driver() is expanded by hand so the panel
+ * says whether this module's init ran at all and whether the driver actually
+ * registered. "module loaded but never probed" was indistinguishable from
+ * "probe deferred" without it.
+ */
+static int __init msm_eusb2_phy_driver_init(void)
+{
+	int ret;
+
+	pr_err("liuqin: eusb2 module init start\n");
+
+	ret = platform_driver_register(&msm_eusb2_phy_driver);
+
+	pr_err("liuqin: eusb2 driver register -> %d\n", ret);
+
+	return ret;
+}
+
+static void __exit msm_eusb2_phy_driver_exit(void)
+{
+	platform_driver_unregister(&msm_eusb2_phy_driver);
+}
+
+module_init(msm_eusb2_phy_driver_init);
+module_exit(msm_eusb2_phy_driver_exit);
 MODULE_DESCRIPTION("MSM USB eUSB2 PHY driver");
 MODULE_LICENSE("GPL");
 MODULE_SOFTDEP("pre: repeater-i2c-eusb2");

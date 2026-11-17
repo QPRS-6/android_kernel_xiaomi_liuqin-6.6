@@ -2598,7 +2598,7 @@ static noinline int do_init_module(struct module *mod)
 		 * such a module, so leaving it idle is safe enough for bring-up;
 		 * revert once the port is done.
 		 */
-		pr_warn("liuqin: usbmod %s init failed (%d)\n", mod->name, ret);
+		pr_warn("liuqin: usbfail %s init failed (%d)\n", mod->name, ret);
 		ret = 0;
 	} else if (liuqin_usbmod_interesting(mod->name)) {
 		pr_err("liuqin: usbmod %s init ok\n", mod->name);
@@ -3275,18 +3275,26 @@ static int init_module_from_file(struct file *f, const char __user * uargs, int 
 		 * failed load visible at all - it used to print nothing, so it
 		 * looked exactly like a deferred probe.
 		 */
-		if (err < 0) {
-			extern const char *liuqin_fb_module_name(void);
-
-			pr_err("liuqin: usbmod %s load failed (%d)\n",
-			       liuqin_fb_module_name(), err);
-			liuqin_fb_note_module(NULL, err);
-		} else {
+		/*
+		 * LIUQIN bring-up: report the USB modules by name. "loading" is
+		 * printed before load_module() because that call runs the module
+		 * init itself, so anything printed after it would overwrite the
+		 * init result in the status board.
+		 */
+		{
 			extern const char *liuqin_fb_module_name(void);
 
 			if (liuqin_usbmod_interesting(liuqin_fb_module_name()))
-				pr_err("liuqin: usbmod %s loaded\n",
+				pr_err("liuqin: usbmod %s loading\n",
 				       liuqin_fb_module_name());
+		}
+
+		if (err < 0) {
+			extern const char *liuqin_fb_module_name(void);
+
+			pr_err("liuqin: usbfail %s load failed (%d)\n",
+			       liuqin_fb_module_name(), err);
+			liuqin_fb_note_module(NULL, err);
 		}
 		return err;
 	}
