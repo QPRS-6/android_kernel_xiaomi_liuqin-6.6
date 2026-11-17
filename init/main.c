@@ -1629,7 +1629,6 @@ static int run_init_process(const char *init_filename)
 	 * value can be read off the panel. kernel_execve() only returns on
 	 * failure, so reaching here always means the exec did not happen.
 	 */
-	liuqin_mark(11);
 	ret = kernel_execve(init_filename, argv_init, envp_init);
 	liuqin_fb_paint_bits(ret < 0 ? (unsigned int)-ret : 31);
 	return ret;
