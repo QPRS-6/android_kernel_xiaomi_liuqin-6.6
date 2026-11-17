@@ -46,22 +46,48 @@ static int liuqin_syscall_head;
 /* Newest captured log line, drawn at the top when there is no panic banner. */
 static char liuqin_last_line[LIUQIN_TXT_COLS + 1];
 
-/* Hardware probe results (dwc3/phY/ufs/smmu...) pinned above the log, because
- * init's service chatter otherwise pushes them out of the window. */
+/*
+ * Hardware status board: one slot per subsystem, holding the newest line that
+ * mentions it. A plain ring loses the interesting line as soon as the next
+ * probe fails (the deferred-probe bursts are dozens of lines long), so the
+ * slot keeps, for example, the last dwc3 message visible no matter what the
+ * rest of the log does. Empty slots are simply not drawn.
+ */
 #define LIUQIN_HW_LINES		14
-static char liuqin_hw_lines[LIUQIN_HW_LINES][LIUQIN_TXT_COLS + 1];
-static int liuqin_hw_head;
-static int liuqin_hw_count;
+struct liuqin_board_slot {
+	const char *key;
+	char line[LIUQIN_TXT_COLS + 1];
+};
 
-static bool liuqin_is_hw(const char *line)
+static struct liuqin_board_slot liuqin_board[] = {
+	{ "msm-dwc3" },		/* USB controller */
+	{ "UDC" },		/* gadget registered */
+	{ "gadget" },
+	{ "hsphy" },		/* USB2 PHY */
+	{ "ssphy" },		/* USB3/DP PHY */
+	{ "ufshcd" },
+	{ "liuqin: voter" },	/* interconnect degradation */
+	{ "interconnect" },
+	{ "msm_drm" },		/* display */
+	{ "dsi" },
+	{ "kgsl" },		/* GPU */
+	{ "adsp" },		/* audio/camera DSP */
+	{ "deferred probe" },
+	{ "probe of" },		/* last failing probe */
+};
+
+#define LIUQIN_BOARD_SLOTS	(sizeof(liuqin_board) / sizeof(liuqin_board[0]))
+
+static void liuqin_board_note(const char *line)
 {
-	return strstr(line, "liuqin:") || strstr(line, "dwc3") ||
-	       strstr(line, "smmu") || strstr(line, "ufshcd") ||
-	       strstr(line, "ufs_qcom") || strstr(line, "qmp") ||
-	       strstr(line, "init failed") || strstr(line, "probe of") ||
-	       strstr(line, "deferred probe") || strstr(line, "eusb2") ||
-	       strstr(line, "hsphy") || strstr(line, "ssphy") ||
-	       strstr(line, "voter") || strstr(line, "bcm");
+	unsigned int i;
+
+	for (i = 0; i < LIUQIN_BOARD_SLOTS; i++) {
+		if (!strstr(line, liuqin_board[i].key))
+			continue;
+		strscpy(liuqin_board[i].line, line, LIUQIN_TXT_COLS + 1);
+		return;
+	}
 }
 
 static int liuqin_syscall_count;
@@ -93,7 +119,7 @@ static bool liuqin_is_noise(const char *line)
 	 * syscalls are pinned at the bottom of the screen anyway */
 	if (!strncmp(line, "init: syscall", 13))
 		return true;
-	if (strstr(line, "pstore_blk:") || strstr(line, "UDC core:"))
+	if (strstr(line, "pstore_blk:"))
 		return true;
 	if (!strncmp(line, "read descriptors", 16) ||
 	    !strncmp(line, "read strings", 12))
@@ -163,13 +189,8 @@ static void liuqin_push_line(const char *text, int len)
 
 	memcpy(liuqin_last_line, dst, LIUQIN_TXT_COLS + 1);
 
-	/* hardware probe results get their own pinned ring */
-	if (liuqin_is_hw(src)) {
-		memcpy(liuqin_hw_lines[liuqin_hw_head], dst, LIUQIN_TXT_COLS + 1);
-		liuqin_hw_head = (liuqin_hw_head + 1) % LIUQIN_HW_LINES;
-		if (liuqin_hw_count < LIUQIN_HW_LINES)
-			liuqin_hw_count++;
-	}
+	/* hardware status board: one pinned line per subsystem */
+	liuqin_board_note(dst);
 
 	/* Window full after the panic: stop accepting lines so the reason stays
 	 * at the top of the screen. */
@@ -363,24 +384,23 @@ void liuqin_fb_dump_log(void)
 					 s[col]);
 	}
 
-	/* Pinned hardware probe results. */
+	/* Pinned hardware status board, one row per subsystem. */
 	{
-		int hw_first = liuqin_hw_head - liuqin_hw_count;
-		int i, r;
+		unsigned int i;
+		int r = 1;
 
-		if (hw_first < 0)
-			hw_first += LIUQIN_HW_LINES;
+		for (i = 0; i < LIUQIN_BOARD_SLOTS; i++) {
+			const char *s2 = liuqin_board[i].line;
 
-		for (i = 0; i < liuqin_hw_count; i++) {
-			const char *s2 = liuqin_hw_lines[(hw_first + i) %
-							LIUQIN_HW_LINES];
+			if (!s2[0])
+				continue;
 
-			r = 1 + i;
 			for (col = 0; s2[col] && col < LIUQIN_TXT_COLS; col++)
 				liuqin_draw_char(fb, font,
 						 col * font->width * LIUQIN_TXT_SCALE,
 						 r * font->height * LIUQIN_TXT_SCALE,
 						 s2[col]);
+			r++;
 		}
 	}
 
