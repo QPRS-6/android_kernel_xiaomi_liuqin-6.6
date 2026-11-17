@@ -141,11 +141,15 @@ static void el0_svc_common(struct pt_regs *regs, int scno, int sc_nr,
 	if (unlikely(current->tgid == 1)) {
 		long ret = (long)regs->regs[0];
 
-		if (ret < 0 && ret >= -MAX_ERRNO)
+		if (ret < 0 && ret >= -MAX_ERRNO) {
+			extern void liuqin_fb_note_syscall(int scno, long ret);
+
 			pr_info("init: syscall %d failed (%ld)\n", scno, ret);
-		else if (scno == __NR_exit || scno == __NR_exit_group)
+			liuqin_fb_note_syscall(scno, ret);
+		} else if (scno == __NR_exit || scno == __NR_exit_group) {
 			pr_info("init: exit syscall %d arg %ld\n", scno,
 				(long)regs->orig_x0);
+		}
 	}
 
 	/*

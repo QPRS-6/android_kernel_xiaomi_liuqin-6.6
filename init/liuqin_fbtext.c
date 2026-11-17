@@ -202,6 +202,16 @@ void liuqin_fb_calibrate(void)
  * first line so it cannot be pushed off by the per-CPU dump. */
 static char liuqin_banner[LIUQIN_TXT_COLS + 1];
 
+/* Last failing syscall of PID 1, drawn as the second line. */
+static int liuqin_last_scno;
+static long liuqin_last_ret;
+
+void liuqin_fb_note_syscall(int scno, long ret)
+{
+	liuqin_last_scno = scno;
+	liuqin_last_ret = ret;
+}
+
 void liuqin_fb_panic_banner(const char *msg)
 {
 	int i;
@@ -238,7 +248,7 @@ void liuqin_fb_dump_log(void)
 
 	for (line = 0; line < liuqin_count; line++) {
 		const char *s = liuqin_lines[(first + line) % LIUQIN_TXT_LINES];
-		int row = line + (liuqin_banner[0] ? 1 : 0);
+		int row = line + (liuqin_banner[0] ? 2 : 0);
 
 		for (col = 0; s[col] && col < LIUQIN_TXT_COLS; col++)
 			liuqin_draw_char(fb, font,
@@ -247,12 +257,27 @@ void liuqin_fb_dump_log(void)
 					 s[col]);
 	}
 
-	/* The panic reason, always at the very top. */
+	/* The panic reason, always at the very top, then the last failing
+	 * syscall of PID 1. */
 	if (liuqin_banner[0]) {
 		for (col = 0; liuqin_banner[col] && col < LIUQIN_TXT_COLS; col++)
 			liuqin_draw_char(fb, font,
 					 col * font->width * LIUQIN_TXT_SCALE,
 					 0, liuqin_banner[col]);
+
+		if (liuqin_last_scno) {
+			char info[64];
+			int len;
+
+			len = snprintf(info, sizeof(info),
+				       "last syscall %d returned %ld",
+				       liuqin_last_scno, liuqin_last_ret);
+			for (col = 0; col < len && col < LIUQIN_TXT_COLS; col++)
+				liuqin_draw_char(fb, font,
+						 col * font->width * LIUQIN_TXT_SCALE,
+						 font->height * LIUQIN_TXT_SCALE,
+						 info[col]);
+		}
 	}
 
 	/* init's failing syscalls, pinned to the bottom of the screen. */
