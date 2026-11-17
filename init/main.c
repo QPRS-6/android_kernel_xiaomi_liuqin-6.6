@@ -104,6 +104,7 @@
 #include <net/net_namespace.h>
 
 #include <asm/io.h>
+#include <asm/memory.h>
 #include <asm/setup.h>
 #include <asm/sections.h>
 #include <asm/cacheflush.h>
@@ -1035,26 +1036,29 @@ early_param("android_arch_task_struct_size", task_struct_vendor_size_setup);
  */
 static void __init liuqin_mark(unsigned int stage)
 {
-	void __iomem *p;
+	unsigned long start = LIUQIN_FB_PHYS + LIUQIN_FB_BAR_TOP * LIUQIN_FB_STRIDE;
+	unsigned long size = LIUQIN_FB_STRIDE * LIUQIN_FB_BAR_ROWS;
+	u32 *p = (u32 *)phys_to_virt(start);
 	int row, x, width;
-
-	p = ioremap(LIUQIN_FB_PHYS + LIUQIN_FB_BAR_TOP * LIUQIN_FB_STRIDE,
-		    LIUQIN_FB_STRIDE * LIUQIN_FB_BAR_ROWS);
-	if (!p)
-		return;
 
 	width = LIUQIN_FB_WIDTH * stage / 10;
 	if (width > LIUQIN_FB_WIDTH)
 		width = LIUQIN_FB_WIDTH;
 
 	for (row = 0; row < LIUQIN_FB_BAR_ROWS; row++) {
-		void __iomem *line = p + row * LIUQIN_FB_STRIDE;
+		u32 *line = p + row * (LIUQIN_FB_STRIDE / 4);
 
 		for (x = 0; x < width; x++)
-			writel(0x00ffffff, line + x * 4);
+			line[x] = 0x00ffffff;
 	}
 
-	iounmap(p);
+	/*
+	 * The panel scans the buffer from DRAM, so push the dirty lines out; the
+	 * linear mapping is cacheable while early_memremap (used inside
+	 * setup_arch) is not, which is why the self-test line showed up but an
+	 * ioremap-based bar did not.
+	 */
+	dcache_clean_poc((unsigned long)p, (unsigned long)p + size);
 }
 
 asmlinkage __visible __init __no_sanitize_address __noreturn __no_stack_protector
@@ -1085,6 +1089,7 @@ void start_kernel(void)
 #endif
 	early_security_init();
 	setup_arch(&command_line);
+	liuqin_mark(1);		/* back from setup_arch */
 	setup_boot_config();
 	setup_command_line(command_line);
 	setup_nr_cpu_ids();
@@ -1120,7 +1125,7 @@ void start_kernel(void)
 	sort_main_extable();
 	trap_init();
 	mm_core_init();
-	liuqin_mark(1);	/* mm_core_init done */
+	liuqin_mark(2);	/* mm_core_init done */
 	poking_init();
 	ftrace_init();
 
@@ -1133,7 +1138,7 @@ void start_kernel(void)
 	 * time - but meanwhile we still have a functioning scheduler.
 	 */
 	sched_init();
-	liuqin_mark(2);	/* sched_init done */
+	liuqin_mark(3);	/* sched_init done */
 
 	if (WARN(!irqs_disabled(),
 		 "Interrupts were enabled *very* early, fixing it\n"))
@@ -1166,7 +1171,7 @@ void start_kernel(void)
 	/* init some links before init_ISA_irqs() */
 	early_irq_init();
 	init_IRQ();
-	liuqin_mark(3);	/* init_IRQ done (GIC) */
+	liuqin_mark(4);	/* init_IRQ done (GIC) */
 	tick_init();
 	rcu_init_nohz();
 	init_timers();
@@ -1175,7 +1180,7 @@ void start_kernel(void)
 	softirq_init();
 	timekeeping_init();
 	time_init();
-	liuqin_mark(4);	/* time_init done (arch timer) */
+	liuqin_mark(5);	/* time_init done (arch timer) */
 
 	/* This must be after timekeeping is initialized */
 	random_init();
@@ -1200,7 +1205,7 @@ void start_kernel(void)
 	 * this. But we do want output early, in case something goes wrong.
 	 */
 	console_init();
-	liuqin_mark(5);	/* console_init done */
+	liuqin_mark(6);	/* console_init done */
 	if (panic_later)
 		panic("Too many boot %s vars at `%s'", panic_later,
 		      panic_param);
@@ -1717,7 +1722,7 @@ void __init console_on_rootfs(void)
 
 static noinline void __init kernel_init_freeable(void)
 {
-	liuqin_mark(6);		/* init thread running */
+	liuqin_mark(7);		/* init thread running */
 
 	/* Now the scheduler is fully set up and can do blocking allocations */
 	gfp_allowed_mask = __GFP_BITS_MASK;
@@ -1740,7 +1745,7 @@ static noinline void __init kernel_init_freeable(void)
 	lockup_detector_init();
 
 	smp_init();
-	liuqin_mark(7);	/* CPUs are up */
+	liuqin_mark(8);	/* CPUs are up */
 	sched_init_smp();
 
 	workqueue_init_topology();
