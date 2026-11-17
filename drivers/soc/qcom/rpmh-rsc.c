@@ -1809,8 +1809,6 @@ static int rpmh_rsc_probe(struct platform_device *pdev)
 	scnprintf(rsc_top->name, sizeof(rsc_top->name), "%s", name);
 
 	{
-		int idx;
-
 		np_count = 0;
 		for_each_child_of_node(dn, np) {
 			if (of_node_name_eq(np, "drv") &&
@@ -1818,10 +1816,18 @@ static int rpmh_rsc_probe(struct platform_device *pdev)
 				np_list[np_count++] = np;
 		}
 		if (!np_count) {
-			for (idx = 0; idx < drv_count &&
-					idx < ARRAY_SIZE(np_list); idx++)
-				np_list[idx] = dn;
-			np_count = drv_count;
+			/*
+			 * Vendor devicetree: one RSC node describes a single drv.
+			 * reg-names lists the four drv windows (drv-0..3) and
+			 * qcom,drv-id selects which one this RSC is, so register
+			 * exactly one drv and let the loop read that id below.
+			 * Treating every region as its own drv made the driver
+			 * poke windows that are not clocked and the AP died with
+			 * an asynchronous external abort.
+			 */
+			np_list[0] = dn;
+			np_count = 1;
+			legacy = 1;
 		}
 	}
 
@@ -1830,13 +1836,11 @@ static int rpmh_rsc_probe(struct platform_device *pdev)
 
 		np = np_list[np_idx];
 
-		if (legacy) {
-			i = np_idx;	/* id == region index in the vendor DT */
-		} else {
-			ret = of_property_read_u32(np, "qcom,drv-id", &i);
-			if (ret)
-				return ret;
-		}
+		ret = of_property_read_u32(np, "qcom,drv-id", &i);
+		if (ret)
+			return ret;
+		if (i < 0 || i >= drv_count)
+			return -EINVAL;
 
 		scnprintf(drv[i].name, sizeof(drv[i].name), "%s-drv-%d", name, i);
 
