@@ -498,19 +498,33 @@ int qcom_icc_rpmh_probe(struct platform_device *pdev)
 		for (i = 0; i < qp->num_voters; i++) {
 			if (desc->voters[i] && !is_voter_disabled(qp->dev, desc->voters[i])) {
 				qp->voters[i] = of_bcm_voter_get(qp->dev, desc->voters[i]);
-				if (IS_ERR(qp->voters[i]))
+				if (IS_ERR(qp->voters[i])) {
+					/* LIUQIN bring-up: this used to fail silently and
+					 * left every interconnect consumer deferring.
+					 */
+					dev_err(qp->dev, "liuqin: bcm voter %s: %ld\n",
+						desc->voters[i],
+						PTR_ERR(qp->voters[i]));
 					return PTR_ERR(qp->voters[i]);
+				}
 			}
 		}
 	}
 
 	qp->regmap = qcom_icc_rpmh_map(pdev, desc);
-	if (IS_ERR(qp->regmap))
+	/* LIUQIN bring-up: report why the regmap/clocks were not available,
+	 * -EPROBE_DEFER here is the usual reason an interconnect defers.
+	 */
+	if (IS_ERR(qp->regmap)) {
+		dev_err(qp->dev, "liuqin: regmap: %ld\n", PTR_ERR(qp->regmap));
 		return PTR_ERR(qp->regmap);
+	}
 
 	qp->num_clks = devm_clk_bulk_get_all(qp->dev, &qp->clks);
-	if (qp->num_clks < 0)
+	if (qp->num_clks < 0) {
+		dev_err(qp->dev, "liuqin: clk_bulk_get_all: %d\n", qp->num_clks);
 		return qp->num_clks;
+	}
 
 	for (i = 0; i < qp->num_bcms; i++)
 		qcom_icc_bcm_init(qp, qp->bcms[i], dev);
@@ -532,9 +546,8 @@ int qcom_icc_rpmh_probe(struct platform_device *pdev)
 			qn->clk = devm_clk_get(qp->dev, qn->clk_name);
 			if (IS_ERR(qn->clk)) {
 				ret = PTR_ERR(qn->clk);
-				if (ret != -EPROBE_DEFER)
-					dev_err(qp->dev, "failed to get %s, err:(%d)\n",
-						qn->clk_name, ret);
+				dev_err(qp->dev, "liuqin: failed to get clk %s, err:(%d)\n",
+					qn->clk_name, ret);
 				goto err_remove_nodes;
 			}
 		}

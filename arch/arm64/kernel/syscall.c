@@ -141,7 +141,11 @@ static void el0_svc_common(struct pt_regs *regs, int scno, int sc_nr,
 	if (unlikely(current->tgid == 1)) {
 		long ret = (long)regs->regs[0];
 
-		if (ret < 0 && ret >= -MAX_ERRNO) {
+		/*
+		 * -ENOENT from init's stat/access probes is completely normal and
+		 * drowns everything else, so only log real failures.
+		 */
+		if (ret < 0 && ret >= -MAX_ERRNO && ret != -ENOENT) {
 			extern void liuqin_fb_note_syscall(int scno, long ret);
 
 			pr_info("init: syscall %d failed (%ld)\n", scno, ret);

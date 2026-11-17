@@ -55,12 +55,13 @@ static int liuqin_hw_count;
 
 static bool liuqin_is_hw(const char *line)
 {
-	return strstr(line, "dwc3") || strstr(line, "smmu") ||
-	       strstr(line, "ufshcd") || strstr(line, "ufs_qcom") ||
-	       strstr(line, "qmp") || strstr(line, "init failed") ||
-	       strstr(line, "probe of") || strstr(line, "deferred probe") ||
-	       strstr(line, "eusb2") || strstr(line, "hsphy") ||
-	       strstr(line, "ssphy") || strstr(line, "dwc3");
+	return strstr(line, "liuqin:") || strstr(line, "dwc3") ||
+	       strstr(line, "smmu") || strstr(line, "ufshcd") ||
+	       strstr(line, "ufs_qcom") || strstr(line, "qmp") ||
+	       strstr(line, "init failed") || strstr(line, "probe of") ||
+	       strstr(line, "deferred probe") || strstr(line, "eusb2") ||
+	       strstr(line, "hsphy") || strstr(line, "ssphy") ||
+	       strstr(line, "voter") || strstr(line, "bcm");
 }
 
 static int liuqin_syscall_count;
