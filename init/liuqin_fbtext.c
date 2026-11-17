@@ -21,9 +21,9 @@
 
 #define LIUQIN_FB_PHYS		0xb8000000UL
 #define LIUQIN_FB_STRIDE	11520		/* 2880 px * 4, u32 units below */
-#define LIUQIN_TXT_COLS		118
-#define LIUQIN_TXT_LINES	36
-#define LIUQIN_TXT_SCALE	3
+#define LIUQIN_TXT_COLS		70
+#define LIUQIN_TXT_LINES	20
+#define LIUQIN_TXT_SCALE	5
 
 static char liuqin_lines[LIUQIN_TXT_LINES][LIUQIN_TXT_COLS + 1];
 static int liuqin_head;
