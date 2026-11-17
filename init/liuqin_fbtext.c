@@ -81,6 +81,7 @@ void liuqin_fb_dump_log(void)
 {
 	const struct font_desc *font = find_font("VGA8x16");
 	u32 *fb = (u32 *)phys_to_virt(LIUQIN_FB_PHYS);
+	char probe[LIUQIN_TXT_COLS + 1];
 	int line, col, first, height;
 
 	if (!font || !fb)
@@ -106,6 +107,23 @@ void liuqin_fb_dump_log(void)
 					 line * font->height * LIUQIN_TXT_SCALE,
 					 s[col]);
 	}
+
+	/*
+	 * Self test: two known lines drawn last, on top of the log, so a photo
+	 * shows immediately whether the font path itself works.
+	 */
+	snprintf(probe, sizeof(probe), "FONT %s W%d H%d S%d",
+		 font->name, font->width, font->height, LIUQIN_TXT_SCALE);
+	for (col = 0; probe[col] && col < LIUQIN_TXT_COLS; col++)
+		liuqin_draw_char(fb, font,
+				 col * font->width * LIUQIN_TXT_SCALE,
+				 0, probe[col]);
+
+	snprintf(probe, sizeof(probe), "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789");
+	for (col = 0; probe[col] && col < LIUQIN_TXT_COLS; col++)
+		liuqin_draw_char(fb, font,
+				 col * font->width * LIUQIN_TXT_SCALE,
+				 font->height * LIUQIN_TXT_SCALE, probe[col]);
 
 	dcache_clean_poc((unsigned long)fb,
 			 (unsigned long)fb + (unsigned long)height * LIUQIN_FB_STRIDE);
