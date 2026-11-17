@@ -16,20 +16,28 @@ vendor ramdisk 里就有 352 个模块）。
 ```bash
 cd ~/文档/kernel/android_kernel_xiaomi_liuqin-6.6/dist
 
-fastboot flash boot        boot.img            # 6.6 Image + 原厂 ramdisk
-fastboot flash vendor_boot vendor_boot.img     # 89 个 6.6 模块（LZ4 5.3 MB）+ 原厂 dtb
-fastboot flash vendor_dlkm vendor_dlkm.img     # 同样 89 个模块（27 MB 分区正好放下）
-fastboot flash dtbo        dtbo.img            # 原厂 overlay
-fastboot flash vbmeta      vbmeta.img          # AVB 校验已关闭（Flags=2）
+# 第一轮：只刷这 4 个（全部在 bootloader 的 fastboot 里，不需要 fastbootd）
+fastboot flash boot        boot.img            # 6.6 Image + 你 ROM 的 ramdisk
+fastboot flash vendor_boot vendor_boot.img     # 89 个 6.6 模块（LZ4 5.3 MB）+ 你 ROM 的 dtb
+fastboot flash vbmeta      vbmeta.img          # AVB 校验关闭（Flags=2）
+fastboot flash dtbo        dtbo.img            # 内容 = 你 ROM 那份（同源，可不刷）
 
 fastboot reboot
 ```
 
-**`vendor_dlkm` 为什么也要刷**：分区只有 27 MiB，我们放的是"核心 86 个 + 显示/GPU 3 个"
-（strip 后 18 MB，加元数据 27 MB 正好）。原厂那份是 5.10 模块，在 6.6 上加载必失败，
-刷掉它才能消除噪音，也让运行期的 `modprobe` 能找到我们的模块。
+**`vendor_dlkm` 第一轮不刷**：vendor_boot 的 ramdisk 已经包含全部 89 个模块，系统起来不依赖它。
+这样做的好处是**不会出现"进不去 fastbootd 就回滚不了"的死结** ——
+`boot/vendor_boot/vbmeta` 都能在 bootloader 的 fastboot 里刷，随时可以退回原 ROM。
 
-模块清单 = `modules.list.msm.waipio` 的依赖闭包 + `msm_drm.ko` + `msm_kgsl.ko` + `msm-mmrm.ko`。
+等确认能开机、能进系统后，第二轮再可选地清理：
+
+```bash
+adb reboot fastboot                      # 进 fastbootd（此时用的是我们的 6.6 内核）
+fastboot flash vendor_dlkm vendor_dlkm.img   # 27 MB，替换掉原厂 5.10 模块
+fastboot reboot
+```
+第二轮的目的只是**消除"5.10 模块加载失败"的日志噪音**，以及让运行期 `modprobe` 走我们的模块集；
+不刷也能正常用。
 
 ## 回滚
 
