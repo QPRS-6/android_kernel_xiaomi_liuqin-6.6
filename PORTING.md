@@ -243,6 +243,53 @@ GPU 用户态接口，实际不可行）。
 | --- | --- | --- |
 | `certs/extract-cert.c` | OpenSSL 4.x 删除了 ENGINE API，`extract-cert` 链接失败 | pkcs11 分支在 `OPENSSL_VERSION_NUMBER >= 0x40000000L` 时直接报错返回（不使用 pkcs11 签名密钥） |
 | `drivers/thermal/mi_thermal_interface.c` | `%s` 打印 `device_node`、`%d` 打印 `PTR_ERR()`，`-Werror` 失败 | 改为 `%pOF` / `%ld` |
+## 8. vendor 模块移植进度（modules 树）
+
+vendor 侧源码：`~/文档/kernel/android_kernel_xiaomi_sm8450-modules-6.6`
+（`cupid-development/android_kernel_xiaomi_sm8450-modules:lineage-24.0`）
+
+| 组件 | 状态 |
+| --- | --- |
+| `mmrm-driver` | ✅ `msm-mmrm.ko` 编译通过 |
+| `display-drivers` | 🟡 已修 20+ 处 6.6 接口差异，剩余 DRM atomic helper 签名/EDID 结构等一批改动 |
+| `audio-kernel` / `video-driver` / `camera-kernel` | ⬜ 未开始 |
+| `wlan`(qcacld) / `dataipa` / `datarmnet` | ⬜ 未开始 |
+
+display-drivers 已经做过的适配（都在 modules 树里）：
+
+- 头文件搬家：`drm/drm_dp_helper.h`、`drm_dp_mst_helper.h`、`drm_dsc.h` → `drm/display/`；
+  `clk-regmap.h` → 通过 `-I$(KERNEL)/drivers/clk/qcom` 解决；`stdarg.h` → `linux/stdarg.h`
+- `class_create()` 去掉 owner 参数；`debugfs_create_bool/ulong()` 在 6.6 返回 void
+  → 加了 `dp_debugfs_create_*` 包装
+- pinctrl/consumer.h、linux/delay.h 缺 include
+- `drm_dp_link_train_{clock_recovery,channel_eq}_delay()` 新增 `aux` 参数
+- `drm_mode_create_dp_colorspace_property()` 新增 `supported_colorspaces`
+- LLCC 切片 ID 改名：`LLCC_DISLFT/DISRGHT` → `LLCC_DISP_LFT/DISP_RGT`
+- `list_sort()` 比较函数参数加 const
+- `atomic_best_encoder/atomic_begin/atomic_flush` 改收 `drm_atomic_state *`
+- 关掉不需要/依赖缺失驱动的特性：`CONFIG_DRM_MSM_DP_MST=n`（6.7+ topology API）、
+  `CONFIG_DRM_SDE_VM=n`（gunyah RM）、`CONFIG_HDCP_QSEECOM=n`（6.6 无 QSEECOM）
+- 下游专用 helper（`of_fdt_get_ddrtype()`）就地禁用
+
+剩余（下一轮继续）：`atomic_check` 签名、`drm_rotation_simplify`、`edid_hdmi_dc_modes`、
+`drm_framebuffer` 前向声明、`drm_set_preferred_mode` 等。
+
+## 9. 打包
+
+```bash
+./build-liuqin.sh              # Image + dtbs
+./build-vendor.sh              # vendor_dlkm 模块（mmrm/display/audio/...）
+./pack-liuqin.sh               # boot.img + dtbo.img + vbmeta.img + vendor_dlkm.img
+```
+
+- `boot.img`：我们的 `Image` + 原厂 ramdisk，header v4（参数取自原厂 boot.img：
+  `--os_version 12.0.0 --os_patch_level 2025-09`，cmdline 为空）
+- `dtbo.img`：先用原厂（vendor 模块按 5.10 设备树解析）
+- `vbmeta.img`：`avbtool make_vbmeta_image --flags 2 --algorithm NONE`（已验证）
+- `vendor_dlkm.img`：ext4（`mke2fs -d`），默认 32 MiB，可用 `VENDOR_DLKM_SIZE` 覆盖
+
+刷机步骤见 `FLASH.md`。
+
 | `drivers/power/supply/qti_battery_charger_xiaomi.c` | `CONFIG_WIRELESS_REVERSE_CLOSE=y` 时 `val` 未使用 | 变量声明加上与使用处一致的 `!defined(CONFIG_WIRELESS_REVERSE_CLOSE)` 条件 |
 | `drivers/input/touchscreen/fst2/fts_lib/fts_io.c` | `spi_transfer.delay_usecs` 在 6.1 已移除 | 改用 `delay.value` + `delay.unit = SPI_DELAY_UNIT_USECS` |
 | `drivers/input/touchscreen/fst2/fts.c` | 缺 `linux/pinctrl/consumer.h`；`.remove` 回调在 6.1 起返回 void | 补 include；I2C 分支保留 `int`，SPI 分支改 `void` |

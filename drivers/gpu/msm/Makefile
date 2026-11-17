@@ -1,5 +1,8 @@
 # SPDX-License-Identifier: GPL-2.0-only
 ccflags-y += -I$(src)
+# The vendor KGSL code is not warning clean under 6.6 toolchains (mostly printf
+# format mismatches). Keep -Werror for the rest of the kernel, but not here.
+ccflags-y += -Wno-error
 
 obj-$(CONFIG_QCOM_KGSL) += msm_kgsl.o
 

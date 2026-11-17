@@ -1,0 +1,105 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: GPL-2.0
+#
+# Assemble flashable images for the Xiaomi Pad 6 Pro (liuqin) from a 6.6 build:
+#
+#   boot.img       : our Image + the stock ramdisk (boot header v4)
+#   dtbo.img       : stock liuqin overlays (the vendor modules are 5.10 code, so
+#                    the stock devicetree is what they expect)
+#   vbmeta.img     : fresh vbmeta with AVB verification disabled
+#   vendor_dlkm.img: (optional) ext4 image with the 6.6 vendor modules
+#
+# Usage:
+#   ./pack-liuqin.sh                       # uses ../incoming/liuqin as stock dir
+#   STOCK_DIR=/path ./pack-liuqin.sh
+#   ./pack-liuqin.sh --no-vendor-dlkm
+#
+set -euo pipefail
+
+KERNEL_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+cd "${KERNEL_DIR}"
+
+DIST_DIR="${DIST_DIR:-${KERNEL_DIR}/dist}"
+STOCK_DIR="${STOCK_DIR:-${KERNEL_DIR}/../incoming/liuqin}"
+WORK_DIR="${WORK_DIR:-${KERNEL_DIR}/out/pack}"
+TOOLS="${KERNEL_DIR}/tools/liuqin"
+IMAGE="${DIST_DIR}/Image"
+
+# partition size of vendor_dlkm on liuqin (grow the image if the modules need it)
+VENDOR_DLKM_SIZE="${VENDOR_DLKM_SIZE:-33554432}"   # 32 MiB
+DO_VENDOR_DLKM=1
+[ "${1:-}" = "--no-vendor-dlkm" ] && DO_VENDOR_DLKM=0
+
+msg() { printf '\033[1;32m==>\033[0m %s\n' "$*"; }
+die() { printf '\033[1;31m!!!\033[0m %s\n' "$*" >&2; exit 1; }
+
+[ -f "${IMAGE}" ] || die "${IMAGE} not found, run ./build-liuqin.sh first"
+[ -f "${STOCK_DIR}/boot.img" ] || die "${STOCK_DIR}/boot.img not found"
+mkdir -p "${DIST_DIR}" "${WORK_DIR}"
+
+################################################################################
+## boot.img
+msg "unpacking the stock boot image for its ramdisk and header arguments"
+rm -rf "${WORK_DIR}/boot"
+BOOT_ARGS=$(python3 "${TOOLS}/unpack_bootimg.py" \
+	--boot_img "${STOCK_DIR}/boot.img" --out "${WORK_DIR}/boot" \
+	--format mkbootimg)
+[ -f "${WORK_DIR}/boot/ramdisk" ] || die "stock ramdisk not extracted"
+
+# reuse every stock argument, but plug in our kernel
+BOOT_ARGS=$(printf '%s' "${BOOT_ARGS}" | sed -e 's|--kernel [^ ]*|--kernel '"${IMAGE}"'|')
+msg "repacking boot.img"
+# shellcheck disable=SC2086
+python3 "${TOOLS}/mkbootimg.py" ${BOOT_ARGS} \
+	--ramdisk "${WORK_DIR}/boot/ramdisk" \
+	--output "${DIST_DIR}/boot.img"
+
+################################################################################
+## dtbo.img
+if [ -f "${DIST_DIR}/dtbo.img" ]; then
+	msg "keeping the dtbo.img built from source"
+elif [ -f "${STOCK_DIR}/dtbo.img" ]; then
+	msg "using the stock dtbo.img (vendor modules expect the 5.10 devicetree)"
+	cp "${STOCK_DIR}/dtbo.img" "${DIST_DIR}/dtbo.img"
+else
+	msg "warning: no dtbo.img available"
+fi
+
+################################################################################
+## vbmeta.img
+msg "generating vbmeta.img with AVB verification disabled (flags=2)"
+python3 "${TOOLS}/avbtool.py" make_vbmeta_image \
+	--flags 2 --padding_size 4096 --algorithm NONE \
+	--output "${DIST_DIR}/vbmeta.img"
+
+################################################################################
+## vendor_dlkm.img
+if [ "${DO_VENDOR_DLKM}" = 1 ] && [ -d "${DIST_DIR}/vendor_dlkm" ]; then
+	msg "packing vendor_dlkm.img (ext4, ${VENDOR_DLKM_SIZE} bytes)"
+	rm -f "${DIST_DIR}/vendor_dlkm.img"
+	mke2fs -q -t ext4 -b 4096 -L vendor_dlkm -d "${DIST_DIR}/vendor_dlkm" \
+		"${DIST_DIR}/vendor_dlkm.img" $((VENDOR_DLKM_SIZE / 4096))
+	e2fsck -fy "${DIST_DIR}/vendor_dlkm.img" >/dev/null || true
+elif [ "${DO_VENDOR_DLKM}" = 1 ]; then
+	msg "note: ${DIST_DIR}/vendor_dlkm missing, run ./build-vendor.sh first"
+fi
+
+################################################################################
+msg "artifacts"
+( cd "${DIST_DIR}" && ls -lh boot.img dtbo.img vbmeta.img vendor_dlkm.img 2>/dev/null || true )
+( cd "${DIST_DIR}" && sha256sum boot.img dtbo.img vbmeta.img 2>/dev/null || true )
+
+cat <<'EOF'
+
+Flash (bootloader unlocked, device in fastboot):
+
+  fastboot flash boot       dist/boot.img
+  fastboot flash dtbo       dist/dtbo.img
+  fastboot flash vbmeta     dist/vbmeta.img
+  fastboot flash vendor_dlkm dist/vendor_dlkm.img   # only with the module build
+
+  # vendor_boot is left untouched: it carries the platform dtb the stock
+  # devicetree (and therefore the vendor modules) expects.
+
+Rollback: re-flash the stock boot/dtbo/vbmeta from the ROM zip.
+EOF

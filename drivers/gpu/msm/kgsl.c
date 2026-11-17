@@ -4847,8 +4847,10 @@ static int _register_device(struct kgsl_device *device)
 
 	set_dma_ops(device->dev, NULL);
 
-	kobject_init_and_add(&device->gpu_sysfs_kobj, &kgsl_gpu_sysfs_ktype,
+	ret = kobject_init_and_add(&device->gpu_sysfs_kobj, &kgsl_gpu_sysfs_ktype,
 		kernel_kobj, "gpu");
+	if (ret)
+		pr_err("kgsl: failed to create /sys/kernel/gpu: %d\n", ret);
 
 	return 0;
 }
