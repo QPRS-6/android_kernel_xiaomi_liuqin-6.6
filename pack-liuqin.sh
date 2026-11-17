@@ -96,6 +96,25 @@ python3 "${TOOLS}/avbtool.py" make_vbmeta_image \
 if [ -f "${DIST_DIR}/vendor_ramdisk.lz4" ]; then
 	msg "repacking vendor_boot.img with our modules"
 	rm -rf "${WORK_DIR}/vendor_boot"
+	# SELF_DT=1 replaces the stock dtb section with the platform devicetree we
+	# build ourselves. The bootloader expects a DTBO-style image with a table of
+	# contents (it matches the entries by qcom,msm-id/qcom,board-id); a plain
+	# concatenation of dtbs is accepted but only the first FDT is ever used, so
+	# build a real image and keep capep first.
+	if [ "${SELF_DT:-0}" = 1 ]; then
+		msg "dtb section: our own devicetree (capep + cape + cape-family)"
+		rm -f "${WORK_DIR}/dtb.self.img"
+		python3 "${TOOLS}/mkdtboimg.py" create "${WORK_DIR}/dtb.self.img" \
+			--page_size=4096 \
+			"${DIST_DIR}/capep.dtb" "${DIST_DIR}/cape.dtb" \
+			"${DIST_DIR}/cape-family.dtb"
+		VB_DTB="${WORK_DIR}/dtb.self.img"
+		VB_OUT="${DIST_DIR}/vendor_boot.selfdt.img"
+	else
+		msg "dtb section: stock (${STOCK_DIR}/vendor_boot.img)"
+		VB_DTB="${WORK_DIR}/vendor_boot/dtb"
+		VB_OUT="${DIST_DIR}/vendor_boot.img"
+	fi
 	VB_ARGS=$(python3 "${TOOLS}/unpack_bootimg.py" \
 		--boot_img "${STOCK_DIR}/vendor_boot.img" \
 		--out "${WORK_DIR}/vendor_boot" --format mkbootimg)
@@ -138,9 +157,9 @@ if [ -f "${DIST_DIR}/vendor_ramdisk.lz4" ]; then
 		--ramdisk_type 1 \
 		--ramdisk_name "" \
 		--vendor_ramdisk_fragment "${DIST_DIR}/vendor_ramdisk.lz4" \
-		--dtb "${WORK_DIR}/vendor_boot/dtb" \
+		--dtb "${VB_DTB}" \
 		--vendor_bootconfig "${VB_BOOTCONFIG}" \
-		--vendor_boot "${DIST_DIR}/vendor_boot.img"
+		--vendor_boot "${VB_OUT}"
 else
 	msg "note: dist/vendor_ramdisk.lz4 missing, run ./build-vendor.sh ramdisk"
 fi
