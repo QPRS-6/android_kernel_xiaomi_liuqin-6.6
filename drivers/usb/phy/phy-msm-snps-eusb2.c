@@ -1227,9 +1227,16 @@ static struct platform_driver msm_eusb2_phy_driver = {
  */
 static int __init msm_eusb2_phy_driver_init(void)
 {
+	struct device_node *np;
 	int ret;
 
 	pr_err("liuqin: eusb2 module init start\n");
+
+	/* LIUQIN bring-up: a registered driver with no matching device looks
+	 * exactly like a driver that never probed, so say which it is. */
+	np = of_find_compatible_node(NULL, NULL, "qcom,usb-snps-eusb2-phy");
+	pr_err("liuqin: eusb2 of node %s\n", np ? of_node_full_name(np) : "MISSING");
+	of_node_put(np);
 
 	ret = platform_driver_register(&msm_eusb2_phy_driver);
 
