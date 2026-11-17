@@ -1019,21 +1019,27 @@ early_param("android_arch_task_struct_size", task_struct_vendor_size_setup);
 #define LIUQIN_FB_PHYS		0xb8000000UL
 #define LIUQIN_FB_STRIDE	11520		/* 2880 px * 4 */
 #define LIUQIN_FB_WIDTH		2880
-#define LIUQIN_FB_BAR_ROWS	40
+/* Draw in the middle of the panel: the top edge is clipped by the rounded
+ * corners and the bezel, which hid the earlier 40-row bar completely. */
+#define LIUQIN_FB_BAR_TOP	750
+#define LIUQIN_FB_BAR_ROWS	300
 
 /*
  * Stage numbers (main.c):
  *   1 mm_core_init   2 sched_init   3 init_IRQ    4 time_init
  *   5 console_init   6 init thread  7 smp_init
- * arch/arm64/kernel/setup.c uses 8/9/10 for the three setup_arch points, so a
- * fully finished setup_arch shows a bar spanning the whole width.
+ * arch/arm64/kernel/setup.c uses 8/9/10 for the three setup_arch points and
+ * paints a full-width bar along the very top edge, so a finished setup_arch is
+ * visible as a white line up there while this one shows the later stages in the
+ * middle of the panel.
  */
 static void __init liuqin_mark(unsigned int stage)
 {
 	void __iomem *p;
 	int row, x, width;
 
-	p = ioremap(LIUQIN_FB_PHYS, LIUQIN_FB_STRIDE * LIUQIN_FB_BAR_ROWS);
+	p = ioremap(LIUQIN_FB_PHYS + LIUQIN_FB_BAR_TOP * LIUQIN_FB_STRIDE,
+		    LIUQIN_FB_STRIDE * LIUQIN_FB_BAR_ROWS);
 	if (!p)
 		return;
 

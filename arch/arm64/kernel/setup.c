@@ -306,6 +306,25 @@ u64 cpu_logical_map(unsigned int cpu)
 #define LIUQIN_FB_STRIDE	11520		/* 2880 px * 4 */
 #define LIUQIN_FB_WIDTH		2880
 #define LIUQIN_FB_BAR_ROWS	40
+#define LIUQIN_FB_LINE_ROW	690
+
+/*
+ * Self-test line: eight full-width rows in the middle of the panel. init/main.c
+ * paints its progress bar below this, so if this line shows up we know
+ * early_memremap works and the middle of the panel is really visible.
+ */
+static void __init liuqin_mark_line(void)
+{
+	void *p;
+
+	p = early_memremap(LIUQIN_FB_PHYS + LIUQIN_FB_LINE_ROW * LIUQIN_FB_STRIDE,
+			   8 * LIUQIN_FB_STRIDE);
+	if (!p)
+		return;
+
+	memset(p, 0xff, 8 * LIUQIN_FB_STRIDE);
+	early_memunmap(p, 8 * LIUQIN_FB_STRIDE);
+}
 
 static void __init liuqin_mark(unsigned int stage)
 {
@@ -405,6 +424,7 @@ void __init __no_sanitize_address setup_arch(char **cmdline_p)
 	request_standard_resources();
 
 	liuqin_mark(10);		/* setup_arch finished */
+	liuqin_mark_line();
 
 	early_ioremap_reset();
 
