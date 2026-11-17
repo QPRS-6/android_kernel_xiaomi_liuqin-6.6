@@ -91,15 +91,20 @@ if [ -f "${DIST_DIR}/vendor_ramdisk.lz4" ]; then
 		--boot_img "${STOCK_DIR}/vendor_boot.img" \
 		--out "${WORK_DIR}/vendor_boot" --format mkbootimg)
 	VB_PAGESIZE=$(printf '%s' "${VB_ARGS}" | grep -o -- '--pagesize [^ ]*' | awk '{print $2}')
+	VB_BASE=$(printf '%s' "${VB_ARGS}" | grep -o -- '--base [^ ]*' | awk '{print $2}')
+	VB_KOFF=$(printf '%s' "${VB_ARGS}" | grep -o -- '--kernel_offset [^ ]*' | awk '{print $2}')
+	VB_ROFF=$(printf '%s' "${VB_ARGS}" | grep -o -- '--ramdisk_offset [^ ]*' | awk '{print $2}')
+	VB_TOFF=$(printf '%s' "${VB_ARGS}" | grep -o -- '--tags_offset [^ ]*' | awk '{print $2}')
+	VB_DOFF=$(printf '%s' "${VB_ARGS}" | grep -o -- '--dtb_offset [^ ]*' | awk '{print $2}')
 	VB_CMDLINE=$(printf '%s' "${VB_ARGS}" | sed -n 's/.*--vendor_cmdline \(.*\) --board.*/\1/p' | tr -d "'")
 	python3 "${TOOLS}/mkbootimg.py" \
 		--header_version 4 \
 		--pagesize "${VB_PAGESIZE:-0x00001000}" \
-		--base 0x00000000 \
-		--kernel_offset 0x00008000 \
-		--ramdisk_offset 0x01000000 \
-		--tags_offset 0x00000100 \
-		--dtb_offset 0x0000000001f00000 \
+		--base "${VB_BASE:-0x00000000}" \
+		--kernel_offset "${VB_KOFF:-0x00008000}" \
+		--ramdisk_offset "${VB_ROFF:-0x01000000}" \
+		--tags_offset "${VB_TOFF:-0x00000100}" \
+		--dtb_offset "${VB_DOFF:-0x0000000001f00000}" \
 		--vendor_cmdline "${VB_CMDLINE}" \
 		--board "" \
 		--ramdisk_type 1 \
