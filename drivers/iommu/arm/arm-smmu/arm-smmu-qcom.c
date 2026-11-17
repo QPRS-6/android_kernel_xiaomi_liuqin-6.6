@@ -2005,8 +2005,16 @@ static int qsmmuv500_tbu_probe(struct platform_device *pdev)
 	tbu->num_sids = of_read_number(cell + 1, 1);
 
 	ret = of_property_read_u32(dev->of_node, "qcom,iova-width", &tbu->iova_width);
-	if (ret < 0)
-		return ret;
+	if (ret < 0) {
+		/*
+		 * LIUQIN bring-up: the vendor devicetree does not carry
+		 * qcom,iova-width. It is only consulted by the ECATS debug path to
+		 * reject impossible IOVAs, so a permissive default is harmless -
+		 * but without it the probe fails with -EINVAL, leaving every TBU
+		 * (and therefore every SMMU consumer: USB, display, camera) down.
+		 */
+		tbu->iova_width = 48;
+	}
 
 	dev_set_drvdata(dev, tbu);
 	return 0;
