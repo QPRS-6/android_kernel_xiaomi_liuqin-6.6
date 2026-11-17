@@ -1032,7 +1032,7 @@ early_param("android_arch_task_struct_size", task_struct_vendor_size_setup);
  * region is 0x2b00000 (45 MiB) but only the first 20.7 MiB is scanned out,
  * which is why fourteen 3.2 MiB chunks all came out white. */
 #define LIUQIN_FB_BYTES		0x13c6800UL
-#define LIUQIN_CHUNKS		12
+#define LIUQIN_CHUNKS		16
 #define LIUQIN_CHUNK_WORDS	((LIUQIN_FB_BYTES / LIUQIN_CHUNKS) / 4)
 
 unsigned int liuqin_fb_stage;
@@ -1578,13 +1578,13 @@ static int run_init_process(const char *init_filename)
 
 	/*
 	 * 11 bands means we are inside the exec attempt; kernel_execve() only
-	 * returns on failure, in which case 12 bands show up. So 11 bands at the
-	 * panic means userspace init really started (and died), 12 means the
-	 * binary could not be executed at all.
+	 * returns on failure, and then the number of bands is the errno:
+	 * 2 = ENOENT (interpreter/binary missing), 8 = ENOEXEC (not runnable),
+	 * 13 = EACCES, 1 = EPERM ...
 	 */
 	liuqin_mark(11);
 	ret = kernel_execve(init_filename, argv_init, envp_init);
-	liuqin_mark(12);
+	liuqin_mark(ret < 0 ? min_t(int, -ret, 15) : 15);
 	return ret;
 }
 
