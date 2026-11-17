@@ -125,31 +125,57 @@ build_vendor_ramdisk() {
 	mkdir -p "${RAMDISK_STAGE}/lib/modules"
 
 	local staged=0
+	# EXCLUDE: space separated module basenames to leave out of the ramdisk.
+	# Default: the big vendor display/GPU drivers, because a probe failure in
+	# them panics before we have any way to read a log on this device.
+	local exclude="${EXCLUDE:-msm_drm.ko msm_kgsl.ko msm-mmrm.ko}"
 	add_module() {
 		local ko="$1"
 		[ -f "${ko}" ] || return 0
 		local name
 		name=$(basename "${ko}")
 		[ "${name}" = "msm.ko" ] && return 0   # clashes with the vendor msm_drm
+		case " ${exclude} " in *" ${name} "*) return 0 ;; esac
 		"${STRIP}" --strip-debug -o "${RAMDISK_STAGE}/lib/modules/${name}" "${ko}"
 		staged=$((staged + 1))
 	}
 
-	# 1. every module our kernel built. The vendor kernel keeps its drivers as
-	#    modules too (the stock vintage ramdisk carries 352 of them), and a
-	#    missing one (arm-smmu, qcom_scm, qcom_smem...) breaks first stage mount,
-	#    so ship the whole set and let depmod order the dependencies.
-	while IFS= read -r -d '' ko; do
-		add_module "${ko}"
-	done < <(find "${OUT_DIR}" -name '*.ko' -print0 2>/dev/null)
+	# 1. every module our kernel built (unless MODLIST narrows it down).
+	#    The vendor kernel keeps its drivers as modules too (the stock ramdisk
+	#    carries 352 of them), and a missing one (arm-smmu, qcom-scn, smem...)
+	#    breaks first stage mount.
+	if [ -z "${MODLIST:-}" ]; then
+		while IFS= read -r -d '' ko; do
+			add_module "${ko}"
+		done < <(find "${OUT_DIR}" -name '*.ko' -print0 2>/dev/null)
+	fi
+
+	# MODLIST=<file>: only ship the modules named in that file (e.g. the stock
+	# vendor_boot modules.load, the vendor list of first stage modules in
+	# dependency order). Everything else stays out, so a crash cannot come from
+	# a module we did not need.
+	if [ -n "${MODLIST:-}" ] && [ -f "${MODLIST}" ]; then
+		msg "restricting the module set to ${MODLIST}"
+		while IFS= read -r name; do
+			[ -n "${name}" ] || continue
+			add_module "$(find "${OUT_DIR}" "${QCOM}" -name "${name}" -print -quit 2>/dev/null)"
+		done < "${MODLIST}"
+		# 5.10 -> 6.6 renames: the stock list says ufs_qcom.ko / msm-geni-se.ko,
+		# this tree has ufs-qcom.ko and split geni drivers.
+		for name in ${EXTRA_MODULES:-ufs-qcom.ko spi-msm-geni.ko i2c-msm-geni.ko}; do
+			add_module "$(find "${OUT_DIR}" "${QCOM}" -name "${name}" -print -quit 2>/dev/null)"
+		done
+	fi
 
 	# 2. the vendor modules (display/GPU, audio/camera/wlan once ported)
-	while IFS= read -r -d '' ko; do
-		add_module "${ko}"
-	done < <(find "${QCOM}" -name '*.ko' -print0 2>/dev/null)
+	if [ -z "${MODLIST:-}" ]; then
+		while IFS= read -r -d '' ko; do
+			add_module "${ko}"
+		done < <(find "${QCOM}" -name '*.ko' -print0 2>/dev/null)
 
-	# 2b. the vendor drivers that live in the kernel tree (KGSL)
-	add_module "${OUT_DIR}/drivers/gpu/msm/msm_kgsl.ko"
+		# 2b. the vendor drivers that live in the kernel tree (KGSL)
+		add_module "${OUT_DIR}/drivers/gpu/msm/msm_kgsl.ko"
+	fi
 
 	# 3. dependency metadata + the load list
 	( cd "${RAMDISK_STAGE}/lib/modules" && ls *.ko | sort > modules.load )
