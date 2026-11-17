@@ -209,6 +209,15 @@ static long liuqin_last_ret;
 /* Last module that failed to load, drawn as the third line. */
 static char liuqin_bad_module[48];
 
+/* Where the oops happened, drawn as the third line instead when set. */
+static char liuqin_fault_info[80];
+
+void liuqin_fb_note_fault(unsigned long pc, unsigned long lr)
+{
+	snprintf(liuqin_fault_info, sizeof(liuqin_fault_info),
+		 "pc %pS lr %pS", (void *)pc, (void *)lr);
+}
+
 void liuqin_fb_note_syscall(int scno, long ret)
 {
 	liuqin_last_scno = scno;
@@ -321,6 +330,15 @@ void liuqin_fb_dump_log(void)
 						 col * font->width * LIUQIN_TXT_SCALE,
 						 2 * font->height * LIUQIN_TXT_SCALE,
 						 liuqin_bad_module[col]);
+		}
+
+		if (liuqin_fault_info[0]) {
+			for (col = 0; liuqin_fault_info[col] &&
+				      col < LIUQIN_TXT_COLS; col++)
+				liuqin_draw_char(fb, font,
+						 col * font->width * LIUQIN_TXT_SCALE,
+						 2 * font->height * LIUQIN_TXT_SCALE,
+						 liuqin_fault_info[col]);
 		}
 	}
 

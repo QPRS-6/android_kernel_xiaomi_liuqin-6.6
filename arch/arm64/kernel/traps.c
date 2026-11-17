@@ -217,6 +217,15 @@ void die(const char *str, struct pt_regs *regs, long err)
 
 	raw_spin_lock_irqsave(&die_lock, flags);
 
+	/* LIUQIN bring-up: record where we died, so the panel can name the
+	 * function without anyone having to read the register dump. */
+	{
+		extern void liuqin_fb_note_fault(unsigned long pc, unsigned long lr);
+
+		if (regs)
+			liuqin_fb_note_fault(instruction_pointer(regs), regs->regs[30]);
+	}
+
 	oops_enter();
 
 	console_verbose();
