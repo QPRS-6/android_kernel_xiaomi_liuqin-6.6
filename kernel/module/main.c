@@ -2556,6 +2556,8 @@ module_param(async_probe, bool, 0644);
  * Keep it uninlined to provide a reliable breakpoint target, e.g. for the gdb
  * helper command 'lx-symbols'.
  */
+static bool liuqin_usbmod_interesting(const char *name);
+
 static noinline int do_init_module(struct module *mod)
 {
 	int ret = 0;
@@ -2596,14 +2598,10 @@ static noinline int do_init_module(struct module *mod)
 		 * such a module, so leaving it idle is safe enough for bring-up;
 		 * revert once the port is done.
 		 */
-		pr_warn("liuqin: mod %s init failed (%d), ignoring\n", mod->name, ret);
+		pr_warn("liuqin: usbmod %s init failed (%d)\n", mod->name, ret);
 		ret = 0;
-	} else if (strstr(mod->name, "eusb2") || strstr(mod->name, "repeater") ||
-		   strstr(mod->name, "dwc3")) {
-		/* LIUQIN bring-up: those three decide whether USB comes up, and a
-		 * module that was never loaded looks exactly like one whose probe
-		 * deferred, which wasted a lot of time. */
-		pr_err("liuqin: mod %s init ok\n", mod->name);
+	} else if (liuqin_usbmod_interesting(mod->name)) {
+		pr_err("liuqin: usbmod %s init ok\n", mod->name);
 	}
 	if (ret > 0) {
 		pr_warn("%s: '%s'->init suspiciously returned %d, it should "
@@ -3227,6 +3225,17 @@ static int idempotent_wait_for_completion(struct idempotent *u)
 	return u->ret;
 }
 
+/*
+ * LIUQIN bring-up: the USB stack is what we are chasing, and a module that was
+ * never loaded is indistinguishable from one whose probe deferred. Report the
+ * few that matter by name; init_module_from_file() reports the rest.
+ */
+static bool liuqin_usbmod_interesting(const char *name)
+{
+	return strstr(name, "eusb2") || strstr(name, "repeater") ||
+	       strstr(name, "dwc3");
+}
+
 static int init_module_from_file(struct file *f, const char __user * uargs, int flags)
 {
 	struct load_info info = { };
@@ -3262,16 +3271,22 @@ static int init_module_from_file(struct file *f, const char __user * uargs, int 
 		int err = load_module(&info, uargs, flags);
 
 		/*
-		 * LIUQIN bring-up: a module that fails to load prints nothing at
-		 * all, which looks exactly like one whose probe deferred. Name
-		 * it and the errno on the panel.
+		 * LIUQIN bring-up: report the USB modules by name, and make a
+		 * failed load visible at all - it used to print nothing, so it
+		 * looked exactly like a deferred probe.
 		 */
 		if (err < 0) {
 			extern const char *liuqin_fb_module_name(void);
 
-			pr_err("liuqin: mod load failed (%d): %s\n", err,
-			       liuqin_fb_module_name());
+			pr_err("liuqin: usbmod %s load failed (%d)\n",
+			       liuqin_fb_module_name(), err);
 			liuqin_fb_note_module(NULL, err);
+		} else {
+			extern const char *liuqin_fb_module_name(void);
+
+			if (liuqin_usbmod_interesting(liuqin_fb_module_name()))
+				pr_err("liuqin: usbmod %s loaded\n",
+				       liuqin_fb_module_name());
 		}
 		return err;
 	}
