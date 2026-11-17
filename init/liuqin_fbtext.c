@@ -422,8 +422,14 @@ static struct delayed_work liuqin_dump_work;
  */
 static void liuqin_periodic_dump(struct work_struct *work)
 {
+	static int snapshots;
+
 	liuqin_kmsg_dump(NULL, KMSG_DUMP_OOPS);
-	schedule_delayed_work(&liuqin_dump_work, msecs_to_jiffies(5000));
+
+	/* A few snapshots are enough to show where things stall; after that the
+	 * screen stays put so it can actually be read. */
+	if (++snapshots < 3)
+		schedule_delayed_work(&liuqin_dump_work, msecs_to_jiffies(8000));
 }
 
 static int __init liuqin_fbtext_init(void)
