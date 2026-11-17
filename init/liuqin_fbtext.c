@@ -37,17 +37,49 @@ static char liuqin_lines[LIUQIN_TXT_LINES][LIUQIN_TXT_COLS + 1];
 static int liuqin_head;
 static int liuqin_count;
 
+/* init's failing syscalls, kept separately so the panic dump cannot push them
+ * off the screen (the dump prints ~20 lines per CPU). */
+#define LIUQIN_SYSCALL_LINES	12
+static char liuqin_syscall_lines[LIUQIN_SYSCALL_LINES][LIUQIN_TXT_COLS + 1];
+static int liuqin_syscall_head;
+static int liuqin_syscall_count;
+
 /* Set by the panic hook: draw the stride calibration instead of the log. */
 bool liuqin_calibrate;
 
+static bool liuqin_is_noise(const char *line)
+{
+	/* register dumps and secondary-CPU traces eat the whole window */
+	if (strstr(line, "pstate:") || strstr(line, " x0:") ||
+	    strstr(line, "pc : ") || strstr(line, "lr : "))
+		return true;
+	if (strstr(line, "x19:") || strstr(line, "x20:") ||
+	    strstr(line, " x29:") || strstr(line, " sp: "))
+		return true;
+
+	return false;
+}
+
 static void liuqin_push_line(const char *text, int len)
 {
-	char *dst = liuqin_lines[liuqin_head];
+	char *dst;
 	int i;
 
 	if (len > LIUQIN_TXT_COLS)
 		len = LIUQIN_TXT_COLS;
 
+	/* Start a fresh window at the panic message: everything before it is less
+	 * interesting, and the per-CPU dump that follows would push it off. */
+	if (len > 0 && (!strncmp(text, "Kernel panic", 12) ||
+			!strncmp(text, "Internal error", 14))) {
+		liuqin_head = 0;
+		liuqin_count = 0;
+	}
+
+	if (len > 0 && liuqin_is_noise(text))
+		return;
+
+	dst = liuqin_lines[liuqin_head];
 	for (i = 0; i < len; i++)
 		dst[i] = (text[i] >= 0x20 && text[i] < 0x7f) ? text[i] : ' ';
 	dst[len] = '\0';
@@ -55,6 +87,15 @@ static void liuqin_push_line(const char *text, int len)
 	liuqin_head = (liuqin_head + 1) % LIUQIN_TXT_LINES;
 	if (liuqin_count < LIUQIN_TXT_LINES)
 		liuqin_count++;
+
+	/* Keep the last few "init: syscall ..." lines in their own ring. */
+	if (len > 12 && !strncmp(text, "init: syscall", 13)) {
+		memcpy(liuqin_syscall_lines[liuqin_syscall_head], dst,
+		       LIUQIN_TXT_COLS + 1);
+		liuqin_syscall_head = (liuqin_syscall_head + 1) % LIUQIN_SYSCALL_LINES;
+		if (liuqin_syscall_count < LIUQIN_SYSCALL_LINES)
+			liuqin_syscall_count++;
+	}
 }
 
 static void liuqin_draw_char(u32 *fb, const struct font_desc *font,
@@ -150,6 +191,23 @@ void liuqin_fb_dump_log(void)
 			liuqin_draw_char(fb, font,
 					 col * font->width * LIUQIN_TXT_SCALE,
 					 line * font->height * LIUQIN_TXT_SCALE,
+					 s[col]);
+	}
+
+	/* init's failing syscalls, pinned to the bottom of the screen. */
+	first = liuqin_syscall_head - liuqin_syscall_count;
+	if (first < 0)
+		first += LIUQIN_SYSCALL_LINES;
+
+	for (line = 0; line < liuqin_syscall_count; line++) {
+		const char *s = liuqin_syscall_lines[(first + line) %
+						    LIUQIN_SYSCALL_LINES];
+		int row = LIUQIN_TXT_LINES - LIUQIN_SYSCALL_LINES + line;
+
+		for (col = 0; s[col] && col < LIUQIN_TXT_COLS; col++)
+			liuqin_draw_char(fb, font,
+					 col * font->width * LIUQIN_TXT_SCALE,
+					 row * font->height * LIUQIN_TXT_SCALE,
 					 s[col]);
 	}
 
