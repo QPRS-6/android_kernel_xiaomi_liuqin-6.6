@@ -836,7 +836,8 @@ static int msm_eusb2_phy_set_suspend(struct usb_phy *uphy, int suspend)
 			 * shutdown.
 			 */
 			if (phy->ref_clk && !phy->ref_clk_enable &&
-					!(phy->ur->flags & UR_AUTO_RESUME_SUPPORTED)) {
+					!(phy->ur && (phy->ur->flags &
+						      UR_AUTO_RESUME_SUPPORTED))) {
 				phy->ref_clk_enable = true;
 				clk_prepare_enable(phy->ref_clk);
 			}
@@ -856,7 +857,8 @@ static int msm_eusb2_phy_set_suspend(struct usb_phy *uphy, int suspend)
 			goto suspend_exit;
 
 		if (phy->ref_clk && phy->ref_clk_enable &&
-					!(phy->ur->flags & UR_AUTO_RESUME_SUPPORTED)) {
+					!(phy->ur && (phy->ur->flags &
+						      UR_AUTO_RESUME_SUPPORTED))) {
 			clk_disable_unprepare(phy->ref_clk);
 			phy->ref_clk_enable = false;
 		}
@@ -997,8 +999,16 @@ static int msm_eusb2_phy_probe(struct platform_device *pdev)
 
 	ur = devm_usb_get_repeater_by_phandle(dev, "usb-repeater", 0);
 	if (IS_ERR(ur)) {
-		ret = PTR_ERR(ur);
-		goto err_ret;
+		/*
+		 * LIUQIN bring-up: the eUSB2 repeater hangs off i2c
+		 * (nxp,eusb2-repeater at 0x4f) and will not be available unless
+		 * that bus and its LDOs came up. It is a redriver, so carry on
+		 * without it instead of deferring the whole USB stack; the
+		 * usb_repeater_* helpers are all NULL safe.
+		 */
+		dev_warn(dev, "liuqin: no eusb2 repeater (%ld), continuing without\n",
+			 PTR_ERR(ur));
+		ur = NULL;
 	}
 
 	res = platform_get_resource_byname(pdev, IORESOURCE_MEM,

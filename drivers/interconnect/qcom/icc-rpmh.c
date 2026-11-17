@@ -561,9 +561,22 @@ int qcom_icc_rpmh_probe(struct platform_device *pdev)
 			qn->clk = devm_clk_get(qp->dev, qn->clk_name);
 			if (IS_ERR(qn->clk)) {
 				ret = PTR_ERR(qn->clk);
-				dev_err(qp->dev, "liuqin: failed to get clk %s, err:(%d)\n",
-					qn->clk_name, ret);
-				goto err_remove_nodes;
+				/*
+				 * LIUQIN bring-up: -ENOENT means the clock is
+				 * simply not in this provider's clock list (the
+				 * vendor DT names QoS clocks 6.6 does not have).
+				 * qn->clk is optional at vote time, so carry on
+				 * instead of failing the whole NoC.
+				 */
+				if (ret == -ENOENT) {
+					dev_warn(qp->dev, "liuqin: no clk %s, continuing\n",
+						 qn->clk_name);
+					qn->clk = NULL;
+				} else {
+					dev_err(qp->dev, "liuqin: failed to get clk %s, err:(%d)\n",
+						qn->clk_name, ret);
+					goto err_remove_nodes;
+				}
 			}
 		}
 

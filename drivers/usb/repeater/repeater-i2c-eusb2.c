@@ -278,6 +278,10 @@ static int eusb2_repeater_i2c_probe(struct i2c_client *client)
 	const struct of_device_id *match;
 	int ret, num_elem;
 
+	/* LIUQIN bring-up: dev_err_probe() hides -EPROBE_DEFER, which is exactly
+	 * what we need to see here. */
+	dev_info(dev, "liuqin: eusb2 repeater probe\n");
+
 	er = devm_kzalloc(dev, sizeof(*er), GFP_KERNEL);
 	if (!er)
 		return -ENOMEM;
@@ -303,12 +307,17 @@ static int eusb2_repeater_i2c_probe(struct i2c_client *client)
 
 	ret = devm_regulator_bulk_get_const(dev, NUM_SUPPLIES,
 			eusb2_repeater_supplies, &er->supplies);
-	if (ret < 0)
-		return dev_err_probe(dev, ret, "unable to parse regulators from dt\n");
+	if (ret < 0) {
+		dev_err(dev, "liuqin: repeater supplies: %d\n", ret);
+		return ret;
+	}
 
 	er->reset_gpiod = devm_gpiod_get_optional(dev, "reset", GPIOD_OUT_HIGH);
-	if (IS_ERR(er->reset_gpiod))
+	if (IS_ERR(er->reset_gpiod)) {
+		dev_err(dev, "liuqin: repeater reset gpio: %ld\n",
+			PTR_ERR(er->reset_gpiod));
 		return PTR_ERR(er->reset_gpiod);
+	}
 
 	num_elem = of_property_count_elems_of_size(dev->of_node, "qcom,param-override-seq",
 				sizeof(*er->param_override_seq));
@@ -364,7 +373,11 @@ static int eusb2_repeater_i2c_probe(struct i2c_client *client)
 	er->ur.powerup		= eusb2_repeater_powerup;
 	er->ur.powerdown	= eusb2_repeater_powerdown;
 
-	return usb_add_repeater_dev(&er->ur);
+	ret = usb_add_repeater_dev(&er->ur);
+	if (ret)
+		dev_err(dev, "liuqin: usb_add_repeater_dev: %d\n", ret);
+
+	return ret;
 }
 
 static void eusb2_repeater_i2c_remove(struct i2c_client *client)
