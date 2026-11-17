@@ -348,7 +348,7 @@ static void __exit __best_effort_exit(void)
  * call. Keep trying in the background so the log channel comes up as soon as
  * the device node exists.
  */
-#define PSBLK_RETRY_MAX	60
+#define PSBLK_RETRY_MAX	3
 #define PSBLK_RETRY_MS	500
 
 static struct delayed_work psblk_retry_work;

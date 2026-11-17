@@ -43,6 +43,9 @@ static int liuqin_count;
 #define LIUQIN_SYSCALL_LINES	12
 static char liuqin_syscall_lines[LIUQIN_SYSCALL_LINES][LIUQIN_TXT_COLS + 1];
 static int liuqin_syscall_head;
+/* Newest captured log line, drawn at the top when there is no panic banner. */
+static char liuqin_last_line[LIUQIN_TXT_COLS + 1];
+
 static int liuqin_syscall_count;
 
 /* Set by the panic hook: draw the stride calibration instead of the log. */
@@ -122,6 +125,8 @@ static void liuqin_push_line(const char *text, int len)
 	liuqin_head = (liuqin_head + 1) % LIUQIN_TXT_LINES;
 	if (liuqin_count < LIUQIN_TXT_LINES)
 		liuqin_count++;
+
+	memcpy(liuqin_last_line, dst, LIUQIN_TXT_COLS + 1);
 
 	/* Window full after the panic: stop accepting lines so the reason stays
 	 * at the top of the screen. */
@@ -306,13 +311,22 @@ void liuqin_fb_dump_log(void)
 
 	for (line = 0; line < liuqin_count; line++) {
 		const char *s = liuqin_lines[(first + line) % LIUQIN_TXT_LINES];
-		int row = line + (liuqin_banner[0] ? 3 : 0);
+		int row = line + (liuqin_banner[0] ? 3 : 1);
 
 		for (col = 0; s[col] && col < LIUQIN_TXT_COLS; col++)
 			liuqin_draw_char(fb, font,
 					 col * font->width * LIUQIN_TXT_SCALE,
 					 row * font->height * LIUQIN_TXT_SCALE,
 					 s[col]);
+	}
+
+	/* No panic: show the newest log line at the top so the last thing the
+	 * kernel printed is always visible without reading the whole screen. */
+	if (!liuqin_banner[0] && liuqin_last_line[0]) {
+		for (col = 0; liuqin_last_line[col] && col < LIUQIN_TXT_COLS; col++)
+			liuqin_draw_char(fb, font,
+					 col * font->width * LIUQIN_TXT_SCALE,
+					 0, liuqin_last_line[col]);
 	}
 
 	/* The panic reason, always at the very top, then the last failing
