@@ -134,6 +134,21 @@ static void el0_svc_common(struct pt_regs *regs, int scno, int sc_nr,
 	invoke_syscall(regs, scno, sc_nr, syscall_table);
 
 	/*
+	 * LIUQIN bring-up: init exits silently with status 7 during its first
+	 * stage, so log every failing syscall it makes. The kernel log is the
+	 * only view we have of the userspace side on this device.
+	 */
+	if (unlikely(current->tgid == 1)) {
+		long ret = (long)regs->regs[0];
+
+		if (ret < 0 && ret >= -MAX_ERRNO)
+			pr_info("init: syscall %d failed (%ld)\n", scno, ret);
+		else if (scno == __NR_exit || scno == __NR_exit_group)
+			pr_info("init: exit syscall %d arg %ld\n", scno,
+				(long)regs->orig_x0);
+	}
+
+	/*
 	 * The tracing status may have changed under our feet, so we have to
 	 * check again. However, if we were tracing entry, then we always trace
 	 * exit regardless, as the old entry assembly did.
