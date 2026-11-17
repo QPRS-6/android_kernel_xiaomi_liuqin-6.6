@@ -3380,4 +3380,6 @@ module_exit(kgsl_3d_exit);
 
 MODULE_DESCRIPTION("3D Graphics driver");
 MODULE_LICENSE("GPL v2");
+/* dma-buf symbols live in the DMA_BUF symbol namespace since 6.13 */
+MODULE_IMPORT_NS(DMA_BUF);
 MODULE_SOFTDEP("pre: qcom-arm-smmu-mod nvmem_qfprom");
