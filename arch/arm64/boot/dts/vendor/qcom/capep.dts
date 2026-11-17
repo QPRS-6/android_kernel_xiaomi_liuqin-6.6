@@ -7,3 +7,23 @@
 	compatible = "qcom,capep";
 	qcom,board-id = <0 0>;
 };
+
+/*
+ * Bring-up aid: a fixed ramoops region at the address the stock 5.10
+ * devicetree uses, so a panic on either kernel survives a reboot and can be
+ * read back with the other one. The generic ramoops_region in cape.dtsi relies
+ * on Qualcomm's downstream "mem-type/alloc-ranges" support which upstream
+ * ramoops does not implement, so it never registers here.
+ */
+&ramoops_mem {
+	status = "disabled";
+};
+
+&reserved_memory {
+	ramoops: ramoops@a7000000 {
+		compatible = "ramoops";
+		reg = <0x0 0xa7000000 0x0 0x400000>;
+		console-size = <0x200000>;
+		pmsg-size = <0x200000>;
+	};
+};
