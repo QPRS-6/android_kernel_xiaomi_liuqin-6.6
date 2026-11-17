@@ -13,6 +13,7 @@
 #include <linux/font.h>
 #include <linux/init.h>
 #include <linux/kmsg_dump.h>
+#include <linux/workqueue.h>
 #include <linux/mm.h>
 #include <linux/string.h>
 #include <linux/sizes.h>
@@ -376,8 +377,6 @@ void liuqin_fb_dump_log(void)
 			 (unsigned long)fb + (unsigned long)height * LIUQIN_FB_STRIDE);
 }
 
-static struct kmsg_dumper liuqin_dumper;
-
 static void liuqin_kmsg_dump(struct kmsg_dumper *dumper,
 			     enum kmsg_dump_reason reason)
 {
@@ -399,11 +398,30 @@ static void liuqin_kmsg_dump(struct kmsg_dumper *dumper,
 	liuqin_fb_dump_log();
 }
 
+static struct kmsg_dumper liuqin_dumper;
+static struct delayed_work liuqin_dump_work;
+
+/*
+ * Snapshot the log every few seconds. A hang never triggers the panic path, so
+ * without this the panel would keep showing the boot-time indicators and we
+ * would have no idea where userspace or the kernel got stuck.
+ */
+static void liuqin_periodic_dump(struct work_struct *work)
+{
+	liuqin_kmsg_dump(NULL, KMSG_DUMP_OOPS);
+	schedule_delayed_work(&liuqin_dump_work, msecs_to_jiffies(5000));
+}
+
 static int __init liuqin_fbtext_init(void)
 {
 	liuqin_dumper.dump = liuqin_kmsg_dump;
 	liuqin_dumper.max_reason = KMSG_DUMP_OOPS;
 
-	return kmsg_dump_register(&liuqin_dumper);
+	kmsg_dump_register(&liuqin_dumper);
+
+	INIT_DELAYED_WORK(&liuqin_dump_work, liuqin_periodic_dump);
+	schedule_delayed_work(&liuqin_dump_work, msecs_to_jiffies(8000));
+
+	return 0;
 }
 late_initcall(liuqin_fbtext_init);
