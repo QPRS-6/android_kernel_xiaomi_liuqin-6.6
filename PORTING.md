@@ -250,10 +250,22 @@ vendor 侧源码：`~/文档/kernel/android_kernel_xiaomi_sm8450-modules-6.6`
 
 | 组件 | 状态 |
 | --- | --- |
-| `mmrm-driver` | ✅ `msm-mmrm.ko` 编译通过 |
-| `display-drivers` | 🟡 已修 20+ 处 6.6 接口差异，剩余 DRM atomic helper 签名/EDID 结构等一批改动 |
-| `audio-kernel` / `video-driver` / `camera-kernel` | ⬜ 未开始 |
-| `wlan`(qcacld) / `dataipa` / `datarmnet` | ⬜ 未开始 |
+| `mmrm-driver` | ✅ `msm-mmrm.ko`（softdep: msm_drm 依赖它） |
+| `display-drivers` | ✅ `msm_drm.ko` 25 MB，vermagic 与内核一致（移植清单见下） |
+| `video-driver` | ⬜ 编译无报错但未产出 `.ko`（相关 CONFIG 未开） |
+| `camera-kernel` | 🟡 已修头文件/pinctrl 等，剩余 `linux/dma-iommu.h`（已并入 iommu.h）、`of_gpio_count/of_get_gpio` |
+| `audio-kernel` | 🟡 剩余 `include/sound/cs35l41.h` 与内核同名头冲突等 |
+| `wlan`/`dataipa`/`datarmnet` | ⬜ 未开始 |
+| `drivers/gpu/msm` (KGSL) | ✅ `msm_kgsl.ko` 13 MB（在内核树里） |
+
+已经打好的镜像（`dist/`，全部校验通过）：
+
+| 文件 | 大小 | 说明 |
+| --- | --- | --- |
+| `boot.img` | 37 MB | 我们的 Image + 原厂 ramdisk，header v4，os 12.0.0/2025-09 |
+| `dtbo.img` | 24 MB | 原厂（vendor 模块按 5.10 设备树解析） |
+| `vbmeta.img` | 4 KB | Flags=2，Algorithm NONE |
+| `vendor_dlkm.img` | 276 MB | 367 个模块（含 `msm_kgsl.ko`、`msm_drm.ko`、`msm-mmrm.ko`），e2fsck 通过 |
 
 display-drivers 已经做过的适配（都在 modules 树里）：
 

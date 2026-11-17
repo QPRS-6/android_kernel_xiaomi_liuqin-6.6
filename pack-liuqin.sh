@@ -25,8 +25,14 @@ WORK_DIR="${WORK_DIR:-${KERNEL_DIR}/out/pack}"
 TOOLS="${KERNEL_DIR}/tools/liuqin"
 IMAGE="${DIST_DIR}/Image"
 
-# partition size of vendor_dlkm on liuqin (grow the image if the modules need it)
-VENDOR_DLKM_SIZE="${VENDOR_DLKM_SIZE:-33554432}"   # 32 MiB
+# vendor_dlkm partition size: default to something that fits the staged modules
+# (16 MiB headroom, 1 MiB granularity). Override with VENDOR_DLKM_SIZE=... when
+# the real partition size is known (fastboot getvar partition-size:vendor_dlkm).
+if [ -z "${VENDOR_DLKM_SIZE:-}" ]; then
+	STAGED_KB=$(du -sk "${DIST_DIR}/vendor_dlkm" 2>/dev/null | cut -f1 || echo 0)
+	VENDOR_DLKM_SIZE=$(( (STAGED_KB + 65536 + 1023) / 1024 * 1048576 ))
+	[ "${VENDOR_DLKM_SIZE}" -lt 33554432 ] && VENDOR_DLKM_SIZE=33554432
+fi
 DO_VENDOR_DLKM=1
 [ "${1:-}" = "--no-vendor-dlkm" ] && DO_VENDOR_DLKM=0
 
