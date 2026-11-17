@@ -21,9 +21,9 @@
 
 #define LIUQIN_FB_PHYS		0xb8000000UL
 #define LIUQIN_FB_STRIDE	11520		/* 2880 px * 4, u32 units below */
-#define LIUQIN_TXT_COLS		88
-#define LIUQIN_TXT_LINES	26
-#define LIUQIN_TXT_SCALE	4
+#define LIUQIN_TXT_COLS		118
+#define LIUQIN_TXT_LINES	36
+#define LIUQIN_TXT_SCALE	3
 
 static char liuqin_lines[LIUQIN_TXT_LINES][LIUQIN_TXT_COLS + 1];
 static int liuqin_head;
@@ -50,7 +50,7 @@ static void liuqin_draw_char(u32 *fb, const struct font_desc *font,
 			     int x, int y, unsigned char c)
 {
 	const u8 *glyph = font->data + c * font->height;
-	int row, col;
+	int row, col, sx, sy;
 
 	for (row = 0; row < font->height; row++) {
 		u8 bits = glyph[row];
@@ -61,10 +61,18 @@ static void liuqin_draw_char(u32 *fb, const struct font_desc *font,
 			u32 color = (bits & (0x80 >> col)) ?
 				    0x00ffffff : 0x00000000;
 			u32 *p = line + x + col * LIUQIN_TXT_SCALE;
-			int k;
 
-			for (k = 0; k < LIUQIN_TXT_SCALE; k++)
-				p[k] = color;
+			/* Replicate both ways: without the vertical loop each
+			 * glyph row lands on a single scan line and the text
+			 * turns into sparse horizontal streaks. */
+			for (sx = 0; sx < LIUQIN_TXT_SCALE; sx++)
+				p[sx] = color;
+
+			for (sy = 1; sy < LIUQIN_TXT_SCALE; sy++)
+				memcpy(line + sy * (LIUQIN_FB_STRIDE / 4) + x +
+				       col * LIUQIN_TXT_SCALE,
+				       line + x + col * LIUQIN_TXT_SCALE,
+				       LIUQIN_TXT_SCALE * 4);
 		}
 	}
 }
