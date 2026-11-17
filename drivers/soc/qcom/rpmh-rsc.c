@@ -1724,6 +1724,23 @@ static int rpmh_probe_tcs_config(struct rsc_drv *drv)
 			return ret;
 		ch++;
 	}
+
+	/*
+	 * LIUQIN bring-up: the vendor devicetree (5.10) keeps qcom,tcs-config on
+	 * the RSC node itself instead of describing one "channel" child per TCS
+	 * group, which is what this driver expects since 6.1. Without any child
+	 * the probe ends up with zero channels and fails with -EINVAL, taking
+	 * RPMh - and with it the clocks, power domains and regulators that USB,
+	 * display and the SMMUs depend on - down with it. Treat the RSC node as
+	 * the single channel in that case; the property format is identical.
+	 */
+	if (ch == 0) {
+		ret = rpmh_probe_channel_tcs_config(np, drv, max_tcs, ncpt, 0);
+		if (ret)
+			return ret;
+		ch = 1;
+	}
+
 	drv->num_channels = ch;
 
 	return 0;
