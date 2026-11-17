@@ -148,6 +148,13 @@ if [ -f "${DIST_DIR}/vendor_ramdisk.lz4" ]; then
 		VB_BOOTCONFIG="${WORK_DIR}/vendor_boot/bootconfig.permissive"
 		VB_CMDLINE="${VB_CMDLINE} androidboot.selinux=permissive enforcing=0"
 	fi
+	# PSTORE_BLK=1: pstore/blk "best effort" mode, writing panic/console output
+	# to the partition named by CONFIG_PSTORE_BLK_BLKDEV (dtbo_b here). Default
+	# on during bring-up: it is the only log channel that survives a reset.
+	if [ "${PSTORE_BLK:-1}" = 1 ]; then
+		msg "pstore/blk: best_effort on the configured spare partition"
+		VB_CMDLINE="${VB_CMDLINE} pstore_blk.best_effort=1"
+	fi
 	# DIAG=1: rule out pointer auth / BTI / KASLR problems and keep every
 	# message, for the first bring-up boots.
 	if [ "${DIAG:-0}" = 1 ]; then
