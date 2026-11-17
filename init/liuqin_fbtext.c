@@ -29,9 +29,9 @@
 #define LIUQIN_FB_ROWS		2880
 /* Visible part of the splash buffer, matching the 2880x1800x4 mode. */
 #define LIUQIN_FB_BYTES		0x13c6800UL
-#define LIUQIN_TXT_COLS		70
-#define LIUQIN_TXT_LINES	20
-#define LIUQIN_TXT_SCALE	5
+#define LIUQIN_TXT_COLS		74
+#define LIUQIN_TXT_LINES	40
+#define LIUQIN_TXT_SCALE	3
 
 static char liuqin_lines[LIUQIN_TXT_LINES][LIUQIN_TXT_COLS + 1];
 static int liuqin_head;
