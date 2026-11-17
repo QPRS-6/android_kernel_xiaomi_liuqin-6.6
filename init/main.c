@@ -1035,10 +1035,17 @@ early_param("android_arch_task_struct_size", task_struct_vendor_size_setup);
 #define LIUQIN_CHUNKS		16
 #define LIUQIN_CHUNK_WORDS	((LIUQIN_FB_BYTES / LIUQIN_CHUNKS) / 4)
 
+/*
+ * Two independent bit fields so they do not overwrite each other:
+ *   chunks 0..8  : low  field (9 bits) - syscall number seccomp refused
+ *   chunks 9..14 : high field (6 bits) - boot stage, or init's exit code
+ *   chunk  15    : red once panic() is reached
+ */
+unsigned int liuqin_fb_low;
+unsigned int liuqin_fb_high;
 unsigned int liuqin_fb_stage;
 
-/* Read a value bit by bit: chunk 0..8 carry bits 1,2,4,...,256. */
-void liuqin_fb_paint_bits(unsigned int value)
+void liuqin_fb_paint_fields(void)
 {
 	u32 *base = (u32 *)phys_to_virt(LIUQIN_FB_PHYS);
 	unsigned int chunk, i;
@@ -1051,10 +1058,11 @@ void liuqin_fb_paint_bits(unsigned int value)
 		u32 *p = base + chunk * LIUQIN_CHUNK_WORDS;
 		unsigned int bar = LIUQIN_CHUNK_WORDS * 6 / 10;
 
-		if (chunk < 9 && ((value >> chunk) & 1))
+		if (chunk < 9 && ((liuqin_fb_low >> chunk) & 1))
 			color = 0x00ffffff;
-		if (chunk == LIUQIN_CHUNKS - 1)
-			color = 0x00ff0000;	/* red: we panicked */
+		if (chunk >= 9 && chunk < 15 &&
+		    ((liuqin_fb_high >> (chunk - 9)) & 1))
+			color = 0x00ffffff;
 
 		for (i = 0; i < bar; i++)
 			p[i] = color;
@@ -1064,6 +1072,20 @@ void liuqin_fb_paint_bits(unsigned int value)
 
 	dcache_clean_poc((unsigned long)base,
 			 (unsigned long)base + LIUQIN_FB_BYTES);
+}
+
+/* Low field: a syscall number (0..511). */
+void liuqin_fb_paint_bits(unsigned int value)
+{
+	liuqin_fb_low = value & 0x1ff;
+	liuqin_fb_paint_fields();
+}
+
+/* High field: the code init exited with (masked to the low six bits). */
+void liuqin_fb_paint_exit(unsigned int value)
+{
+	liuqin_fb_high = value & 0x3f;
+	liuqin_fb_paint_fields();
 }
 
 /* Panic: only touch the last chunk, so any bit field painted earlier survives. */
@@ -1086,39 +1108,17 @@ void liuqin_fb_paint_panic(void)
 
 void liuqin_fb_paint(unsigned int panic)
 {
-	u32 *base = (u32 *)phys_to_virt(LIUQIN_FB_PHYS);
-	unsigned int chunk, i;
-
-	if (!base)
-		return;
-
-	for (chunk = 0; chunk < LIUQIN_CHUNKS; chunk++) {
-		u32 color = 0x00000000;
-		u32 *p = base + chunk * LIUQIN_CHUNK_WORDS;
-		/* Leave the tail of every chunk black so that adjacent reached
-		 * chunks show up as separate countable bars. */
-		unsigned int bar = LIUQIN_CHUNK_WORDS * 6 / 10;
-
-		if (chunk < liuqin_fb_stage)
-			color = 0x00ffffff;	/* white: stage reached */
-		if (panic && chunk == LIUQIN_CHUNKS - 1)
-			color = 0x00ff0000;	/* red: panic happened */
-
-		for (i = 0; i < bar; i++)
-			p[i] = color;
-		for (; i < LIUQIN_CHUNK_WORDS; i++)
-			p[i] = 0x00000000;
-	}
-
-	dcache_clean_poc((unsigned long)base,
-			 (unsigned long)base + LIUQIN_FB_BYTES);
+	liuqin_fb_paint_fields();
 }
 
-/* Not __init: fs/binfmt_elf.c marks progress after init memory is freed. */
+/* Not __init: initcall and exec-path markers run after init memory is freed. */
 void liuqin_mark(unsigned int stage)
 {
+	/* The stage lives in the high field so it cannot be confused with the
+	 * syscall number in the low field. */
 	liuqin_fb_stage = stage;
-	liuqin_fb_paint(0);
+	liuqin_fb_high = stage & 0x3f;
+	liuqin_fb_paint_fields();
 }
 
 asmlinkage __visible __init __no_sanitize_address __noreturn __no_stack_protector
