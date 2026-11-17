@@ -198,6 +198,19 @@ void liuqin_fb_calibrate(void)
 			 (unsigned long)base + (unsigned long)chunks * SZ_1M);
 }
 
+/* The panic reason handed over by kernel/panic.c, always drawn as the
+ * first line so it cannot be pushed off by the per-CPU dump. */
+static char liuqin_banner[LIUQIN_TXT_COLS + 1];
+
+void liuqin_fb_panic_banner(const char *msg)
+{
+	int i;
+
+	for (i = 0; i < LIUQIN_TXT_COLS && msg[i]; i++)
+		liuqin_banner[i] = (msg[i] >= 0x20 && msg[i] < 0x7f) ? msg[i] : ' ';
+	liuqin_banner[i] = '\0';
+}
+
 void liuqin_fb_dump_log(void)
 {
 	if (liuqin_calibrate) {
@@ -225,12 +238,21 @@ void liuqin_fb_dump_log(void)
 
 	for (line = 0; line < liuqin_count; line++) {
 		const char *s = liuqin_lines[(first + line) % LIUQIN_TXT_LINES];
+		int row = line + (liuqin_banner[0] ? 1 : 0);
 
 		for (col = 0; s[col] && col < LIUQIN_TXT_COLS; col++)
 			liuqin_draw_char(fb, font,
 					 col * font->width * LIUQIN_TXT_SCALE,
-					 line * font->height * LIUQIN_TXT_SCALE,
+					 row * font->height * LIUQIN_TXT_SCALE,
 					 s[col]);
+	}
+
+	/* The panic reason, always at the very top. */
+	if (liuqin_banner[0]) {
+		for (col = 0; liuqin_banner[col] && col < LIUQIN_TXT_COLS; col++)
+			liuqin_draw_char(fb, font,
+					 col * font->width * LIUQIN_TXT_SCALE,
+					 0, liuqin_banner[col]);
 	}
 
 	/* init's failing syscalls, pinned to the bottom of the screen. */
