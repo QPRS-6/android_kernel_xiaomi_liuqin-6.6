@@ -63,10 +63,11 @@ static struct liuqin_board_slot liuqin_board[] = {
 	{ "msm-dwc3" },		/* USB controller probe */
 	{ "^a600000.ssusb:" },	/* dwc3's own messages */
 	{ "^88e3000.hsphy:" },	/* USB2 PHY's own messages */
-	{ "liuqin: eusb2" },	/* eusb2 PHY step markers */
+	/* ordered: the more specific key must win */
+	{ "liuqin: eusb2dt" },	/* is the phy devicetree node visible */
+	{ "liuqin: eusb2" },	/* eusb2 PHY init + step markers */
 	{ "liuqin: repeater" },	/* i2c redriver diagnostics */
-	{ "usbmod dwc3_msm" },	/* per-module load/init state */
-	{ "usbmod phy_msm_snps_eusb2" },
+	{ "usbmod phy_msm_snps_eusb2" },	/* module load/init state */
 	{ "usbmod repeater" },
 	{ "usbfail" },		/* any usb module that failed to load/init */
 	{ "liuqin: rpmh" },	/* RPMh clock provider */
