@@ -1028,8 +1028,11 @@ early_param("android_arch_task_struct_size", task_struct_vendor_size_setup);
  * The last chunk turns red once panic() is reached.
  */
 #define LIUQIN_FB_PHYS		0xb8000000UL
-#define LIUQIN_FB_BYTES		0x2b00000UL	/* splash_region, from the overlay */
-#define LIUQIN_CHUNKS		14
+/* Visible part of the splash buffer: 2880 x 1800 x 4 bytes. The reserved
+ * region is 0x2b00000 (45 MiB) but only the first 20.7 MiB is scanned out,
+ * which is why fourteen 3.2 MiB chunks all came out white. */
+#define LIUQIN_FB_BYTES		0x13c6800UL
+#define LIUQIN_CHUNKS		12
 #define LIUQIN_CHUNK_WORDS	((LIUQIN_FB_BYTES / LIUQIN_CHUNKS) / 4)
 
 unsigned int liuqin_fb_stage;
