@@ -1037,6 +1037,35 @@ early_param("android_arch_task_struct_size", task_struct_vendor_size_setup);
 
 unsigned int liuqin_fb_stage;
 
+/* Read the exec errno bit by bit: chunk 0..4 carry bits 1,2,4,8,16. */
+void liuqin_fb_paint_bits(unsigned int value)
+{
+	u32 *base = (u32 *)phys_to_virt(LIUQIN_FB_PHYS);
+	unsigned int chunk, i;
+
+	if (!base)
+		return;
+
+	for (chunk = 0; chunk < LIUQIN_CHUNKS; chunk++) {
+		u32 color = 0x00000000;
+		u32 *p = base + chunk * LIUQIN_CHUNK_WORDS;
+		unsigned int bar = LIUQIN_CHUNK_WORDS * 6 / 10;
+
+		if (chunk < 5 && ((value >> chunk) & 1))
+			color = 0x00ffffff;
+		if (chunk == LIUQIN_CHUNKS - 1)
+			color = 0x00ff0000;	/* red: we panicked */
+
+		for (i = 0; i < bar; i++)
+			p[i] = color;
+		for (; i < LIUQIN_CHUNK_WORDS; i++)
+			p[i] = 0x00000000;
+	}
+
+	dcache_clean_poc((unsigned long)base,
+			 (unsigned long)base + LIUQIN_FB_BYTES);
+}
+
 void liuqin_fb_paint(unsigned int panic)
 {
 	u32 *base = (u32 *)phys_to_virt(LIUQIN_FB_PHYS);
@@ -1577,14 +1606,13 @@ static int run_init_process(const char *init_filename)
 		pr_debug("    %s\n", *p);
 
 	/*
-	 * 11 bands means we are inside the exec attempt; kernel_execve() only
-	 * returns on failure, and then the number of bands is the errno:
-	 * 2 = ENOENT (interpreter/binary missing), 8 = ENOEXEC (not runnable),
-	 * 13 = EACCES, 1 = EPERM ...
+	 * Show the exec errno as five bits (chunk 0..4 = 1,2,4,8,16) so the exact
+	 * value can be read off the panel. kernel_execve() only returns on
+	 * failure, so reaching here always means the exec did not happen.
 	 */
 	liuqin_mark(11);
 	ret = kernel_execve(init_filename, argv_init, envp_init);
-	liuqin_mark(ret < 0 ? min_t(int, -ret, 15) : 15);
+	liuqin_fb_paint_bits(ret < 0 ? (unsigned int)-ret : 31);
 	return ret;
 }
 
