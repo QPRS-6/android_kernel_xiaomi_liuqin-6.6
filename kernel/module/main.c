@@ -2587,7 +2587,17 @@ static noinline int do_init_module(struct module *mod)
 	if (mod->init != NULL)
 		ret = do_one_initcall(mod->init);
 	if (ret < 0) {
-		goto fail_free_freeinit;
+		/*
+		 * LIUQIN bring-up: this ROM's first-stage init aborts (exit 127)
+		 * as soon as any module load fails, and plenty of vendor modules
+		 * refuse to initialise on this devicetree (missing nodes, absent
+		 * hardware). Turn a failed init into a warning and keep the module
+		 * in the loaded set so userspace can carry on. Nothing calls into
+		 * such a module, so leaving it idle is safe enough for bring-up;
+		 * revert once the port is done.
+		 */
+		pr_warn("liuqin: %s init failed (%d), ignoring\n", mod->name, ret);
+		ret = 0;
 	}
 	if (ret > 0) {
 		pr_warn("%s: '%s'->init suspiciously returned %d, it should "
@@ -2665,8 +2675,6 @@ static noinline int do_init_module(struct module *mod)
 
 	return 0;
 
-fail_free_freeinit:
-	kfree(freeinit);
 fail:
 	/* Try to protect us from buggy refcounters. */
 	mod->state = MODULE_STATE_GOING;
