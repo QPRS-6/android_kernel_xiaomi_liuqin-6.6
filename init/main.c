@@ -1066,6 +1066,24 @@ void liuqin_fb_paint_bits(unsigned int value)
 			 (unsigned long)base + LIUQIN_FB_BYTES);
 }
 
+/* Panic: only touch the last chunk, so any bit field painted earlier survives. */
+void liuqin_fb_paint_panic(void)
+{
+	u32 *base = (u32 *)phys_to_virt(LIUQIN_FB_PHYS);
+	u32 *p;
+	unsigned int i;
+
+	if (!base)
+		return;
+
+	p = base + (LIUQIN_CHUNKS - 1) * LIUQIN_CHUNK_WORDS;
+	for (i = 0; i < LIUQIN_CHUNK_WORDS; i++)
+		p[i] = 0x00ff0000;
+
+	dcache_clean_poc((unsigned long)p,
+			 (unsigned long)p + LIUQIN_CHUNK_WORDS * 4);
+}
+
 void liuqin_fb_paint(unsigned int panic)
 {
 	u32 *base = (u32 *)phys_to_virt(LIUQIN_FB_PHYS);

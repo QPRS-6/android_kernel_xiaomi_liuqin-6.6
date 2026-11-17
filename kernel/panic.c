@@ -283,14 +283,16 @@ static void panic_other_cpus_shutdown(bool crash_kexec)
  * allocator is up.
  */
 extern unsigned int liuqin_fb_stage;
-extern void liuqin_fb_paint(unsigned int panic);
+extern void liuqin_fb_paint_panic(void);
 
 static void liuqin_panic_marker(void)
 {
 	if (!slab_is_available())
 		return;
 
-	liuqin_fb_paint(1);
+	/* Only the last chunk: repainting the whole area would wipe the bit
+	 * field that tells us where and why we died. */
+	liuqin_fb_paint_panic();
 }
 
 void panic(const char *fmt, ...)
