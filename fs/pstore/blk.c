@@ -14,6 +14,7 @@
 #include <linux/of_address.h>
 #include <linux/platform_device.h>
 #include <linux/pstore_blk.h>
+#include <linux/workqueue.h>
 #include <linux/fs.h>
 #include <linux/file.h>
 #include <linux/init_syscalls.h>
@@ -52,7 +53,15 @@ static long ftrace_size = -1;
 module_param(ftrace_size, long, 0400);
 MODULE_PARM_DESC(ftrace_size, "ftrace size in kbytes");
 
-static bool best_effort;
+/*
+ * Bring-up: on liuqin UFS is a module (loaded by first-stage init), so the
+ * block device named by CONFIG_PSTORE_BLK_BLKDEV does not exist yet when this
+ * driver initialises. Default best_effort on and retry in the background until
+ * the partition shows up, instead of giving up silently on the first attempt.
+ * Safe to retry: the module stays resident, and __best_effort_init() frees its
+ * device on failure.
+ */
+static bool best_effort = true;
 module_param(best_effort, bool, 0400);
 MODULE_PARM_DESC(best_effort, "use best effort to write (i.e. do not require storage driver pstore support, default: off)");
 
@@ -282,7 +291,7 @@ static inline const char *early_boot_devpath(const char *initial_devname)
 }
 #endif
 
-static int __init __best_effort_init(void)
+static int __best_effort_init(void)
 {
 	struct pstore_device_info *best_effort_dev;
 	int ret;
@@ -333,6 +342,39 @@ static void __exit __best_effort_exit(void)
 	}
 }
 
+/*
+ * Bring-up retry: the partition only appears once the UFS module has been
+ * loaded by first-stage init, which happens long after this driver's init
+ * call. Keep trying in the background so the log channel comes up as soon as
+ * the device node exists.
+ */
+#define PSBLK_RETRY_MAX	60
+#define PSBLK_RETRY_MS	500
+
+static struct delayed_work psblk_retry_work;
+static unsigned int psblk_retry_count;
+
+static void psblk_retry(struct work_struct *work)
+{
+	int ret;
+
+	mutex_lock(&pstore_blk_lock);
+	ret = __best_effort_init();
+	mutex_unlock(&pstore_blk_lock);
+
+	if (!ret) {
+		pr_info("pstore/blk: attached %s after %u retries\n", blkdev,
+			psblk_retry_count);
+		return;
+	}
+
+	if (++psblk_retry_count >= PSBLK_RETRY_MAX)
+		return;
+
+	schedule_delayed_work(&psblk_retry_work,
+			      msecs_to_jiffies(PSBLK_RETRY_MS));
+}
+
 static int __init pstore_blk_init(void)
 {
 	int ret;
@@ -340,6 +382,14 @@ static int __init pstore_blk_init(void)
 	mutex_lock(&pstore_blk_lock);
 	ret = __best_effort_init();
 	mutex_unlock(&pstore_blk_lock);
+
+	if (ret && best_effort) {
+		pr_info("pstore/blk: %s not ready (%d), retrying\n", blkdev, ret);
+		INIT_DELAYED_WORK(&psblk_retry_work, psblk_retry);
+		schedule_delayed_work(&psblk_retry_work,
+				      msecs_to_jiffies(PSBLK_RETRY_MS));
+		ret = 0;
+	}
 
 	return ret;
 }

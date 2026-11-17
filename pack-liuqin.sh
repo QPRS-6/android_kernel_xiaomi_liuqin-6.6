@@ -149,9 +149,11 @@ if [ -f "${DIST_DIR}/vendor_ramdisk.lz4" ]; then
 		VB_CMDLINE="${VB_CMDLINE} androidboot.selinux=permissive enforcing=0"
 	fi
 	# PSTORE_BLK=1: pstore/blk "best effort" mode, writing panic/console output
-	# to the partition named by CONFIG_PSTORE_BLK_BLKDEV (dtbo_b here). Default
-	# on during bring-up: it is the only log channel that survives a reset.
-	if [ "${PSTORE_BLK:-1}" = 1 ]; then
+	# to the partition named by CONFIG_PSTORE_BLK_BLKDEV (dtbo_b here). The
+	# driver now defaults to best_effort on and retries until the partition
+	# shows up, so no cmdline parameter is needed; keep the switch for older
+	# builds where it was built in.
+	if [ "${PSTORE_BLK:-0}" = 1 ]; then
 		msg "pstore/blk: best_effort on the configured spare partition"
 		VB_CMDLINE="${VB_CMDLINE} pstore_blk.best_effort=1"
 	fi

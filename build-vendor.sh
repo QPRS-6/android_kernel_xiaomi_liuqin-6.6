@@ -160,9 +160,18 @@ build_vendor_ramdisk() {
 			[ -n "${name}" ] || continue
 			add_module "$(find "${OUT_DIR}" "${QCOM}" -name "${name}" -print -quit 2>/dev/null)"
 		done < "${MODLIST}"
-		# 5.10 -> 6.6 renames: the stock list says ufs_qcom.ko / msm-geni-se.ko,
-		# this tree has ufs-qcom.ko and split geni drivers.
-		for name in ${EXTRA_MODULES:-ufs-qcom.ko spi-msm-geni.ko i2c-msm-geni.ko}; do
+		# 5.10 -> 6.6 renames (the stock list says ufs_qcom.ko / msm-geni-se.ko,
+		# this tree has ufs-qcom.ko and split geni drivers) plus the SM8450
+		# platform plumbing without which UFS never probes: clock controller,
+		# RPMh clocks/regulators/power domains and the UFS PHY. The stock
+		# ramdisk has all of them; the first bring-up image did not, so
+		# first-stage init could not mount /system. depmod sorts the load order
+		# out through modules.dep.
+		PLATFORM_MODULES="gcc-sm8450.ko clk-rpmh.ko rpmhpd.ko rpmh-regulator.ko
+			icc-rpmh.ko icc-bcm-voter.ko phy-qcom-qmp-ufs.ko pinctrl-sm8450.ko
+			pinctrl-msm.ko qcom-scm.ko ufs-qcom.ko spi-msm-geni.ko
+			i2c-msm-geni.ko pstore_blk.ko"
+		for name in ${EXTRA_MODULES:-${PLATFORM_MODULES}}; do
 			add_module "$(find "${OUT_DIR}" "${QCOM}" -name "${name}" -print -quit 2>/dev/null)"
 		done
 	fi

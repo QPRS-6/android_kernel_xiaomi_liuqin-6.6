@@ -1,28 +1,29 @@
 #!/usr/bin/env python3
-"""Patch the stock platform devicetree with a fixed ramoops region.
+"""Patch a platform devicetree with a fixed ramoops region.
 
-Why this exists
----------------
-The stock liuqin platform dtb (the "capep" entry of the vendor_boot dtb
-section) only carries Qualcomm's *dynamic* ramoops node:
+NOTE for liuqin: not needed. The stock liuqin overlay (dtbo entry 15,
+fragment@27) already adds
+
+    ramoops@0xa7000000 {
+        compatible = "ramoops";
+        reg = <0x0 0xa7000000 0x0 0x400000>;
+        console-size = <0x200000>;
+        pmsg-size = <0x200000>;
+    };
+
+so the merged devicetree the bootloader hands to the kernel already has an
+upstream-compatible pstore backend. Running this tool on top of it creates a
+duplicate node: the kernel then logs "OF: reserved mem: OVERLAP DETECTED" and
+"Failed to get pstore mem", and pstore stops working entirely. Keep the tool
+for boards/overlays that really only ship Qualcomm's dynamic node:
 
     ramoops_mem: ramoops_region {
         compatible = "ramoops";
         alloc-ranges = <0 0 0xffffffff 0xffffffff>;
-        mem-type = <2>;
+        mem-type = <2>;        /* downstream-only, upstream ramoops ignores it */
     };
 
-That relies on the downstream Qualcomm pstore driver, which remembers the
-physical address across reboots (the 5.10 vendor kernel prints
-"ramoops: using 0x400000@0xa7000000"). Upstream ramoops in 6.6 needs a plain
-"reg" and ignores mem-type/alloc-ranges, so the node never probes and
-/sys/fs/pstore stays empty - which is why a crashing 6.6 kernel leaves no trace.
-
-This tool decompiles the stock dtb, disables the dynamic node, appends a fixed
-region at the address the vendor overlay uses, and recompiles with -@ so the
-__symbols__ table that the bootloader's overlay application depends on
-survives.
-
+Usage:
     tools/liuqin/patch_platform_dtb.py in.dtb out.dtb [--overlay dtbo.img]
 """
 import argparse
