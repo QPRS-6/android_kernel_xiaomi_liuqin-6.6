@@ -1037,7 +1037,7 @@ early_param("android_arch_task_struct_size", task_struct_vendor_size_setup);
 
 unsigned int liuqin_fb_stage;
 
-/* Read a value bit by bit: chunk 0..7 carry bits 1,2,4,8,16,32,64,128. */
+/* Read a value bit by bit: chunk 0..8 carry bits 1,2,4,...,256. */
 void liuqin_fb_paint_bits(unsigned int value)
 {
 	u32 *base = (u32 *)phys_to_virt(LIUQIN_FB_PHYS);
@@ -1051,7 +1051,7 @@ void liuqin_fb_paint_bits(unsigned int value)
 		u32 *p = base + chunk * LIUQIN_CHUNK_WORDS;
 		unsigned int bar = LIUQIN_CHUNK_WORDS * 6 / 10;
 
-		if (chunk < 8 && ((value >> chunk) & 1))
+		if (chunk < 9 && ((value >> chunk) & 1))
 			color = 0x00ffffff;
 		if (chunk == LIUQIN_CHUNKS - 1)
 			color = 0x00ff0000;	/* red: we panicked */

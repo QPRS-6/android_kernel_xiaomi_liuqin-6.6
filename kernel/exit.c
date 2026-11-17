@@ -854,17 +854,9 @@ void __noreturn do_exit(long code)
 		 * If the last thread of global init has exited, panic
 		 * immediately to get a useable coredump.
 		 */
-		if (unlikely(is_global_init(tsk))) {
-			/* LIUQIN bring-up: show the exit code as five bits (1,2,4,8,16)
-			 * so a userspace SIGSEGV (11) can be told apart from a plain
-			 * exit(1) without any console. */
-			extern void liuqin_fb_paint_bits(unsigned int value);
-
-			liuqin_fb_paint_bits(tsk->signal->group_exit_code ?:
-					     (unsigned int)code);
+		if (unlikely(is_global_init(tsk)))
 			panic("Attempted to kill init! exitcode=0x%08x\n",
 				tsk->signal->group_exit_code ?: (int)code);
-		}
 
 #ifdef CONFIG_POSIX_TIMERS
 		hrtimer_cancel(&tsk->signal->real_timer);

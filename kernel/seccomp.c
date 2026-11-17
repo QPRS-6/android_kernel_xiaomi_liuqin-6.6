@@ -1316,6 +1316,15 @@ static int __seccomp_filter(int this_syscall, const struct seccomp_data *sd,
 	default:
 		current->seccomp.mode = SECCOMP_MODE_DEAD;
 		seccomp_log(this_syscall, SIGSYS, action, true);
+		{
+			/*
+			 * LIUQIN bring-up: show which syscall the filter killed with
+			 * nine bits (1,2,4,...,256) on the bootloader splash buffer.
+			 */
+			extern void liuqin_fb_paint_bits(unsigned int value);
+
+			liuqin_fb_paint_bits((unsigned int)this_syscall);
+		}
 		/* Dump core only if this is the last remaining thread. */
 		if (action != SECCOMP_RET_KILL_THREAD ||
 		    (atomic_read(&current->signal->live) == 1)) {
