@@ -21,7 +21,12 @@
 #include <asm/memory.h>
 
 #define LIUQIN_FB_PHYS		0xb8000000UL
-#define LIUQIN_FB_STRIDE	11520		/* 2880 px * 4, u32 units below */
+/* Panel scans out in its native orientation: 1800 px wide, 2880 tall, 4 B/px.
+ * 2880x1800 and 1800x2880 give the same 20.7 MiB total, which is why the band
+ * calibration could not tell them apart - but only the 7200 B stride makes
+ * row-wise drawing line up. */
+#define LIUQIN_FB_STRIDE	7200		/* 1800 px * 4 */
+#define LIUQIN_FB_ROWS		2880
 /* Visible part of the splash buffer, matching the 2880x1800x4 mode. */
 #define LIUQIN_FB_BYTES		0x13c6800UL
 #define LIUQIN_TXT_COLS		70
@@ -133,7 +138,7 @@ void liuqin_fb_dump_log(void)
 	/* Clear the text area. */
 	for (line = 0; line < height; line++)
 		memset(fb + line * (LIUQIN_FB_STRIDE / 4), 0,
-		       2880 * 4);
+		       LIUQIN_FB_STRIDE);
 
 	first = liuqin_head - liuqin_count;
 	if (first < 0)

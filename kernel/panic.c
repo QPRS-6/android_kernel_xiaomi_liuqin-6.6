@@ -295,7 +295,7 @@ static void liuqin_panic_marker(void)
 	{
 		extern bool liuqin_calibrate;
 
-		liuqin_calibrate = true;
+		liuqin_calibrate = false;
 	}
 	liuqin_fb_paint_panic();
 }
