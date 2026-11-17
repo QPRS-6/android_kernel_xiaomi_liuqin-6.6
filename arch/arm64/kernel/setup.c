@@ -298,30 +298,36 @@ u64 cpu_logical_map(unsigned int cpu)
 }
 
 /*
- * LIUQIN bring-up: paint the top of the bootloader's continuous splash buffer
- * so the screen tells us how far the kernel gets. There is no console before
- * arch_initcall (SimpleDRM binds there) and every other log channel on this
- * device is unreadable, so a colour is the only early feedback available:
- *   red   = entered setup_arch
- *   green = setup_arch finished (memory, DT, CPUs done)
+ * LIUQIN bring-up: paint a white bar across the top of the bootloader splash
+ * buffer; its length encodes how far the kernel got (see init/main.c).
+ *   8 = entered setup_arch, 9 = devicetree parsed, 10 = setup_arch finished
  */
 #define LIUQIN_FB_PHYS		0xb8000000UL
-#define LIUQIN_MARK_BYTES	SZ_64K
+#define LIUQIN_FB_STRIDE	11520		/* 2880 px * 4 */
+#define LIUQIN_FB_WIDTH		2880
+#define LIUQIN_FB_BAR_ROWS	40
 
-static void __init liuqin_mark(u32 color)
+static void __init liuqin_mark(unsigned int stage)
 {
-	void *p = early_memremap(LIUQIN_FB_PHYS, LIUQIN_MARK_BYTES);
-	u32 *q;
-	int i;
+	void *p = early_memremap(LIUQIN_FB_PHYS,
+				 LIUQIN_FB_STRIDE * LIUQIN_FB_BAR_ROWS);
+	int row, x, width;
 
 	if (!p)
 		return;
 
-	q = p;
-	for (i = 0; i < LIUQIN_MARK_BYTES / sizeof(u32); i++)
-		q[i] = color;
+	width = LIUQIN_FB_WIDTH * stage / 10;
+	if (width > LIUQIN_FB_WIDTH)
+		width = LIUQIN_FB_WIDTH;
 
-	early_memunmap(p, LIUQIN_MARK_BYTES);
+	for (row = 0; row < LIUQIN_FB_BAR_ROWS; row++) {
+		u32 *line = p + row * LIUQIN_FB_STRIDE;
+
+		for (x = 0; x < width; x++)
+			line[x] = 0x00ffffff;
+	}
+
+	early_memunmap(p, LIUQIN_FB_STRIDE * LIUQIN_FB_BAR_ROWS);
 }
 
 void __init __no_sanitize_address setup_arch(char **cmdline_p)
@@ -342,11 +348,11 @@ void __init __no_sanitize_address setup_arch(char **cmdline_p)
 	early_fixmap_init();
 	early_ioremap_init();
 
-	liuqin_mark(0x00ff0000);	/* red: we are in setup_arch */
+	liuqin_mark(8);		/* entered setup_arch */
 
 	setup_machine_fdt(__fdt_pointer);
 
-	liuqin_mark(0x00ffff00);	/* yellow: devicetree parsed */
+	liuqin_mark(9);		/* devicetree parsed */
 
 	/*
 	 * Initialise the static keys early as they may be enabled by the
@@ -398,7 +404,7 @@ void __init __no_sanitize_address setup_arch(char **cmdline_p)
 
 	request_standard_resources();
 
-	liuqin_mark(0x0000ff00);	/* green: setup_arch finished */
+	liuqin_mark(10);		/* setup_arch finished */
 
 	early_ioremap_reset();
 

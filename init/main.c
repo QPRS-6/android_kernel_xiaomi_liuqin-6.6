@@ -1011,34 +1011,42 @@ early_param("android_arch_task_struct_size", task_struct_vendor_size_setup);
  * leaves us: ramoops never survives a reboot (the DDR is reinitialised), the
  * vendor kernel cannot expose /sys/fs/pstore, /dev/mem is blocked, and
  * pstore/blk needs UFS, which comes up far too late for an early panic.
- * Painting the top of the framebuffer therefore turns the screen into a
- * progress indicator. arch/arm64/kernel/setup.c paints red/yellow/green inside
- * setup_arch(); from here on the colour names the initcall level being run.
+ *
+ * The marker is a white bar across the top of the frame whose *length* encodes
+ * the stage (1/10th of the panel width per stage), so a photograph's colour
+ * cast cannot confuse it.
  */
-#define LIUQIN_FB_PHYS	0xb8000000UL
-#define LIUQIN_FB_SIZE	SZ_64K
+#define LIUQIN_FB_PHYS		0xb8000000UL
+#define LIUQIN_FB_STRIDE	11520		/* 2880 px * 4 */
+#define LIUQIN_FB_WIDTH		2880
+#define LIUQIN_FB_BAR_ROWS	40
 
-static const u32 liuqin_level_colors[] = {
-	0x00800000,	/* 0 pure     dark red */
-	0x00ff8000,	/* 1 core     orange */
-	0x0080ff00,	/* 2 postcore yellow-green */
-	0x00008000,	/* 3 arch     dark green */
-	0x000000ff,	/* 4 subsys   blue */
-	0x008000ff,	/* 5 fs       violet */
-	0x0000ffff,	/* 6 device   cyan */
-	0x00c0c0c0,	/* 7 late     grey */
-};
-
-static void __init liuqin_mark(u32 color)
+/*
+ * Stage numbers (main.c):
+ *   1 mm_core_init   2 sched_init   3 init_IRQ    4 time_init
+ *   5 console_init   6 init thread  7 smp_init
+ * arch/arm64/kernel/setup.c uses 8/9/10 for the three setup_arch points, so a
+ * fully finished setup_arch shows a bar spanning the whole width.
+ */
+static void __init liuqin_mark(unsigned int stage)
 {
-	void __iomem *p = ioremap(LIUQIN_FB_PHYS, LIUQIN_FB_SIZE);
-	unsigned int i;
+	void __iomem *p;
+	int row, x, width;
 
+	p = ioremap(LIUQIN_FB_PHYS, LIUQIN_FB_STRIDE * LIUQIN_FB_BAR_ROWS);
 	if (!p)
 		return;
 
-	for (i = 0; i < LIUQIN_FB_SIZE; i += 4)
-		writel(color, p + i);
+	width = LIUQIN_FB_WIDTH * stage / 10;
+	if (width > LIUQIN_FB_WIDTH)
+		width = LIUQIN_FB_WIDTH;
+
+	for (row = 0; row < LIUQIN_FB_BAR_ROWS; row++) {
+		void __iomem *line = p + row * LIUQIN_FB_STRIDE;
+
+		for (x = 0; x < width; x++)
+			writel(0x00ffffff, line + x * 4);
+	}
 
 	iounmap(p);
 }
@@ -1106,6 +1114,7 @@ void start_kernel(void)
 	sort_main_extable();
 	trap_init();
 	mm_core_init();
+	liuqin_mark(1);	/* mm_core_init done */
 	poking_init();
 	ftrace_init();
 
@@ -1118,6 +1127,7 @@ void start_kernel(void)
 	 * time - but meanwhile we still have a functioning scheduler.
 	 */
 	sched_init();
+	liuqin_mark(2);	/* sched_init done */
 
 	if (WARN(!irqs_disabled(),
 		 "Interrupts were enabled *very* early, fixing it\n"))
@@ -1150,6 +1160,7 @@ void start_kernel(void)
 	/* init some links before init_ISA_irqs() */
 	early_irq_init();
 	init_IRQ();
+	liuqin_mark(3);	/* init_IRQ done (GIC) */
 	tick_init();
 	rcu_init_nohz();
 	init_timers();
@@ -1158,6 +1169,7 @@ void start_kernel(void)
 	softirq_init();
 	timekeeping_init();
 	time_init();
+	liuqin_mark(4);	/* time_init done (arch timer) */
 
 	/* This must be after timekeeping is initialized */
 	random_init();
@@ -1182,6 +1194,7 @@ void start_kernel(void)
 	 * this. But we do want output early, in case something goes wrong.
 	 */
 	console_init();
+	liuqin_mark(5);	/* console_init done */
 	if (panic_later)
 		panic("Too many boot %s vars at `%s'", panic_later,
 		      panic_param);
@@ -1464,8 +1477,6 @@ static void __init do_initcall_level(int level, char *command_line)
 {
 	initcall_entry_t *fn;
 
-	liuqin_mark(liuqin_level_colors[level]);
-
 	parse_args(initcall_level_names[level],
 		   command_line, __start___param,
 		   __stop___param - __start___param,
@@ -1700,6 +1711,8 @@ void __init console_on_rootfs(void)
 
 static noinline void __init kernel_init_freeable(void)
 {
+	liuqin_mark(6);		/* init thread running */
+
 	/* Now the scheduler is fully set up and can do blocking allocations */
 	gfp_allowed_mask = __GFP_BITS_MASK;
 
@@ -1721,7 +1734,7 @@ static noinline void __init kernel_init_freeable(void)
 	lockup_detector_init();
 
 	smp_init();
-	liuqin_mark(0x00ff00ff);	/* magenta: CPUs are up */
+	liuqin_mark(7);	/* CPUs are up */
 	sched_init_smp();
 
 	workqueue_init_topology();
