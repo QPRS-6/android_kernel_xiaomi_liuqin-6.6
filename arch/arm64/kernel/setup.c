@@ -297,6 +297,33 @@ u64 cpu_logical_map(unsigned int cpu)
 	return __cpu_logical_map[cpu];
 }
 
+/*
+ * LIUQIN bring-up: paint the top of the bootloader's continuous splash buffer
+ * so the screen tells us how far the kernel gets. There is no console before
+ * arch_initcall (SimpleDRM binds there) and every other log channel on this
+ * device is unreadable, so a colour is the only early feedback available:
+ *   red   = entered setup_arch
+ *   green = setup_arch finished (memory, DT, CPUs done)
+ */
+#define LIUQIN_FB_PHYS		0xb8000000UL
+#define LIUQIN_MARK_BYTES	SZ_64K
+
+static void __init liuqin_mark(u32 color)
+{
+	void *p = early_memremap(LIUQIN_FB_PHYS, LIUQIN_MARK_BYTES);
+	u32 *q;
+	int i;
+
+	if (!p)
+		return;
+
+	q = p;
+	for (i = 0; i < LIUQIN_MARK_BYTES / sizeof(u32); i++)
+		q[i] = color;
+
+	early_memunmap(p, LIUQIN_MARK_BYTES);
+}
+
 void __init __no_sanitize_address setup_arch(char **cmdline_p)
 {
 	setup_initial_init_mm(_stext, _etext, _edata, _end);
@@ -315,7 +342,11 @@ void __init __no_sanitize_address setup_arch(char **cmdline_p)
 	early_fixmap_init();
 	early_ioremap_init();
 
+	liuqin_mark(0x00ff0000);	/* red: we are in setup_arch */
+
 	setup_machine_fdt(__fdt_pointer);
+
+	liuqin_mark(0x00ffff00);	/* yellow: devicetree parsed */
 
 	/*
 	 * Initialise the static keys early as they may be enabled by the
@@ -366,6 +397,8 @@ void __init __no_sanitize_address setup_arch(char **cmdline_p)
 	kasan_init();
 
 	request_standard_resources();
+
+	liuqin_mark(0x0000ff00);	/* green: setup_arch finished */
 
 	early_ioremap_reset();
 
