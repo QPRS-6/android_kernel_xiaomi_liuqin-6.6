@@ -292,6 +292,11 @@ static void liuqin_panic_marker(void)
 
 	/* Only the last chunk: repainting the whole area would wipe the bit
 	 * field that tells us where and why we died. */
+	{
+		extern bool liuqin_calibrate;
+
+		liuqin_calibrate = true;
+	}
 	liuqin_fb_paint_panic();
 }
 

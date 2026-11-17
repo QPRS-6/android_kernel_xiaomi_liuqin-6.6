@@ -15,12 +15,15 @@
 #include <linux/kmsg_dump.h>
 #include <linux/mm.h>
 #include <linux/string.h>
+#include <linux/sizes.h>
 #include <linux/types.h>
 #include <asm/cacheflush.h>
 #include <asm/memory.h>
 
 #define LIUQIN_FB_PHYS		0xb8000000UL
 #define LIUQIN_FB_STRIDE	11520		/* 2880 px * 4, u32 units below */
+/* Visible part of the splash buffer, matching the 2880x1800x4 mode. */
+#define LIUQIN_FB_BYTES		0x13c6800UL
 #define LIUQIN_TXT_COLS		70
 #define LIUQIN_TXT_LINES	20
 #define LIUQIN_TXT_SCALE	5
@@ -28,6 +31,9 @@
 static char liuqin_lines[LIUQIN_TXT_LINES][LIUQIN_TXT_COLS + 1];
 static int liuqin_head;
 static int liuqin_count;
+
+/* Set by the panic hook: draw the stride calibration instead of the log. */
+bool liuqin_calibrate;
 
 static void liuqin_push_line(const char *text, int len)
 {
@@ -77,8 +83,43 @@ static void liuqin_draw_char(u32 *fb, const struct font_desc *font,
 	}
 }
 
+/*
+ * Stride calibration: fill the visible buffer with alternating 1 MiB white and
+ * black chunks. The number of white bands on the panel is
+ * (stride_bytes * 1800) / (2 MiB), so counting them gives the real row stride:
+ *   10 bands -> 11520 B (2880 px * 4)
+ *    5 bands -> 5760 B (1440 px * 4)
+ *    8 bands -> 8640 B (2880 px * 3, packed RGB888)
+ */
+void liuqin_fb_calibrate(void)
+{
+	u32 *base = (u32 *)phys_to_virt(LIUQIN_FB_PHYS);
+	u32 *p;
+	unsigned int chunk, i;
+	unsigned int chunks = LIUQIN_FB_BYTES / SZ_1M;
+
+	if (!base)
+		return;
+
+	for (chunk = 0; chunk < chunks; chunk++) {
+		u32 color = (chunk & 1) ? 0x00000000 : 0x00ffffff;
+
+		p = base + chunk * (SZ_1M / 4);
+		for (i = 0; i < SZ_1M / 4; i++)
+			p[i] = color;
+	}
+
+	dcache_clean_poc((unsigned long)base,
+			 (unsigned long)base + (unsigned long)chunks * SZ_1M);
+}
+
 void liuqin_fb_dump_log(void)
 {
+	if (liuqin_calibrate) {
+		liuqin_fb_calibrate();
+		return;
+	}
+
 	const struct font_desc *font = find_font("VGA8x16");
 	u32 *fb = (u32 *)phys_to_virt(LIUQIN_FB_PHYS);
 	char probe[LIUQIN_TXT_COLS + 1];
