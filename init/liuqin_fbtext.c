@@ -67,6 +67,20 @@ static bool liuqin_is_noise(const char *line)
 	    strstr(line, " x29:") || strstr(line, " sp: "))
 		return true;
 
+	/* 374 modules loading would fill the whole screen twice over */
+	if (strstr(line, "Loading module") || strstr(line, "Loaded kernel module"))
+		return true;
+
+	/* init's probe noise and the retries of our own helpers; the failing
+	 * syscalls are pinned at the bottom of the screen anyway */
+	if (!strncmp(line, "init: syscall", 13))
+		return true;
+	if (strstr(line, "pstore_blk:") || strstr(line, "UDC core:"))
+		return true;
+	if (strstr(line, "thermal_check_panel") ||
+	    strstr(line, "screen_state_check"))
+		return true;
+
 	return false;
 }
 
