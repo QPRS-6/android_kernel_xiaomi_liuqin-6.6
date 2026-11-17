@@ -6320,6 +6320,8 @@ static int dwc3_msm_probe(struct platform_device *pdev)
 	platform_set_drvdata(pdev, mdwc);
 	mdwc->dev = &pdev->dev;
 
+	dev_info(dev, "liuqin: dwc3_msm_probe start\n");
+
 	INIT_LIST_HEAD(&mdwc->req_complete_list);
 	INIT_WORK(&mdwc->resume_work, dwc3_resume_work);
 	INIT_WORK(&mdwc->restart_usb_work, dwc3_restart_usb_work);
@@ -6349,9 +6351,15 @@ static int dwc3_msm_probe(struct platform_device *pdev)
 	/* redriver may not probe, check it at start here */
 	mdwc->redriver = usb_get_redriver_by_phandle(node, "ssusb_redriver", 0);
 	if (IS_ERR(mdwc->redriver)) {
-		ret = PTR_ERR(mdwc->redriver);
+		/*
+		 * LIUQIN bring-up: the vendor devicetree has no ssusb_redriver
+		 * phandle, and failing here silently aborted the whole probe with
+		 * -ENODEV, leaving the USB controller (and therefore adb) dead.
+		 * A redriver is an optional external chip; carry on without it.
+		 */
+		dev_info(dev, "liuqin: no usb redriver (%ld), continuing\n",
+			 PTR_ERR(mdwc->redriver));
 		mdwc->redriver = NULL;
-		goto err;
 	}
 
 	dwc3_msm_orientation_gpio_init(mdwc);
