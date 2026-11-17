@@ -3227,7 +3227,20 @@ static int init_module_from_file(struct file *f, const char __user * uargs, int 
 		info.len = len;
 	}
 
-	return load_module(&info, uargs, flags);
+	{
+		/*
+		 * LIUQIN bring-up: record which module fails and why, so the panel
+		 * can name it. info.name is only set once load_module() has parsed
+		 * the ELF, so fall back to a generic tag.
+		 */
+		extern void liuqin_fb_note_module(const char *name, int err);
+		int err = load_module(&info, uargs, flags);
+
+		if (err < 0)
+			liuqin_fb_note_module(info.name ? info.name : "(unknown)",
+					      err);
+		return err;
+	}
 }
 
 static int idempotent_init_module(struct file *f, const char __user * uargs, int flags)

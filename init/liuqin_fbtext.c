@@ -206,10 +206,45 @@ static char liuqin_banner[LIUQIN_TXT_COLS + 1];
 static int liuqin_last_scno;
 static long liuqin_last_ret;
 
+/* Last module that failed to load, drawn as the third line. */
+static char liuqin_bad_module[48];
+
 void liuqin_fb_note_syscall(int scno, long ret)
 {
 	liuqin_last_scno = scno;
 	liuqin_last_ret = ret;
+}
+
+void liuqin_fb_note_module(const char *name, int err)
+{
+	int i;
+
+	for (i = 0; i < 32 && name && name[i]; i++)
+		liuqin_bad_module[i] = (name[i] >= 0x20 && name[i] < 0x7f) ?
+				       name[i] : ' ';
+	liuqin_bad_module[i] = '\0';
+	/* append the error code */
+	if (i < 40) {
+		liuqin_bad_module[i++] = ' ';
+		liuqin_bad_module[i++] = 'e';
+		liuqin_bad_module[i++] = 'r';
+		liuqin_bad_module[i++] = 'r';
+		liuqin_bad_module[i++] = ' ';
+		if (err < 0) {
+			liuqin_bad_module[i++] = '-';
+			err = -err;
+		}
+		if (err >= 100) {
+			liuqin_bad_module[i++] = '0' + err / 100;
+			err %= 100;
+		}
+		if (err >= 10) {
+			liuqin_bad_module[i++] = '0' + err / 10;
+			err %= 10;
+		}
+		liuqin_bad_module[i++] = '0' + err;
+		liuqin_bad_module[i] = '\0';
+	}
 }
 
 void liuqin_fb_panic_banner(const char *msg)
@@ -248,7 +283,7 @@ void liuqin_fb_dump_log(void)
 
 	for (line = 0; line < liuqin_count; line++) {
 		const char *s = liuqin_lines[(first + line) % LIUQIN_TXT_LINES];
-		int row = line + (liuqin_banner[0] ? 2 : 0);
+		int row = line + (liuqin_banner[0] ? 3 : 0);
 
 		for (col = 0; s[col] && col < LIUQIN_TXT_COLS; col++)
 			liuqin_draw_char(fb, font,
@@ -277,6 +312,15 @@ void liuqin_fb_dump_log(void)
 						 col * font->width * LIUQIN_TXT_SCALE,
 						 font->height * LIUQIN_TXT_SCALE,
 						 info[col]);
+		}
+
+		if (liuqin_bad_module[0]) {
+			for (col = 0; liuqin_bad_module[col] &&
+				      col < LIUQIN_TXT_COLS; col++)
+				liuqin_draw_char(fb, font,
+						 col * font->width * LIUQIN_TXT_SCALE,
+						 2 * font->height * LIUQIN_TXT_SCALE,
+						 liuqin_bad_module[col]);
 		}
 	}
 
