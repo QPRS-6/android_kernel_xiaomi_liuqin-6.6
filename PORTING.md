@@ -28,6 +28,8 @@ vendor_dlkm : 原厂 6.6 vendor 模块（本仓库不产出）
 | `arch/arm64/configs/vendor/liuqin_GKI.config` | 新增：liuqin 机型配置片段 |
 | `build-liuqin.sh` | 新增：一键构建 Image + dtbs + dtbo.img（自动下载 AOSP clang r510928） |
 | `tools/liuqin/mkdtboimg.py` | 新增：AOSP 官方 dtbo 打包脚本 |
+| `tools/liuqin/dump_dt.py` | 新增：dtbo.img / boot.img / dtb → dts 反编译 + overlay 合并 |
+| `tools/liuqin/gen-legacy-bindings.py` | 新增：生成 5.10→6.6 dt-bindings 兼容头 |
 
 远端：
 
@@ -79,8 +81,11 @@ gki_defconfig
 - [x] 把 6.6 设备树基线放进仓库（不再依赖外部 `sm8450-devicetrees`）
 - [x] `build-liuqin.sh` 构建脚本 + AOSP clang r510928 工具链
 - [x] `liuqin_GKI.config`（依据 5.10 原厂 liuqin 配置裁剪，仅保留 6.6 树里存在的符号）
-- [x] 基线验证：`gki_defconfig` + 平台片段 → `Image` + `cape*.dtb` 可编译
+- [x] **基线编译通过**：`Image`（36 MB）+ 362 个 `.ko` + `cape/cape-v2/capep.dtb`
+- [x] `tools/liuqin/dump_dt.py` 反编译工具（dtbo.img / boot.img → dts，自测通过）
+- [x] `tools/liuqin/gen-legacy-bindings.py` 5.10→6.6 dt-bindings 宏兼容头生成器
 - [x] 5.10 → 6.6 符号差异分析：425 个符号中 328 个仍在，97 个缺失（见第 6 节）
+- [x] 为让 6.6 树编译通过所做的源码修复（见第 7 节）
 
 ## 5. 待办（按依赖顺序）
 
@@ -137,3 +142,47 @@ QCOM_PCI_EDMA / MSM_ADSPRPC / MSM_CDSP_LOADER 固件加载相关
 GPU 用户态接口，实际不可行）。
 
 因此第 4 步必须先确认：liuqin 有没有可用的 6.6 vendor（原厂或同平台 SM8475 机型移植）。
+
+## 7. 6.6 适配修复记录
+
+这些是在本机（clang 18 / OpenSSL 4 / gcc16 宿主）编译基线时暴露并修掉的：
+
+| 文件 | 问题 | 处理 |
+| --- | --- | --- |
+| `certs/extract-cert.c` | OpenSSL 4.x 删除了 ENGINE API，`extract-cert` 链接失败 | pkcs11 分支在 `OPENSSL_VERSION_NUMBER >= 0x40000000L` 时直接报错返回（不使用 pkcs11 签名密钥） |
+| `drivers/thermal/mi_thermal_interface.c` | `%s` 打印 `device_node`、`%d` 打印 `PTR_ERR()`，`-Werror` 失败 | 改为 `%pOF` / `%ld` |
+| `drivers/power/supply/qti_battery_charger_xiaomi.c` | `CONFIG_WIRELESS_REVERSE_CLOSE=y` 时 `val` 未使用 | 变量声明加上与使用处一致的 `!defined(CONFIG_WIRELESS_REVERSE_CLOSE)` 条件 |
+| `drivers/input/touchscreen/fst2/fts_lib/fts_io.c` | `spi_transfer.delay_usecs` 在 6.1 已移除 | 改用 `delay.value` + `delay.unit = SPI_DELAY_UNIT_USECS` |
+| `drivers/input/touchscreen/fst2/fts.c` | 缺 `linux/pinctrl/consumer.h`；`.remove` 回调在 6.1 起返回 void | 补 include；I2C 分支保留 `int`，SPI 分支改 `void` |
+
+### dt-bindings 宏漂移（重要）
+
+`arch/arm64/boot/dts/vendor/` 里的 xiaomi 设备树是 5.10 风格，例如：
+
+```dts
+reg = <PM8350_ADC7_AMUX_THM1_100K_PU>;
+```
+
+而 ACK 6.6 的 `include/dt-bindings/iio/qcom,spmi-adc7-pm8350.h` 把它改成了
+**带 SID 参数的函数式宏**：
+
+```c
+#define PM8350_ADC7_AMUX_THM1_100K_PU(sid) ((sid) << 8 | ADC7_AMUX_THM1_100K_PU)
+```
+
+于是老写法不再展开，dtc 直接语法错误（`pmk8350.dtsi:79 syntax error`）。
+`tools/liuqin/gen-legacy-bindings.py` 会对比 5.10 与 6.6 的 dt-bindings，生成
+`arch/arm64/boot/dts/vendor/qcom/liuqin-legacy-bindings.h`：对「6.6 改成函数式」的 42 个宏
+做 `#undef` + 恢复 5.10 定义，对「6.6 完全删除」的宏（如 `PM8350_SID`）做 `#ifndef` 补回。
+
+复现命令：
+
+```bash
+./tools/liuqin/gen-legacy-bindings.py \
+    --old ~/文档/kernel/liuqin-5.10-oss/include/dt-bindings \
+    --new include/dt-bindings \
+    -o arch/arm64/boot/dts/vendor/qcom/liuqin-legacy-bindings.h
+```
+
+liuqin 的 overlay dts 只要在开头 `#include "liuqin-legacy-bindings.h"` 就能复用
+`xiaomi-sm8475-common.dtsi` 这套 5.10 风格的公共设备树。

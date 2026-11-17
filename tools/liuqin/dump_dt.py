@@ -52,11 +52,20 @@ def scan_fdt(data):
             pos += 4
 
 
+def to_dts(dtc, blob, path=None):
+    cmd = [dtc, "-I", "dtb", "-O", "dts"]
+    if path:
+        cmd += ["-o", path]
+    cmd.append("-")
+    return subprocess.run(cmd, input=blob, capture_output=True)
+
+
 def split_dtbo(data):
     """Return the entries of a dtbo.img, or None when it is not one."""
-    if len(data) < 32 or u32(data, 0) != DT_TABLE_MAGIC:
+    # the whole dt_table (header and entries) is stored big endian
+    if len(data) < 32 or data[:4] != b"\xd7\xb7\xab\x1e":
         return None
-    total, header, entry, count, offset = struct.unpack_from("<IIIII", data, 4)
+    total, header, entry, count, offset = struct.unpack_from(">IIIII", data, 4)
     if header < 32 or entry < 16 or count > 4096:
         return None
     entries = []
@@ -64,23 +73,19 @@ def split_dtbo(data):
         off = offset + i * entry
         if off + 16 > total:
             break
-        size, dt_off, dt_id, dt_rev = struct.unpack_from("<IIII", data, off)
-        custom = struct.unpack_from("<IIII", data, off + 16) if entry >= 32 \
+        size, dt_off, dt_id, dt_rev = struct.unpack_from(">IIII", data, off)
+        custom = struct.unpack_from(">IIII", data, off + 16) if entry >= 32 \
             else (0, 0, 0, 0)
         entries.append({
             "blob": data[dt_off:dt_off + size],
             "name": "entry%02d_id%d_rev%d" % (i, dt_id, dt_rev),
+            "custom": custom,
         })
     return entries
 
 
-def to_dts(dtc, blob, path):
-    return subprocess.run([dtc, "-I", "dtb", "-O", "dts", "-o", path, "-"],
-                          input=blob, capture_output=True)
-
-
 def is_overlay(dtc, blob):
-    res = to_dts(dtc, blob, "/dev/null")
+    res = to_dts(dtc, blob)
     text = res.stdout.decode("utf-8", "replace")
     return "fragment@" in text or "__fixups__" in text
 
@@ -125,8 +130,9 @@ def main():
             with open(path, "wb") as f:
                 f.write(e["blob"])
             (overlays if is_overlay(args.dtc, e["blob"]) else bases).append(path)
-            print("   %-46s %6d bytes" % ("%s_%s.dtb" % (stem, e["name"]),
-                                          len(e["blob"])))
+            print("   %-46s %6d bytes%s" % (
+                "%s_%s.dtb" % (stem, e["name"]), len(e["blob"]),
+                "  custom=%s" % (e["custom"],) if e.get("custom") else ""))
 
     def decompile(dtb, suffix="", blob=None):
         out = dtb[:-4] + suffix + ".dts"

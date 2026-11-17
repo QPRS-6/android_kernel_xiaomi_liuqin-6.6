@@ -5335,7 +5335,7 @@ static int add_xiaomi_uevent(const struct device *dev, struct kobj_uevent_env *e
 
 	char *prop_buf = NULL;
 	char uevent_string[MAX_UEVENT_LENGTH+1];
-#if defined(CONFIG_MI_WIRELESS)
+#if defined(CONFIG_MI_WIRELESS) && !defined(CONFIG_WIRELESS_REVERSE_CLOSE)
 #if defined(CONFIG_MI_PEN_WIRELESS)
 	int val;
 #endif
