@@ -121,7 +121,99 @@ gki_defconfig
 5. 出包测试：`boot.img` + `dtbo.img` 刷入，确认串口/`dmesg` 能过 pinctrl、
    regulator、UFS、display 初始化。
 
-## 6. 关键风险：vendor 侧
+## 6. 关键风险：vendor 侧（已澄清）
+
+### 6.1 原厂 5.10 的 `.ko` 不能直接给 6.6 用（实测证据）
+
+从群里给的 `boot.img` 里解出来的原厂内核：
+
+```
+Linux version 5.10.236-android12-9-00003-gfb24cf99ad97-ab14313284
+vermagic: 5.10.236-android12-9-... SMP preempt mod_unload modversions aarch64
+```
+
+本仓库编译出来的内核 / 模块：
+
+```
+vermagic: 6.6.144-4k-g63d06d5d4ff5-dirty SMP preempt mod_unload modversions aarch64
+```
+
+两边都开了 `CONFIG_MODVERSIONS`，所以：
+
+1. vermagic 字符串不匹配 → `insmod` 直接拒绝；
+2. 即使强改 vermagic，`modversions` 的每个符号 CRC 都对不上（`disagrees about version of symbol module_layout`）；
+3. 更根本的是 5.10 的 vendor 驱动依赖大量 6.6 已删除的接口（KGSL/techpack/QSEECOM/SPS…），
+   符号根本不存在。
+
+结论：**`vendor_dlkm` 必须重新编译**，不能沿用原厂 5.10 的 `.ko` 二进制。
+
+### 6.2 但"沿用原厂那套 vendor 源码"是可行的，而且已经存在
+
+`cupid-development/android_kernel_xiaomi_sm8450-modules`（分支 `lineage-24.0`）就是
+**把原厂 5.10 vendor 驱动做了 6.6 兼容的源码树**：
+
+```
+qcom/opensource/
+  audio-kernel      音效（lpass-cdc / wsa883x / wcd938x / aw882xx / cs35l41…）
+  camera-kernel     相机
+  display-drivers   msm_drm（含小米专用 dsi_panel_mi.c / dsi_display_mi.c）
+  video-driver      Venus 视频
+  cvp-kernel / eva-kernel / mmrm-driver / dataipa / datarmnet(-ext)
+  wlan              qcacld-3.0 + qca-wifi-host-cmn
+```
+
+因为它是 5.10 代码按 6.6 适配的，**设备树节点名与 5.10 完全一致**，所以我们不需要重写
+liuqin 的设备树：继续用原厂 `vendor_boot` 里的平台 dtb + 原厂 `dtbo.img` 里的 liuqin
+overlay 即可（本仓库的 6.6 `cape.dtb` 只在对 21 个 label 缺失时才不适用，见 6.3）。
+
+已验证：用本仓库内核编译该 modules 树的 `msm-mmrm.ko` 成功，vermagic 为
+`6.6.144-4k-...`，与内核一致。
+
+编译外挂模块的命令（`KCFLAGS=-Wno-error` 是必须的，vendor 代码的 printf 格式过不了
+`CONFIG_WERROR`）：
+
+```bash
+K=~/文档/kernel/android_kernel_xiaomi_liuqin-6.6
+MOD=~/文档/kernel/android_kernel_xiaomi_sm8450-modules-6.6/qcom/opensource
+export PATH=$K/../toolchains/clang-r510928/bin:$PATH
+
+make -C $K O=$K/out ARCH=arm64 LLVM=1 \
+     M=$MOD/mmrm-driver MMRM_ROOT=$MOD/mmrm-driver \
+     KCFLAGS="-Wno-error" modules
+```
+
+### 6.3 原厂 dtbo 与 6.6 平台 dtb 的差异（109 个 target，缺 21）
+
+把 `dtbo_entry15`（Liuqin，miboard-id 0x10）叠到 6.6 的 `cape.dtb` 上：
+
+```
+base labels      : 1174
+overlay targets  : 109
+missing in base  : 21
+  audio_gpr, lpass_cdc, lpass_audio_hw_vote, lpass_core_hw_vote, lpi_tlmm,
+  spf_core_platform, stub_codec, va_cdc_dma_0_tx                       (音频)
+  mdss_dsi0/1, mdss_dsi_phy0/1, mdss_mdp, sde_dp, sde_rscc,
+  smmu_sde_sec, smmu_sde_unsec                                          (显示)
+  cam_cci0/1, cam_sensor_active_rst2, cam_sensor_suspend_rst2           (相机)
+```
+
+这 21 个正好就是 modules 树里那几个 vendor 子系统。也就是说：只要 vendor 模块齐了，
+原厂 dtbo 就能直接用；要自己编译 dtbo 时，需要把这 21 个 label 对应的基础节点补进
+6.6 的平台设备树（可以从 `vendor_boot` 里的 "Cape SoC" dtb 反编译得到）。
+
+### 6.4 liuqin 的硬件信息（从原厂 dtbo 反编译得到）
+
+| 项目 | 内容 |
+| --- | --- |
+| model | `Liuqin based on Qualcomm Technologies, Inc SM8475` |
+| compatible | `qcom,cape-mtp`, `qcom,cape`, `qcom,mtp` |
+| qcom,msm-id | `531, 540, 530`（cape / capep / cape LTE） |
+| qcom,board-id | `<0x10008 0x0>`，xiaomi,miboard-id `<0x10 0x0>` |
+| 面板 | `qcom,mdss_dsi_m81_42_02_0b_dualdsi_dsc_lcd_video`、`m81_36_02_0a_...`（双 DSI + DSC，LCD） |
+| 触摸 | Novatek `novatek,NVT-ts-spi`，带手写笔（`novatek,pen-support`） |
+| 无线充/笔 | `dsi_panel_pwr_supply_M81`、`mi,pen-wireless` 相关节点 |
+| 平台基 dtb | `vendor_boot.img` 里的 `Qualcomm Technologies, Inc. Cape SoC`（其余 cp/capep/LTE 变体同处） |
+| dtbo 内的 liuqin 条目 | 第 15 个 entry（0-based），另外还有 zizhan/yudi/diting 等同族机型 |
 
 5.10 liuqin 配置里的 425 个符号中，有 97 个在 6.6 树里不存在，其中比较关键的：
 

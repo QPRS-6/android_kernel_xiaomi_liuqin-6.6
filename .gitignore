@@ -174,3 +174,9 @@ sphinx_*/
 
 # Rust analyzer configuration
 /rust-project.json
+
+# build output and dt dumps
+/out/
+/dist/
+/dt-dump/
+/dt-dump-vb/
