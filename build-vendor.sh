@@ -110,6 +110,60 @@ collect() {
 	msg "$(ls "${moddir}"/*.ko 2>/dev/null | wc -l) module(s) staged"
 }
 
+################################################################################
+## vendor_boot vendor ramdisk
+#
+# liuqin's vendor_dlkm partition is only 27 MiB, so the modules live in the
+# vendor_boot vendor ramdisk instead - exactly like the stock image, whose
+# ramdisk carries 352 modules (`lib/modules/*.ko` + modules.load).
+RAMDISK_STAGE="${DIST_DIR}/vendor_ramdisk_stage"
+STRIP="${KERNEL_DIR}/../toolchains/clang-r510928/bin/llvm-strip"
+
+build_vendor_ramdisk() {
+	msg "building the vendor_boot ramdisk"
+	rm -rf "${RAMDISK_STAGE}"
+	mkdir -p "${RAMDISK_STAGE}/lib/modules"
+
+	local staged=0
+	add_module() {
+		local ko="$1"
+		[ -f "${ko}" ] || return 0
+		local name
+		name=$(basename "${ko}")
+		[ "${name}" = "msm.ko" ] && return 0   # clashes with the vendor msm_drm
+		"${STRIP}" --strip-debug -o "${RAMDISK_STAGE}/lib/modules/${name}" "${ko}"
+		staged=$((staged + 1))
+	}
+
+	# 1. in-tree modules built by our kernel
+	while IFS= read -r -d '' ko; do
+		add_module "${ko}"
+	done < <(find "${OUT_DIR}" -name '*.ko' -print0 2>/dev/null)
+
+	# 2. the vendor modules (display/kgsl live here, audio/camera/wlan once built)
+	while IFS= read -r -d '' ko; do
+		add_module "${ko}"
+	done < <(find "${QCOM}" -name '*.ko' -print0 2>/dev/null)
+
+	# 3. dependency metadata + the load list
+	( cd "${RAMDISK_STAGE}/lib/modules" && ls *.ko | sort > modules.load )
+	if command -v depmod >/dev/null; then
+		local tmp
+		tmp=$(mktemp -d)
+		mkdir -p "${tmp}/lib/modules/${KVER}"
+		cp "${RAMDISK_STAGE}"/lib/modules/*.ko "${tmp}/lib/modules/${KVER}/"
+		depmod -b "${tmp}" "${KVER}" 2>/dev/null || true
+		cp "${tmp}/lib/modules/${KVER}"/modules.* "${RAMDISK_STAGE}/lib/modules/" 2>/dev/null || true
+		rm -rf "${tmp}"
+	fi
+	msg "${staged} module(s) staged ($(du -sh "${RAMDISK_STAGE}" | cut -f1) unstripped-tree)"
+
+	( cd "${RAMDISK_STAGE}" && find . | cpio -o -H newc --quiet ) |
+		lz4 -l -12 --quiet > "${DIST_DIR}/vendor_ramdisk.lz4"
+	msg "vendor_ramdisk.lz4: $(du -h "${DIST_DIR}/vendor_ramdisk.lz4" | cut -f1)"
+}
+
+
 case "${1:-all}" in
 all)
 	build_mmrm
@@ -127,5 +181,6 @@ camera) build_camera ;;
 cvp) build_cvp ;;
 eva) build_eva ;;
 collect) collect ;;
-*) die "usage: $0 [all|mmrm|display|audio|video|camera|cvp|eva|collect]" ;;
+ramdisk) build_vendor_ramdisk ;;
+*) die "usage: $0 [all|mmrm|display|audio|video|camera|cvp|eva|collect|ramdisk]" ;;
 esac

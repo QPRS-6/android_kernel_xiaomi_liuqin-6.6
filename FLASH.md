@@ -9,34 +9,23 @@
 
 ## 刷入
 
+liuqin 的 `vendor_dlkm` 只有 **27 MiB**，放不下 `msm_drm.ko`(strip 后 4.2M) + `msm_kgsl.ko`(2.3M)
+这套东西，所以 **模块全部放进 `vendor_boot` 的 ramdisk**（原厂也是这么做的：它的
+vendor ramdisk 里就有 352 个模块）。
+
 ```bash
 cd ~/文档/kernel/android_kernel_xiaomi_liuqin-6.6/dist
 
-# 1. boot：我们的 6.6 Image + 原厂 ramdisk（boot header v4）
-fastboot flash boot boot.img
-
-# 2. vbmeta：关掉 AVB 校验（我们生成的镜像 Flags=2）
-fastboot flash vbmeta vbmeta.img
-
-# 3. vendor_dlkm：重编的 6.6 vendor 模块（没有这一步，5.10 的 .ko 加载不了）
-fastboot flash vendor_dlkm vendor_dlkm.img
-
-# 4. dtbo：与原厂一致（vendor 模块按 5.10 设备树解析，所以先沿用）
-fastboot flash dtbo dtbo.img
+fastboot flash boot        boot.img            # 6.6 Image + 原厂 ramdisk
+fastboot flash vendor_boot vendor_boot.img     # 我们的 367 个 6.6 模块（LZ4 16 MB）
+fastboot flash dtbo        dtbo.img            # 原厂 overlay
+fastboot flash vbmeta      vbmeta.img          # AVB 校验已关闭（Flags=2）
 
 fastboot reboot
 ```
 
-`vendor_boot` **不要动**：平台 dtb 和 first-stage 环境都在里面，原厂那套正好是
-vendor 模块期望的 5.10 设备树。
-
-### 如果 `vendor_dlkm` 分区大小不够
-
-我们的镜像默认 32 MiB。分区大小可以用
-`fastboot getvar partition-size:vendor_dlkm` 查；如果模块超出，打包时用
-`VENDOR_DLKM_SIZE=$((64*1024*1024)) ./pack-liuqin.sh`。
-分区本身是动态分区（super）里的逻辑分区，需要 `fastbootd`
-（`fastboot reboot fastboot`）才能写。
+`vendor_dlkm` **不动**（保持原厂 5.10 内容）。原厂里面的 5.10 模块在 6.6 上会加载失败，
+但我们的模块已经在 first-stage 从 ramdisk 里加载好了，这些失败只是日志噪音。
 
 ## 回滚
 

@@ -35,6 +35,9 @@ if [ -z "${VENDOR_DLKM_SIZE:-}" ]; then
 fi
 DO_VENDOR_DLKM=1
 [ "${1:-}" = "--no-vendor-dlkm" ] && DO_VENDOR_DLKM=0
+# liuqin's vendor_dlkm is only 27 MiB: the modules are shipped in the
+# vendor_boot vendor ramdisk instead, so a vendor_dlkm image is opt-in.
+DO_VENDOR_DLKM="${VENDOR_DLKM:-0}"
 
 msg() { printf '\033[1;32m==>\033[0m %s\n' "$*"; }
 die() { printf '\033[1;31m!!!\033[0m %s\n' "$*" >&2; exit 1; }
@@ -86,6 +89,36 @@ python3 "${TOOLS}/avbtool.py" make_vbmeta_image \
 	--output "${DIST_DIR}/vbmeta.img"
 
 ################################################################################
+## vendor_boot.img (modules live in its vendor ramdisk, see build-vendor.sh)
+if [ -f "${DIST_DIR}/vendor_ramdisk.lz4" ]; then
+	msg "repacking vendor_boot.img with our modules"
+	rm -rf "${WORK_DIR}/vendor_boot"
+	VB_ARGS=$(python3 "${TOOLS}/unpack_bootimg.py" \
+		--boot_img "${STOCK_DIR}/vendor_boot.img" \
+		--out "${WORK_DIR}/vendor_boot" --format mkbootimg)
+	VB_PAGESIZE=$(printf '%s' "${VB_ARGS}" | grep -o -- '--pagesize [^ ]*' | awk '{print $2}')
+	VB_CMDLINE=$(printf '%s' "${VB_ARGS}" | sed -n 's/.*--vendor_cmdline \(.*\) --board.*/\1/p' | tr -d "'")
+	python3 "${TOOLS}/mkbootimg.py" \
+		--header_version 4 \
+		--pagesize "${VB_PAGESIZE:-0x00001000}" \
+		--base 0x00000000 \
+		--kernel_offset 0x00008000 \
+		--ramdisk_offset 0x01000000 \
+		--tags_offset 0x00000100 \
+		--dtb_offset 0x0000000001f00000 \
+		--vendor_cmdline "${VB_CMDLINE}" \
+		--board "" \
+		--ramdisk_type 1 \
+		--ramdisk_name "" \
+		--vendor_ramdisk_fragment "${DIST_DIR}/vendor_ramdisk.lz4" \
+		--dtb "${WORK_DIR}/vendor_boot/dtb" \
+		--vendor_bootconfig "${WORK_DIR}/vendor_boot/bootconfig" \
+		--vendor_boot "${DIST_DIR}/vendor_boot.img"
+else
+	msg "note: dist/vendor_ramdisk.lz4 missing, run ./build-vendor.sh ramdisk"
+fi
+
+################################################################################
 ## vendor_dlkm.img
 if [ "${DO_VENDOR_DLKM}" = 1 ] && [ -d "${DIST_DIR}/vendor_dlkm" ]; then
 	msg "packing vendor_dlkm.img (ext4, ${VENDOR_DLKM_SIZE} bytes)"
@@ -106,13 +139,13 @@ cat <<'EOF'
 
 Flash (bootloader unlocked, device in fastboot):
 
-  fastboot flash boot       dist/boot.img
-  fastboot flash dtbo       dist/dtbo.img
-  fastboot flash vbmeta     dist/vbmeta.img
-  fastboot flash vendor_dlkm dist/vendor_dlkm.img   # only with the module build
+  fastboot flash boot        dist/boot.img
+  fastboot flash vendor_boot dist/vendor_boot.img
+  fastboot flash dtbo        dist/dtbo.img
+  fastboot flash vbmeta      dist/vbmeta.img
 
-  # vendor_boot is left untouched: it carries the platform dtb the stock
-  # devicetree (and therefore the vendor modules) expects.
+  # vendor_boot carries our 6.6 modules in its ramdisk (liuqin's vendor_dlkm is
+  # only 27 MiB). The stock vendor_dlkm is left untouched.
 
-Rollback: re-flash the stock boot/dtbo/vbmeta from the ROM zip.
+Rollback: re-flash the stock boot/vendor_boot/dtbo/vbmeta from the ROM zip.
 EOF
