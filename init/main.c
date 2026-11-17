@@ -1096,7 +1096,8 @@ void liuqin_fb_paint(unsigned int panic)
 			 (unsigned long)base + LIUQIN_FB_BYTES);
 }
 
-static void __init liuqin_mark(unsigned int stage)
+/* Not __init: fs/binfmt_elf.c marks progress after init memory is freed. */
+void liuqin_mark(unsigned int stage)
 {
 	liuqin_fb_stage = stage;
 	liuqin_fb_paint(0);

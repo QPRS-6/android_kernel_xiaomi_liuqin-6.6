@@ -843,6 +843,9 @@ static int parse_elf_properties(struct file *f, const struct elf_phdr *phdr,
 	return ret == -ENOENT ? 0 : ret;
 }
 
+/* LIUQIN bring-up probe: announced by init/main.c, numbered 1..5 */
+extern void liuqin_mark(unsigned int stage);
+
 static int load_elf_binary(struct linux_binprm *bprm)
 {
 	struct file *interpreter = NULL; /* to shut gcc up */
@@ -1021,9 +1024,11 @@ out_free_interp:
 		goto out_free_dentry;
 
 	/* Flush all traces of the currently running executable */
+	liuqin_mark(1);		/* LIUQIN: about to call begin_new_exec */
 	retval = begin_new_exec(bprm);
 	if (retval)
 		goto out_free_dentry;
+	liuqin_mark(2);		/* LIUQIN: mm switch done */
 
 	/* Do this immediately, since STACK_TOP as used in setup_arg_pages
 	   may depend on the personality.  */
@@ -1043,6 +1048,7 @@ out_free_interp:
 				 executable_stack);
 	if (retval < 0)
 		goto out_free_dentry;
+	liuqin_mark(3);		/* LIUQIN: argument pages are set up */
 
 	elf_brk = 0;
 
@@ -1311,6 +1317,7 @@ out_free_interp:
 				   e_entry, phdr_addr);
 	if (retval < 0)
 		goto out;
+	liuqin_mark(4);		/* LIUQIN: auxv/argv pushed */
 
 	mm = current->mm;
 	mm->end_code = end_code;
@@ -1383,6 +1390,7 @@ out_free_interp:
 #endif
 
 	finalize_exec(bprm);
+	liuqin_mark(5);		/* LIUQIN: returning to userspace at the entry point */
 	START_THREAD(elf_ex, regs, elf_entry, bprm->p);
 	retval = 0;
 out:
