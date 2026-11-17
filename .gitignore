@@ -167,9 +167,8 @@ x509.genkey
 # generated defconfigs
 arch/*/configs/vendor/*_defconfig
 
-# vendor device tree directories
-arch/*/boot/dts/vendor
-
+# vendor device tree directories (tracked in-tree on this branch)
+# vendor device trees are tracked in-tree for the liuqin port (upstream uses a sibling git repo)
 # Documentation toolchain
 sphinx_*/
 
