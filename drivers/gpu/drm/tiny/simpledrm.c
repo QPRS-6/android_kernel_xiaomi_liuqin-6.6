@@ -869,15 +869,19 @@ static int simpledrm_probe(struct platform_device *pdev)
 	struct drm_device *dev;
 	unsigned int color_mode;
 	int ret;
+	/* LIUQIN bring-up: report this probe through the high band field. */
+	extern void liuqin_fb_set_fbdev(void);
 
 	sdev = simpledrm_device_create(&simpledrm_driver, pdev);
-	if (IS_ERR(sdev))
+	if (IS_ERR(sdev)) {
 		return PTR_ERR(sdev);
+	}
 	dev = &sdev->dev;
 
 	ret = drm_dev_register(dev, 0);
-	if (ret)
+	if (ret) {
 		return ret;
+	}
 
 	color_mode = drm_format_info_bpp(sdev->format, 0);
 	if (color_mode == 16)
@@ -885,6 +889,7 @@ static int simpledrm_probe(struct platform_device *pdev)
 
 	drm_fbdev_generic_setup(dev, color_mode);
 
+	liuqin_fb_set_fbdev();	/* green lamp: framebuffer console is up */
 	return 0;
 }
 

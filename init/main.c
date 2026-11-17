@@ -1036,14 +1036,16 @@ early_param("android_arch_task_struct_size", task_struct_vendor_size_setup);
 #define LIUQIN_CHUNK_WORDS	((LIUQIN_FB_BYTES / LIUQIN_CHUNKS) / 4)
 
 /*
- * Two independent bit fields so they do not overwrite each other:
- *   chunks 0..8  : low  field (9 bits) - syscall number seccomp refused
- *   chunks 9..14 : high field (6 bits) - boot stage, or init's exit code
+ * Independent indicators, so later updates cannot hide earlier results:
+ *   chunks 0..8  : low field (9 bits)  - syscall number / execve return
+ *   chunks 9..13 : high field (5 bits) - boot stage, then init's exit code
+ *   chunk  14    : green once simpledrm set the framebuffer console up
  *   chunk  15    : red once panic() is reached
  */
 unsigned int liuqin_fb_low;
 unsigned int liuqin_fb_high;
 unsigned int liuqin_fb_stage;
+unsigned int liuqin_fb_fbdev;
 
 void liuqin_fb_paint_fields(void)
 {
@@ -1060,9 +1062,11 @@ void liuqin_fb_paint_fields(void)
 
 		if (chunk < 9 && ((liuqin_fb_low >> chunk) & 1))
 			color = 0x00ffffff;
-		if (chunk >= 9 && chunk < 15 &&
+		if (chunk >= 9 && chunk < 14 &&
 		    ((liuqin_fb_high >> (chunk - 9)) & 1))
 			color = 0x00ffffff;
+		if (chunk == 14 && liuqin_fb_fbdev)
+			color = 0x0000ff00;
 
 		for (i = 0; i < bar; i++)
 			p[i] = color;
@@ -1074,17 +1078,24 @@ void liuqin_fb_paint_fields(void)
 			 (unsigned long)base + LIUQIN_FB_BYTES);
 }
 
-/* Low field: a syscall number (0..511). */
+/* Low field: a syscall number, or the value kernel_execve returned. */
 void liuqin_fb_paint_bits(unsigned int value)
 {
 	liuqin_fb_low = value & 0x1ff;
 	liuqin_fb_paint_fields();
 }
 
-/* High field: the code init exited with (masked to the low six bits). */
+/* High field: init's exit code (masked to the low five bits). */
 void liuqin_fb_paint_exit(unsigned int value)
 {
-	liuqin_fb_high = value & 0x3f;
+	liuqin_fb_high = value & 0x1f;
+	liuqin_fb_paint_fields();
+}
+
+/* Green lamp: simpledrm bound and the framebuffer console is up. */
+void liuqin_fb_set_fbdev(void)
+{
+	liuqin_fb_fbdev = 1;
 	liuqin_fb_paint_fields();
 }
 
@@ -1630,7 +1641,12 @@ static int run_init_process(const char *init_filename)
 	 * failure, so reaching here always means the exec did not happen.
 	 */
 	ret = kernel_execve(init_filename, argv_init, envp_init);
-	liuqin_fb_paint_bits(ret < 0 ? (unsigned int)-ret : 31);
+	/*
+	 * Distinguish "execve came back" (all nine bits, i.e. 511) from a real
+	 * syscall number such as the 31 seccomp reports for ioprio_get. Eight
+	 * bands must show up for the former.
+	 */
+	liuqin_fb_paint_bits(ret < 0 ? (unsigned int)-ret : 0x1ff);
 	return ret;
 }
 
