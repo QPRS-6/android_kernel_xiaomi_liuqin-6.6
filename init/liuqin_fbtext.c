@@ -61,17 +61,18 @@ struct liuqin_board_slot {
 
 static struct liuqin_board_slot liuqin_board[] = {
 	{ "msm-dwc3" },		/* USB controller */
+	{ "a600000.ssusb:" },
+	{ "88e3000.hsphy:" },	/* USB2 PHY, its own messages only */
+	{ "88e8000.ssphy:" },	/* USB3/DP PHY */
 	{ "UDC" },		/* gadget registered */
 	{ "gadget" },
-	{ "hsphy" },		/* USB2 PHY */
-	{ "ssphy" },		/* USB3/DP PHY */
 	{ "ufshcd" },
+	{ "rpmh-clk" },		/* RPMh clock provider */
 	{ "liuqin: voter" },	/* interconnect degradation */
 	{ "interconnect" },
 	{ "msm_drm" },		/* display */
 	{ "dsi" },
 	{ "kgsl" },		/* GPU */
-	{ "adsp" },		/* audio/camera DSP */
 	{ "deferred probe" },
 	{ "probe of" },		/* last failing probe */
 };

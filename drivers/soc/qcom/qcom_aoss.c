@@ -610,6 +610,8 @@ static const struct of_device_id qmp_dt_match[] = {
 	{ .compatible = "qcom,sm8150-aoss-qmp", },
 	{ .compatible = "qcom,sm8250-aoss-qmp", },
 	{ .compatible = "qcom,sm8350-aoss-qmp", },
+	/* LIUQIN bring-up: vendor devicetree name for the SM8450 AOSS QMP. */
+	{ .compatible = "qcom,waipio-aoss-qmp", },
 	{ .compatible = "qcom,aoss-qmp", },
 	{}
 };

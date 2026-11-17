@@ -356,8 +356,16 @@ liuqin 的 overlay dts 只要在开头 `#include "liuqin-legacy-bindings.h"` 就
 | `qcom,waipio-gcc` / `qcom,waipio-*-cc` | `CONFIG_SM_GCC_WAIPIO` 等 | 时钟全无 |
 | `qcom,waipio-pinctrl` | `CONFIG_PINCTRL_WAIPIO` | GPIO 全无 |
 | `qcom,waipio-<noc>_noc`、`qcom,waipio-clk_virt`、`qcom,waipio-mc_virt` | `CONFIG_INTERCONNECT_QCOM_WAIPIO` | **所有投互连票的外设永久 -EPROBE_DEFER**（i2c、ufshcd、USB PHY、显示…），表现为一长串 `deferred probe pending` |
+| `qcom,waipio-rpmh-clk` | `clk-rpmh.c` 的 of_match 表（本轮补上，复用 `clk_rpmh_sm8450`） | **RPMh 时钟 provider 不绑定** → 所有 `ref_clk_src` 消费方永久 -517：`ufshcd_init_clocks: ref_clk clk get failed`、eUSB2 PHY、NoC 时钟 |
+| `qcom,waipio-aoss-qmp` | `qcom_aoss.c` 的 of_match 表（本轮补上） | AOSS QMP 不绑定，ADSP/音频侧电源消息通道不可用 |
+| `qcom,waipio-asoc-snd` | **上游无对应驱动**（厂商私有 machine driver） | 声卡节点不绑定；音频阶段需要单独移植 |
 
 `CONFIG_INTERCONNECT_QCOM_SM8450` 对厂商 DT 无效，两个都要开。
+
+这类问题**没有任何报错**，只表现为消费方永久 defer，所以用工具扫：
+`tools/liuqin/check_waipio_compat.py /tmp/base02.dts`（对 `/tmp/base02.dts` 也就是
+`dtc -I dtb -O dts` 反编译出来的平台 DT）会逐个列出没驱动的 compatible。
+当前 16 个 `qcom,waipio-*` 中只剩 `qcom,waipio-asoc-snd` 没有驱动。
 
 ### interconnect：从属 bcm voter 降级为可选
 

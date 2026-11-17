@@ -987,6 +987,8 @@ static int msm_eusb2_phy_probe(struct platform_device *pdev)
 	int ret = 0;
 	struct usb_repeater *ur = NULL;
 
+	dev_info(dev, "liuqin: eusb2 phy probe\n");
+
 	phy = devm_kzalloc(dev, sizeof(*phy), GFP_KERNEL);
 	if (!phy) {
 		ret = -ENOMEM;
@@ -1148,6 +1150,9 @@ static int msm_eusb2_phy_probe(struct platform_device *pdev)
 	ret = usb_add_phy_dev(&phy->phy);
 
 err_ret:
+	/* LIUQIN bring-up: the vendor code fails silently in several paths. */
+	if (ret)
+		dev_err(dev, "liuqin: eusb2 phy probe failed: %d\n", ret);
 	return ret;
 }
 
