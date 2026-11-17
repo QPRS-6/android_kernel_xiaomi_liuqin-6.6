@@ -1,0 +1,165 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: GPL-2.0
+#
+# Build the GKI 6.6 kernel + device trees for the Xiaomi Pad 6 Pro
+# (liuqin / SM8475 "cape" platform).
+#
+# The tree is a GKI (Android Common Kernel) tree: the in-tree part produces the
+# kernel image, the in-tree modules and the device tree blobs, while the Qualcomm
+# display / camera / WLAN / KGSL ... drivers are shipped as prebuilt vendor_dlkm
+# modules by the vendor image.  Everything that is device specific lives in the
+# devicetree overlay (arch/arm64/boot/dts/vendor/qcom/*-overlay.dts).
+#
+# Usage:
+#   ./build-liuqin.sh              # config + Image + dtbs (+ dtbo.img when present)
+#   JOBS=8 ./build-liuqin.sh       # limit parallelism
+#   OUT_DIR=/ssd/out ./build-liuqin.sh
+#   ./build-liuqin.sh config       # only (re)generate the config
+#   ./build-liuqin.sh dtbs         # only device trees
+#   ./build-liuqin.sh clean        # remove out/ and dist/
+#
+set -euo pipefail
+
+KERNEL_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+cd "${KERNEL_DIR}"
+
+DEVICE="${DEVICE:-liuqin}"
+JOBS="${JOBS:-$(nproc)}"
+OUT_DIR="${OUT_DIR:-${KERNEL_DIR}/out}"
+DIST_DIR="${DIST_DIR:-${KERNEL_DIR}/dist}"
+
+# AOSP prebuilt clang matching build.config.constants (CLANG_VERSION=r510928).
+CLANG_VERSION="${CLANG_VERSION:-r510928}"
+CLANG_TAG="${CLANG_TAG:-android-15.0.0_r1}"
+TOOLCHAIN_ROOT="${TOOLCHAIN_ROOT:-${KERNEL_DIR}/../toolchains}"
+CLANG_DIR="${CLANG_DIR:-${TOOLCHAIN_ROOT}/clang-${CLANG_VERSION}}"
+CLANG_URL="${CLANG_URL:-https://android.googlesource.com/platform/prebuilts/clang/host/linux-x86/+archive/refs/tags/${CLANG_TAG}/clang-${CLANG_VERSION}.tar.gz}"
+
+CONFIG_DIR="arch/arm64/configs"
+BASE_DEFCONFIG="gki_defconfig"
+# Order matters: platform first, xiaomi common second, device last.
+FRAGMENTS=(
+	"${CONFIG_DIR}/vendor/waipio_perf.config"
+	"${CONFIG_DIR}/vendor/xiaomi_GKI.config"
+	"${CONFIG_DIR}/vendor/${DEVICE}_GKI.config"
+)
+
+MAKE_ARGS=(O="${OUT_DIR}" ARCH=arm64 LLVM=1)
+
+# Base device trees of the SM8475 platform (dtbo overlays are applied on these).
+BASE_DTBS=(
+	vendor/qcom/cape.dtb
+	vendor/qcom/cape-v2.dtb
+	vendor/qcom/capep.dtb
+)
+DEVICE_OVERLAY="vendor/qcom/${DEVICE}-sm8475-pm8008-overlay.dtbo"
+MKDTBOIMG="${KERNEL_DIR}/tools/liuqin/mkdtboimg.py"
+
+msg() { printf '\033[1;32m==>\033[0m %s\n' "$*"; }
+die() { printf '\033[1;31m!!!\033[0m %s\n' "$*" >&2; exit 1; }
+
+prepare_toolchain() {
+	if [ -x "${CLANG_DIR}/bin/clang" ]; then
+		return
+	fi
+	msg "AOSP clang ${CLANG_VERSION} not found, downloading to ${CLANG_DIR}"
+	mkdir -p "${CLANG_DIR}"
+	curl -L --fail -o "${CLANG_DIR}.tar.gz" "${CLANG_URL}" ||
+		die "failed to download ${CLANG_URL}"
+	tar -C "${CLANG_DIR}" -xf "${CLANG_DIR}.tar.gz"
+	rm -f "${CLANG_DIR}.tar.gz"
+	[ -x "${CLANG_DIR}/bin/clang" ] || die "unpacking clang failed"
+}
+
+check_tools() {
+	local missing=()
+	for t in bison flex ccache python3 gzip lz4; do
+		command -v "${t}" >/dev/null || missing+=("${t}")
+	done
+	if [ "${#missing[@]}" -gt 0 ]; then
+		msg "warning: missing host tools: ${missing[*]} (install with: sudo pacman -S ${missing[*]})"
+	fi
+}
+
+do_config() {
+	msg "generating .config (${BASE_DEFCONFIG} + ${FRAGMENTS[*]##*/})"
+	mkdir -p "${OUT_DIR}"
+	PATH="${CLANG_DIR}/bin:${PATH}" make "${MAKE_ARGS[@]}" "${BASE_DEFCONFIG}"
+
+	local frags=()
+	for f in "${FRAGMENTS[@]}"; do
+		[ -f "${f}" ] && frags+=("${f}")
+	done
+	if [ "${#frags[@]}" -gt 0 ]; then
+		# -m: merge only, -r: report redundant, -y: built-in wins over module
+		KCONFIG_CONFIG="${OUT_DIR}/.config" \
+			scripts/kconfig/merge_config.sh -m -r -y "${OUT_DIR}/.config" "${frags[@]}"
+	fi
+	PATH="${CLANG_DIR}/bin:${PATH}" make "${MAKE_ARGS[@]}" olddefconfig
+
+	# Non fatal sanity checks: the device overlay cannot be built without cape.
+	grep -q '^CONFIG_ARCH_CAPE=y' "${OUT_DIR}/.config" ||
+		die "CONFIG_ARCH_CAPE is not enabled, the SM8475 platform would not be built"
+}
+
+build_image() {
+	msg "building kernel image + in-tree modules (-j${JOBS})"
+	PATH="${CLANG_DIR}/bin:${PATH}" make "${MAKE_ARGS[@]}" -j"${JOBS}" Image modules
+}
+
+build_dtbs() {
+	msg "building device trees"
+	local targets=("${BASE_DTBS[@]}")
+	if [ -f "arch/arm64/boot/dts/${DEVICE_OVERLAY}" ]; then
+		targets+=("${DEVICE_OVERLAY}")
+	else
+		msg "note: arch/arm64/boot/dts/${DEVICE_OVERLAY} does not exist yet, building platform dtbs only"
+	fi
+	PATH="${CLANG_DIR}/bin:${PATH}" make "${MAKE_ARGS[@]}" -j"${JOBS}" "${targets[@]}"
+}
+
+collect() {
+	mkdir -p "${DIST_DIR}"
+	msg "staging artifacts in ${DIST_DIR}"
+	cp -v "${OUT_DIR}/arch/arm64/boot/Image" "${DIST_DIR}/" 2>/dev/null || true
+	local dtb
+	for dtb in "${BASE_DTBS[@]}" ${DEVICE_OVERLAY}; do
+		[ -f "${OUT_DIR}/arch/arm64/boot/dts/${dtb}" ] &&
+			cp "${OUT_DIR}/arch/arm64/boot/dts/${dtb}" "${DIST_DIR}/"
+	done
+	if [ -f "${OUT_DIR}/arch/arm64/boot/dts/${DEVICE_OVERLAY}" ]; then
+		msg "packing dtbo.img"
+		python3 "${MKDTBOIMG}" create "${DIST_DIR}/dtbo.img" \
+			--page_size=4096 \
+			"${DIST_DIR}"/cape.dtb "${DIST_DIR}"/cape-v2.dtb "${DIST_DIR}"/capep.dtb \
+			"${DIST_DIR}/${DEVICE_OVERLAY##*/}"
+	fi
+	cp "${OUT_DIR}/.config" "${DIST_DIR}/kernel.config"
+	ls -l "${DIST_DIR}"
+}
+
+case "${1:-all}" in
+clean)
+	rm -rf "${OUT_DIR}" "${DIST_DIR}"
+	;;
+config)
+	prepare_toolchain
+	do_config
+	;;
+dtbs)
+	prepare_toolchain
+	build_dtbs
+	collect
+	;;
+all)
+	prepare_toolchain
+	check_tools
+	do_config
+	build_image
+	build_dtbs
+	collect
+	;;
+*)
+	die "usage: $0 [all|config|dtbs|clean]"
+	;;
+esac
