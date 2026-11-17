@@ -25,19 +25,13 @@ WORK_DIR="${WORK_DIR:-${KERNEL_DIR}/out/pack}"
 TOOLS="${KERNEL_DIR}/tools/liuqin"
 IMAGE="${DIST_DIR}/Image"
 
-# vendor_dlkm partition size: default to something that fits the staged modules
-# (16 MiB headroom, 1 MiB granularity). Override with VENDOR_DLKM_SIZE=... when
-# the real partition size is known (fastboot getvar partition-size:vendor_dlkm).
-if [ -z "${VENDOR_DLKM_SIZE:-}" ]; then
-	STAGED_KB=$(du -sk "${DIST_DIR}/vendor_dlkm" 2>/dev/null | cut -f1 || echo 0)
-	VENDOR_DLKM_SIZE=$(( (STAGED_KB + 65536 + 1023) / 1024 * 1048576 ))
-	[ "${VENDOR_DLKM_SIZE}" -lt 33554432 ] && VENDOR_DLKM_SIZE=33554432
-fi
+# vendor_dlkm partition is 27 MiB on liuqin (fastboot getvar partition-size:vendor_dlkm)
+VENDOR_DLKM_SIZE="${VENDOR_DLKM_SIZE:-28311552}"
 DO_VENDOR_DLKM=1
 [ "${1:-}" = "--no-vendor-dlkm" ] && DO_VENDOR_DLKM=0
 # liuqin's vendor_dlkm is only 27 MiB: the modules are shipped in the
 # vendor_boot vendor ramdisk instead, so a vendor_dlkm image is opt-in.
-DO_VENDOR_DLKM="${VENDOR_DLKM:-0}"
+DO_VENDOR_DLKM="${VENDOR_DLKM:-1}"
 
 msg() { printf '\033[1;32m==>\033[0m %s\n' "$*"; }
 die() { printf '\033[1;31m!!!\033[0m %s\n' "$*" >&2; exit 1; }
@@ -120,14 +114,18 @@ fi
 
 ################################################################################
 ## vendor_dlkm.img
-if [ "${DO_VENDOR_DLKM}" = 1 ] && [ -d "${DIST_DIR}/vendor_dlkm" ]; then
+#
+# The partition is only 27 MiB, so it carries exactly the set that also goes
+# into the vendor_boot ramdisk (core modules + display/GPU): ~19 MiB.
+VD_SRC="${DIST_DIR}/vendor_ramdisk_stage"
+if [ "${DO_VENDOR_DLKM}" = 1 ] && [ -d "${VD_SRC}/lib/modules" ]; then
 	msg "packing vendor_dlkm.img (ext4, ${VENDOR_DLKM_SIZE} bytes)"
 	rm -f "${DIST_DIR}/vendor_dlkm.img"
-	mke2fs -q -t ext4 -b 4096 -L vendor_dlkm -d "${DIST_DIR}/vendor_dlkm" \
+	mke2fs -q -t ext4 -b 4096 -L vendor_dlkm -d "${VD_SRC}" \
 		"${DIST_DIR}/vendor_dlkm.img" $((VENDOR_DLKM_SIZE / 4096))
 	e2fsck -fy "${DIST_DIR}/vendor_dlkm.img" >/dev/null || true
 elif [ "${DO_VENDOR_DLKM}" = 1 ]; then
-	msg "note: ${DIST_DIR}/vendor_dlkm missing, run ./build-vendor.sh first"
+	msg "note: ${VD_SRC} missing, run ./build-vendor.sh ramdisk"
 fi
 
 ################################################################################
@@ -140,12 +138,10 @@ cat <<'EOF'
 Flash (bootloader unlocked, device in fastboot):
 
   fastboot flash boot        dist/boot.img
-  fastboot flash vendor_boot dist/vendor_boot.img
+  fastboot flash vendor_boot dist/vendor_boot.img   # 89 modules (LZ4) + stock dtb
+  fastboot flash vendor_dlkm dist/vendor_dlkm.img   # same modules, 27 MiB partition
   fastboot flash dtbo        dist/dtbo.img
   fastboot flash vbmeta      dist/vbmeta.img
 
-  # vendor_boot carries our 6.6 modules in its ramdisk (liuqin's vendor_dlkm is
-  # only 27 MiB). The stock vendor_dlkm is left untouched.
-
-Rollback: re-flash the stock boot/vendor_boot/dtbo/vbmeta from the ROM zip.
+Rollback: re-flash the stock boot/vendor_boot/vendor_dlkm/dtbo/vbmeta from the ROM zip.
 EOF

@@ -135,15 +135,50 @@ build_vendor_ramdisk() {
 		staged=$((staged + 1))
 	}
 
-	# 1. in-tree modules built by our kernel
-	while IFS= read -r -d '' ko; do
-		add_module "${ko}"
-	done < <(find "${OUT_DIR}" -name '*.ko' -print0 2>/dev/null)
+	# 1. the modules the platform needs (modules.list.msm.waipio) plus their
+	#    dependency closure, so that first-stage mount can work
+	local list="${KERNEL_DIR}/modules.list.msm.waipio"
+	local full
+	full=$(mktemp -d)
+	mkdir -p "${full}/lib/modules/${KVER}"
+	find "${OUT_DIR}" -name '*.ko' -exec cp -n -t "${full}/lib/modules/${KVER}/" {} +
+	depmod -b "${full}" "${KVER}" 2>/dev/null || true
+	if [ -f "${full}/lib/modules/${KVER}/modules.dep" ] && [ -f "${list}" ]; then
+		local want
+		want=$(mktemp)
+		cp "${list}" "${want}"
+		local changed=1
+		while [ "${changed}" = 1 ]; do
+			changed=0
+			while IFS= read -r line; do
+				local base
+				base=$(basename "${line%%:*}")
+				grep -qxF "${base}" "${want}" || continue
+				local dep
+				for dep in ${line#*:}; do
+					local dbase
+					dbase=$(basename "${dep}")
+					if ! grep -qxF "${dbase}" "${want}"; then
+						echo "${dbase}" >> "${want}"
+						changed=1
+					fi
+				done
+			done < "${full}/lib/modules/${KVER}/modules.dep"
+		done
+		while IFS= read -r name; do
+			add_module "$(find "${full}/lib/modules/${KVER}" -name "${name}" -print -quit)"
+		done < <(sort -u "${want}")
+		rm -f "${want}"
+	fi
+	rm -rf "${full}"
 
-	# 2. the vendor modules (display/kgsl live here, audio/camera/wlan once built)
+	# 2. the vendor modules (display/GPU, audio/camera/wlan once ported)
 	while IFS= read -r -d '' ko; do
 		add_module "${ko}"
 	done < <(find "${QCOM}" -name '*.ko' -print0 2>/dev/null)
+
+	# 2b. the vendor drivers that live in the kernel tree (KGSL)
+	add_module "${OUT_DIR}/drivers/gpu/msm/msm_kgsl.ko"
 
 	# 3. dependency metadata + the load list
 	( cd "${RAMDISK_STAGE}/lib/modules" && ls *.ko | sort > modules.load )
@@ -156,12 +191,17 @@ build_vendor_ramdisk() {
 		cp "${tmp}/lib/modules/${KVER}"/modules.* "${RAMDISK_STAGE}/lib/modules/" 2>/dev/null || true
 		rm -rf "${tmp}"
 	fi
-	msg "${staged} module(s) staged ($(du -sh "${RAMDISK_STAGE}" | cut -f1) unstripped-tree)"
+	msg "${staged} module(s) staged"
 
 	( cd "${RAMDISK_STAGE}" && find . | cpio -o -H newc --quiet ) |
 		lz4 -l -12 --quiet > "${DIST_DIR}/vendor_ramdisk.lz4"
 	msg "vendor_ramdisk.lz4: $(du -h "${DIST_DIR}/vendor_ramdisk.lz4" | cut -f1)"
+
+	# the same module set is what vendor_dlkm carries, so modprobe keeps working
+	# after first stage (vendor_ramdisk_stage is reused by pack-liuqin.sh)
+	msg "vendor_dlkm set: $(ls "${RAMDISK_STAGE}"/lib/modules/*.ko | wc -l) modules, "
 }
+
 
 
 case "${1:-all}" in

@@ -17,15 +17,19 @@ vendor ramdisk 里就有 352 个模块）。
 cd ~/文档/kernel/android_kernel_xiaomi_liuqin-6.6/dist
 
 fastboot flash boot        boot.img            # 6.6 Image + 原厂 ramdisk
-fastboot flash vendor_boot vendor_boot.img     # 我们的 367 个 6.6 模块（LZ4 16 MB）
+fastboot flash vendor_boot vendor_boot.img     # 89 个 6.6 模块（LZ4 5.3 MB）+ 原厂 dtb
+fastboot flash vendor_dlkm vendor_dlkm.img     # 同样 89 个模块（27 MB 分区正好放下）
 fastboot flash dtbo        dtbo.img            # 原厂 overlay
 fastboot flash vbmeta      vbmeta.img          # AVB 校验已关闭（Flags=2）
 
 fastboot reboot
 ```
 
-`vendor_dlkm` **不动**（保持原厂 5.10 内容）。原厂里面的 5.10 模块在 6.6 上会加载失败，
-但我们的模块已经在 first-stage 从 ramdisk 里加载好了，这些失败只是日志噪音。
+**`vendor_dlkm` 为什么也要刷**：分区只有 27 MiB，我们放的是"核心 86 个 + 显示/GPU 3 个"
+（strip 后 18 MB，加元数据 27 MB 正好）。原厂那份是 5.10 模块，在 6.6 上加载必失败，
+刷掉它才能消除噪音，也让运行期的 `modprobe` 能找到我们的模块。
+
+模块清单 = `modules.list.msm.waipio` 的依赖闭包 + `msm_drm.ko` + `msm_kgsl.ko` + `msm-mmrm.ko`。
 
 ## 回滚
 
