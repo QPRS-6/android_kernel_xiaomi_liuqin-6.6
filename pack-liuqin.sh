@@ -106,6 +106,19 @@ if [ -f "${DIST_DIR}/vendor_ramdisk.lz4" ]; then
 	VB_TOFF=$(printf '%s' "${VB_ARGS}" | grep -o -- '--tags_offset [^ ]*' | awk '{print $2}')
 	VB_DOFF=$(printf '%s' "${VB_ARGS}" | grep -o -- '--dtb_offset [^ ]*' | awk '{print $2}')
 	VB_CMDLINE=$(printf '%s' "${VB_ARGS}" | sed -n 's/.*--vendor_cmdline \(.*\) --board.*/\1/p' | tr -d "'")
+	VB_BOOTCONFIG="${WORK_DIR}/vendor_boot/bootconfig"
+	# SELinux permissive: the third party userspace ships a policy written for
+	# the 5.10 kernel, so let the 6.6 kernel boot before enforcing anything.
+	# Both the vendor cmdline and the bootconfig trailer carry the parameter,
+	# plus enforcing=0 so the LSM starts permissive as well.
+	if [ "${SELINUX_PERMISSIVE:-1}" = 1 ]; then
+		msg "selinux: permissive (androidboot.selinux=permissive, enforcing=0)"
+		cp "${VB_BOOTCONFIG}" "${WORK_DIR}/vendor_boot/bootconfig.permissive"
+		printf 'androidboot.selinux=permissive\n' \
+			>> "${WORK_DIR}/vendor_boot/bootconfig.permissive"
+		VB_BOOTCONFIG="${WORK_DIR}/vendor_boot/bootconfig.permissive"
+		VB_CMDLINE="${VB_CMDLINE} androidboot.selinux=permissive enforcing=0"
+	fi
 	python3 "${TOOLS}/mkbootimg.py" \
 		--header_version 4 \
 		--pagesize "${VB_PAGESIZE:-0x00001000}" \
@@ -120,7 +133,7 @@ if [ -f "${DIST_DIR}/vendor_ramdisk.lz4" ]; then
 		--ramdisk_name "" \
 		--vendor_ramdisk_fragment "${DIST_DIR}/vendor_ramdisk.lz4" \
 		--dtb "${WORK_DIR}/vendor_boot/dtb" \
-		--vendor_bootconfig "${WORK_DIR}/vendor_boot/bootconfig" \
+		--vendor_bootconfig "${VB_BOOTCONFIG}" \
 		--vendor_boot "${DIST_DIR}/vendor_boot.img"
 else
 	msg "note: dist/vendor_ramdisk.lz4 missing, run ./build-vendor.sh ramdisk"

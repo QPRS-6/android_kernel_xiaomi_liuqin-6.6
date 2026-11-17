@@ -29,6 +29,20 @@ fastboot reboot
 这样做的好处是**不会出现"进不去 fastbootd 就回滚不了"的死结** ——
 `boot/vendor_boot/vbmeta` 都能在 bootloader 的 fastboot 里刷，随时可以退回原 ROM。
 
+### SELinux 宽容（默认已开启）
+
+`pack-liuqin.sh` 默认会把这两处一起写进 vendor_boot：
+
+| 位置 | 内容 |
+| --- | --- |
+| vendor cmdline | `... androidboot.selinux=permissive enforcing=0` |
+| bootconfig 追加行 | `androidboot.selinux=permissive` |
+
+- `androidboot.selinux=permissive`：init 据此让 SELinux 进入 permissive（**需要 userdebug/eng 构建**，第三方包通常是；可用 `adb shell getprop ro.debuggable` 确认，=1 才生效）。
+- `enforcing=0`：内核自身一开始就以 permissive 起，避免早期 init 之前就被拦。
+- 想关掉：`SELINUX_PERMISSIVE=0 ./pack-liuqin.sh`。
+- 如果 ROM 是 `user` 构建（`ro.debuggable=0`），init 会忽略上述参数强行 enforcing；那时只能改 sepolicy（Magisk 模块）或换 userdebug 包。
+
 等确认能开机、能进系统后，第二轮再可选地清理：
 
 ```bash
