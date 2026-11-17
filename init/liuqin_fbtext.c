@@ -29,9 +29,9 @@
 #define LIUQIN_FB_ROWS		2880
 /* Visible part of the splash buffer, matching the 2880x1800x4 mode. */
 #define LIUQIN_FB_BYTES		0x13c6800UL
-#define LIUQIN_TXT_COLS		220
-#define LIUQIN_TXT_LINES	176
-#define LIUQIN_TXT_SCALE	1
+#define LIUQIN_TXT_COLS		118
+#define LIUQIN_TXT_LINES	88
+#define LIUQIN_TXT_SCALE	2
 
 static char liuqin_lines[LIUQIN_TXT_LINES][LIUQIN_TXT_COLS + 1];
 static int liuqin_head;
@@ -46,6 +46,12 @@ static int liuqin_syscall_count;
 
 /* Set by the panic hook: draw the stride calibration instead of the log. */
 bool liuqin_calibrate;
+
+/* Once the panic message is in the window, keep filling until the window is
+ * full and then freeze: the per-CPU dump that follows is hundreds of lines and
+ * would otherwise push the reason off the top of the screen. */
+static bool liuqin_panic_seen;
+static bool liuqin_frozen;
 
 static bool liuqin_is_noise(const char *line)
 {
@@ -62,34 +68,67 @@ static bool liuqin_is_noise(const char *line)
 
 static void liuqin_push_line(const char *text, int len)
 {
+	const char *src = text;
 	char *dst;
-	int i;
+	int i, n = len;
 
-	if (len > LIUQIN_TXT_COLS)
-		len = LIUQIN_TXT_COLS;
+	if (n > LIUQIN_TXT_COLS)
+		n = LIUQIN_TXT_COLS;
+
+	/*
+	 * Strip "<4>[  1.386594] T1 " so the message itself gets the width: the
+	 * prefix eats a fifth of an 118-column line and makes the log much
+	 * harder to read on the panel.
+	 */
+	if (n > 4 && src[0] == '<') {
+		const char *end = memchr(src, ']', n);
+
+		if (end) {
+			int skip = (int)(end - src) + 1;
+
+			while (skip < n && src[skip] == ' ')
+				skip++;
+			if (skip + 2 < n && src[skip] == 'T' &&
+			    src[skip + 1] >= '0' && src[skip + 1] <= '9')
+				skip += 2;
+			while (skip < n && src[skip] == ' ')
+				skip++;
+			src += skip;
+			n -= skip;
+		}
+	}
 
 	/* Start a fresh window at the panic message: everything before it is less
 	 * interesting, and the per-CPU dump that follows would push it off. */
-	if (len > 0 && (!strncmp(text, "Kernel panic", 12) ||
-			!strncmp(text, "Internal error", 14))) {
+	if (n > 0 && (!strncmp(src, "Kernel panic", 12) ||
+		      !strncmp(src, "Internal error", 14))) {
 		liuqin_head = 0;
 		liuqin_count = 0;
+		liuqin_panic_seen = true;
 	}
 
-	if (len > 0 && liuqin_is_noise(text))
+	if (liuqin_frozen)
+		return;
+
+	if (n > 0 && liuqin_is_noise(src))
 		return;
 
 	dst = liuqin_lines[liuqin_head];
-	for (i = 0; i < len; i++)
-		dst[i] = (text[i] >= 0x20 && text[i] < 0x7f) ? text[i] : ' ';
-	dst[len] = '\0';
+	for (i = 0; i < n; i++)
+		dst[i] = (src[i] >= 0x20 && src[i] < 0x7f) ? src[i] : ' ';
+	dst[n] = '\0';
 
 	liuqin_head = (liuqin_head + 1) % LIUQIN_TXT_LINES;
 	if (liuqin_count < LIUQIN_TXT_LINES)
 		liuqin_count++;
 
+	/* Window full after the panic: stop accepting lines so the reason stays
+	 * at the top of the screen. */
+	if (liuqin_panic_seen && liuqin_count >= LIUQIN_TXT_LINES)
+		liuqin_frozen = true;
+
 	/* Keep the last few "init: syscall ..." lines in their own ring. */
-	if (len > 12 && !strncmp(text, "init: syscall", 13)) {
+	if (n > 12 && !strncmp(src, "init: syscall", 13)) {
 		memcpy(liuqin_syscall_lines[liuqin_syscall_head], dst,
 		       LIUQIN_TXT_COLS + 1);
 		liuqin_syscall_head = (liuqin_syscall_head + 1) % LIUQIN_SYSCALL_LINES;
@@ -227,6 +266,10 @@ static void liuqin_kmsg_dump(struct kmsg_dumper *dumper,
 	kmsg_dump_rewind(&iter);
 	liuqin_head = 0;
 	liuqin_count = 0;
+	liuqin_syscall_head = 0;
+	liuqin_syscall_count = 0;
+	liuqin_panic_seen = false;
+	liuqin_frozen = false;
 
 	while (kmsg_dump_get_line(&iter, true, buf, sizeof(buf) - 1, &len))
 		liuqin_push_line(buf, (int)len);
