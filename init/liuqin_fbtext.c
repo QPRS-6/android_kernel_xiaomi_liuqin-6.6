@@ -29,9 +29,9 @@
 #define LIUQIN_FB_ROWS		2880
 /* Visible part of the splash buffer, matching the 2880x1800x4 mode. */
 #define LIUQIN_FB_BYTES		0x13c6800UL
-#define LIUQIN_TXT_COLS		74
-#define LIUQIN_TXT_LINES	40
-#define LIUQIN_TXT_SCALE	3
+#define LIUQIN_TXT_COLS		110
+#define LIUQIN_TXT_LINES	88
+#define LIUQIN_TXT_SCALE	2
 
 static char liuqin_lines[LIUQIN_TXT_LINES][LIUQIN_TXT_COLS + 1];
 static int liuqin_head;
@@ -127,7 +127,6 @@ void liuqin_fb_dump_log(void)
 
 	const struct font_desc *font = find_font("VGA8x16");
 	u32 *fb = (u32 *)phys_to_virt(LIUQIN_FB_PHYS);
-	char probe[LIUQIN_TXT_COLS + 1];
 	int line, col, first, height;
 
 	if (!font || !fb)
@@ -153,23 +152,6 @@ void liuqin_fb_dump_log(void)
 					 line * font->height * LIUQIN_TXT_SCALE,
 					 s[col]);
 	}
-
-	/*
-	 * Self test: two known lines drawn last, on top of the log, so a photo
-	 * shows immediately whether the font path itself works.
-	 */
-	snprintf(probe, sizeof(probe), "FONT %s W%d H%d S%d",
-		 font->name, font->width, font->height, LIUQIN_TXT_SCALE);
-	for (col = 0; probe[col] && col < LIUQIN_TXT_COLS; col++)
-		liuqin_draw_char(fb, font,
-				 col * font->width * LIUQIN_TXT_SCALE,
-				 0, probe[col]);
-
-	snprintf(probe, sizeof(probe), "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789");
-	for (col = 0; probe[col] && col < LIUQIN_TXT_COLS; col++)
-		liuqin_draw_char(fb, font,
-				 col * font->width * LIUQIN_TXT_SCALE,
-				 font->height * LIUQIN_TXT_SCALE, probe[col]);
 
 	dcache_clean_poc((unsigned long)fb,
 			 (unsigned long)fb + (unsigned long)height * LIUQIN_FB_STRIDE);
