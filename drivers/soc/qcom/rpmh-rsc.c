@@ -1755,6 +1755,8 @@ static int rpmh_rsc_probe(struct platform_device *pdev)
 	u32 rsc_id, major_ver, minor_ver, solver_config;
 	int i, j, drv_count;
 	const char *name;
+	struct device_node *np_list[8];
+	int np_count, np_idx, legacy = 0;
 
 	/*
 	 * Even though RPMh doesn't directly use cmd-db, all of its children
@@ -1777,9 +1779,21 @@ static int rpmh_rsc_probe(struct platform_device *pdev)
 	if (!rsc_top)
 		return -ENOMEM;
 
+	/*
+	 * LIUQIN bring-up: the vendor devicetree (5.10) has no "drv" child nodes
+	 * and no qcom,drv-count; it describes every drv inside the RSC node with
+	 * reg-names "drv-0".."drv-N" and qcom,drv-id. Derive the count from the
+	 * number of memory regions in that case and fall back to per-region
+	 * nodes below, otherwise RPMh never comes up and USB, display and the
+	 * SMMUs lose their clocks, power domains and regulators.
+	 */
 	ret = of_property_read_u32(dn, "qcom,drv-count", &drv_count);
-	if (ret)
-		return ret;
+	if (ret) {
+		legacy = 1;
+		drv_count = of_property_count_strings(dn, "reg-names");
+		if (drv_count <= 0)
+			return -EINVAL;
+	}
 
 	drv = devm_kcalloc(&pdev->dev, drv_count, sizeof(*drv), GFP_KERNEL);
 	if (!drv)
@@ -1794,15 +1808,35 @@ static int rpmh_rsc_probe(struct platform_device *pdev)
 	rsc_top->dev = &pdev->dev;
 	scnprintf(rsc_top->name, sizeof(rsc_top->name), "%s", name);
 
-	for_each_child_of_node(dn, np) {
+	{
+		int idx;
+
+		np_count = 0;
+		for_each_child_of_node(dn, np) {
+			if (of_node_name_eq(np, "drv") &&
+			    np_count < ARRAY_SIZE(np_list))
+				np_list[np_count++] = np;
+		}
+		if (!np_count) {
+			for (idx = 0; idx < drv_count &&
+					idx < ARRAY_SIZE(np_list); idx++)
+				np_list[idx] = dn;
+			np_count = drv_count;
+		}
+	}
+
+	for (np_idx = 0; np_idx < np_count; np_idx++) {
 		struct device *drv_dev;
 
-		if (!of_node_name_eq(np, "drv"))
-			continue;
+		np = np_list[np_idx];
 
-		ret = of_property_read_u32(np, "qcom,drv-id", &i);
-		if (ret)
-			return ret;
+		if (legacy) {
+			i = np_idx;	/* id == region index in the vendor DT */
+		} else {
+			ret = of_property_read_u32(np, "qcom,drv-id", &i);
+			if (ret)
+				return ret;
+		}
 
 		scnprintf(drv[i].name, sizeof(drv[i].name), "%s-drv-%d", name, i);
 
