@@ -46,6 +46,21 @@ static int liuqin_syscall_head;
 /* Newest captured log line, drawn at the top when there is no panic banner. */
 static char liuqin_last_line[LIUQIN_TXT_COLS + 1];
 
+/* Hardware probe results (dwc3/phY/ufs/smmu...) pinned above the log, because
+ * init's service chatter otherwise pushes them out of the window. */
+#define LIUQIN_HW_LINES		14
+static char liuqin_hw_lines[LIUQIN_HW_LINES][LIUQIN_TXT_COLS + 1];
+static int liuqin_hw_head;
+static int liuqin_hw_count;
+
+static bool liuqin_is_hw(const char *line)
+{
+	return strstr(line, "dwc3") || strstr(line, "smmu") ||
+	       strstr(line, "ufshcd") || strstr(line, "ufs_qcom") ||
+	       strstr(line, "qmp") || strstr(line, "init failed") ||
+	       strstr(line, "probe of");
+}
+
 static int liuqin_syscall_count;
 
 /* Set by the panic hook: draw the stride calibration instead of the log. */
@@ -144,6 +159,14 @@ static void liuqin_push_line(const char *text, int len)
 		liuqin_count++;
 
 	memcpy(liuqin_last_line, dst, LIUQIN_TXT_COLS + 1);
+
+	/* hardware probe results get their own pinned ring */
+	if (liuqin_is_hw(src)) {
+		memcpy(liuqin_hw_lines[liuqin_hw_head], dst, LIUQIN_TXT_COLS + 1);
+		liuqin_hw_head = (liuqin_hw_head + 1) % LIUQIN_HW_LINES;
+		if (liuqin_hw_count < LIUQIN_HW_LINES)
+			liuqin_hw_count++;
+	}
 
 	/* Window full after the panic: stop accepting lines so the reason stays
 	 * at the top of the screen. */
@@ -328,13 +351,34 @@ void liuqin_fb_dump_log(void)
 
 	for (line = 0; line < liuqin_count; line++) {
 		const char *s = liuqin_lines[(first + line) % LIUQIN_TXT_LINES];
-		int row = line + (liuqin_banner[0] ? 3 : 1);
+		int row = line + (liuqin_banner[0] ? 3 : 2) + LIUQIN_HW_LINES;
 
 		for (col = 0; s[col] && col < LIUQIN_TXT_COLS; col++)
 			liuqin_draw_char(fb, font,
 					 col * font->width * LIUQIN_TXT_SCALE,
 					 row * font->height * LIUQIN_TXT_SCALE,
 					 s[col]);
+	}
+
+	/* Pinned hardware probe results. */
+	{
+		int hw_first = liuqin_hw_head - liuqin_hw_count;
+		int i, r;
+
+		if (hw_first < 0)
+			hw_first += LIUQIN_HW_LINES;
+
+		for (i = 0; i < liuqin_hw_count; i++) {
+			const char *s2 = liuqin_hw_lines[(hw_first + i) %
+							LIUQIN_HW_LINES];
+
+			r = 1 + i;
+			for (col = 0; s2[col] && col < LIUQIN_TXT_COLS; col++)
+				liuqin_draw_char(fb, font,
+						 col * font->width * LIUQIN_TXT_SCALE,
+						 r * font->height * LIUQIN_TXT_SCALE,
+						 s2[col]);
+		}
 	}
 
 	/* No panic: show the newest log line at the top so the last thing the
