@@ -1012,75 +1012,57 @@ early_param("android_arch_task_struct_size", task_struct_vendor_size_setup);
  * leaves us: ramoops never survives a reboot (the DDR is reinitialised), the
  * vendor kernel cannot expose /sys/fs/pstore, /dev/mem is blocked, and
  * pstore/blk needs UFS, which comes up far too late for an early panic.
- */
-/*
- * Stage numbers:
+ *
+ * The buffer geometry is unknown - writing with an assumed 2880x4 stride only
+ * produced interlaced stripes - so the stage is encoded without assuming any
+ * row width: the reserved splash area is split into 14 equal byte chunks and
+ * the first N are painted white. The buffer is linear, so that shows up as N
+ * white horizontal bands whatever the real stride, and counting bands needs no
+ * measuring instrument.
+ *
  * Stage numbers:
  *   1 back from setup_arch   2 setup_boot_config   3 per-cpu areas
  *   4 boot_cpu_hotplug       5 trap_init           6 mm_core_init
  *   7 sched_init             8 init_IRQ (GIC)      9 time_init
  *  10 console_init          11 init thread        12 smp_init
- *
- * Reported as four large squares (bit 8, 4, 2, 1 from left to right): a white
- * square is 1, a black square is 0. Counting squares needs no reference length
- * and survives any photo colour cast.
+ * The last chunk turns red once panic() is reached.
  */
 #define LIUQIN_FB_PHYS		0xb8000000UL
-#define LIUQIN_FB_STRIDE	11520		/* 2880 px * 4 */
-#define LIUQIN_FB_WIDTH		2880
-#define LIUQIN_FB_REF_ROW	640
-#define LIUQIN_FB_BAR_TOP	720
-#define LIUQIN_FB_BAR_ROWS	280
+#define LIUQIN_FB_BYTES		0x2b00000UL	/* splash_region, from the overlay */
+#define LIUQIN_CHUNKS		14
+#define LIUQIN_CHUNK_WORDS	((LIUQIN_FB_BYTES / LIUQIN_CHUNKS) / 4)
 
-static void liuqin_fb_fill(u32 *base, int first_row, int rows, int x0, int width,
-			   u32 color)
+unsigned int liuqin_fb_stage;
+
+void liuqin_fb_paint(unsigned int panic)
 {
-	int row, x;
+	u32 *base = (u32 *)phys_to_virt(LIUQIN_FB_PHYS);
+	unsigned int chunk, i;
 
-	for (row = first_row; row < first_row + rows; row++) {
-		u32 *line = base + row * (LIUQIN_FB_STRIDE / 4);
+	if (!base)
+		return;
 
-		for (x = x0; x < x0 + width; x++)
-			line[x] = color;
+	for (chunk = 0; chunk < LIUQIN_CHUNKS; chunk++) {
+		u32 color = 0x00000000;
+		u32 *p = base + chunk * LIUQIN_CHUNK_WORDS;
+
+		if (chunk < liuqin_fb_stage)
+			color = 0x00ffffff;	/* white: stage reached */
+		if (panic && chunk == LIUQIN_CHUNKS - 1)
+			color = 0x00ff0000;	/* red: panic happened */
+
+		for (i = 0; i < LIUQIN_CHUNK_WORDS; i++)
+			p[i] = color;
 	}
+
+	dcache_clean_poc((unsigned long)base,
+			 (unsigned long)base + LIUQIN_FB_BYTES);
 }
 
 static void __init liuqin_mark(unsigned int stage)
 {
-	unsigned long start = LIUQIN_FB_PHYS;
-	/*
-	 * Must cover every row we touch (reference line *and* the squares),
-	 * otherwise the writes stay dirty in the cache and the panel shows the
-	 * half-flushed stripes we saw on the first attempt.
-	 */
-	unsigned long size = LIUQIN_FB_STRIDE * (LIUQIN_FB_BAR_TOP +
-						 LIUQIN_FB_BAR_ROWS);
-	u32 *p = (u32 *)phys_to_virt(start);
-	int i;
-
-	if (!p)
-		return;
-
-	/* reference line: full width, so "did we get here at all" is obvious */
-	liuqin_fb_fill(p, LIUQIN_FB_REF_ROW, 6, 0, LIUQIN_FB_WIDTH, 0x00ffffff);
-
-	/*
-	 * A white plate with four blocks on it. Red = 1, black = 0: the contrast
-	 * survives both the photo's colour cast and LCD moire, unlike the first
-	 * version where "off" blocks were black on the dark splash and vanished.
-	 */
-	liuqin_fb_fill(p, LIUQIN_FB_BAR_TOP, LIUQIN_FB_BAR_ROWS,
-		       0, LIUQIN_FB_WIDTH, 0x00ffffff);
-
-	for (i = 0; i < 4; i++) {
-		bool on = stage & (1u << (3 - i));
-
-		liuqin_fb_fill(p, LIUQIN_FB_BAR_TOP + 30, LIUQIN_FB_BAR_ROWS - 60,
-			       150 + i * 650, 500,
-			       on ? 0x00ff0000 : 0x00000000);
-	}
-
-	dcache_clean_poc((unsigned long)p, (unsigned long)p + size);
+	liuqin_fb_stage = stage;
+	liuqin_fb_paint(0);
 }
 
 asmlinkage __visible __init __no_sanitize_address __noreturn __no_stack_protector

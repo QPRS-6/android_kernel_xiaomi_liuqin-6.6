@@ -276,39 +276,21 @@ static void panic_other_cpus_shutdown(bool crash_kexec)
  *	This function never returns.
  */
 /*
- * LIUQIN bring-up: make a panic unmistakable on the bootloader's splash buffer.
- * A solid red band across the middle of the panel means "we reached panic()",
- * which is otherwise invisible on this device (no console, no readable pstore).
- * Guarded with slab_is_available() because the linear map is only guaranteed
- * once the allocator is up; before that a write here could fault inside panic.
+ * LIUQIN bring-up: make a panic unmistakable. The whole reserved splash area is
+ * repainted with the stage bands plus a red last band, so a photo or a glance
+ * at the panel says both "we panicked" and "how far we got". Guarded with
+ * slab_is_available() because the linear map is only trusted once the
+ * allocator is up.
  */
-#define LIUQIN_FB_PHYS		0xb8000000UL
-#define LIUQIN_FB_STRIDE	11520		/* 2880 px * 4 */
-#define LIUQIN_FB_WIDTH		2880
-#define LIUQIN_PANIC_ROW	1200
-#define LIUQIN_PANIC_ROWS	300
+extern unsigned int liuqin_fb_stage;
+extern void liuqin_fb_paint(unsigned int panic);
 
 static void liuqin_panic_marker(void)
 {
-	unsigned long start, size;
-	u32 *p;
-	int row, x;
-
 	if (!slab_is_available())
 		return;
 
-	start = LIUQIN_FB_PHYS + LIUQIN_PANIC_ROW * LIUQIN_FB_STRIDE;
-	size = LIUQIN_FB_STRIDE * LIUQIN_PANIC_ROWS;
-	p = (u32 *)phys_to_virt(start);
-
-	for (row = 0; row < LIUQIN_PANIC_ROWS; row++) {
-		u32 *line = p + row * (LIUQIN_FB_STRIDE / 4);
-
-		for (x = 0; x < LIUQIN_FB_WIDTH; x++)
-			line[x] = 0x00ff0000;	/* red */
-	}
-
-	dcache_clean_poc((unsigned long)p, (unsigned long)p + size);
+	liuqin_fb_paint(1);
 }
 
 void panic(const char *fmt, ...)
