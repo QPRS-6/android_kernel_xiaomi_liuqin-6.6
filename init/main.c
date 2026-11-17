@@ -1048,7 +1048,13 @@ static void liuqin_fb_fill(u32 *base, int first_row, int rows, int x0, int width
 static void __init liuqin_mark(unsigned int stage)
 {
 	unsigned long start = LIUQIN_FB_PHYS;
-	unsigned long size = LIUQIN_FB_STRIDE * LIUQIN_FB_BAR_TOP;
+	/*
+	 * Must cover every row we touch (reference line *and* the squares),
+	 * otherwise the writes stay dirty in the cache and the panel shows the
+	 * half-flushed stripes we saw on the first attempt.
+	 */
+	unsigned long size = LIUQIN_FB_STRIDE * (LIUQIN_FB_BAR_TOP +
+						 LIUQIN_FB_BAR_ROWS);
 	u32 *p = (u32 *)phys_to_virt(start);
 	int i;
 
