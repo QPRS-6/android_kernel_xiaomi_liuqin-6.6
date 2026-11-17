@@ -157,6 +157,13 @@ if [ -f "${DIST_DIR}/vendor_ramdisk.lz4" ]; then
 		msg "pstore/blk: best_effort on the configured spare partition"
 		VB_CMDLINE="${VB_CMDLINE} pstore_blk.best_effort=1"
 	fi
+	# CONSOLE_TTY0=1: also send the kernel log to the VT console. SimpleDRM
+	# binds it to the framebuffer the bootloader left running (see step 5 in
+	# liuqin_GKI.config), so panics can be read straight off the LCD.
+	if [ "${CONSOLE_TTY0:-1}" = 1 ]; then
+		msg "console: extra tty0 for the framebuffer console"
+		VB_CMDLINE="${VB_CMDLINE} console=tty0"
+	fi
 	# DIAG=1: rule out pointer auth / BTI / KASLR problems and keep every
 	# message, for the first bring-up boots.
 	if [ "${DIAG:-0}" = 1 ]; then
