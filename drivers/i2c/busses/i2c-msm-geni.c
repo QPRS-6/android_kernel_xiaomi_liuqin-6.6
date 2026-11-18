@@ -2997,7 +2997,22 @@ static int geni_i2c_resources_init(struct platform_device *pdev, struct geni_i2c
 
 	return 0;
 }
+static int geni_i2c_probe(struct platform_device *pdev);
+static int geni_i2c_probe_real(struct platform_device *pdev);
+
 static int geni_i2c_probe(struct platform_device *pdev)
+{
+	int r;
+
+	/* LIUQIN bring-up: the eusb2 repeater hangs off this bus, so if it never
+	 * probes the whole USB port stays silent. */
+	dev_err(&pdev->dev, "liuqin: geni i2c probe entry\n");
+	r = geni_i2c_probe_real(pdev);
+	dev_err(&pdev->dev, "liuqin: geni i2c probe -> %d\n", r);
+	return r;
+}
+
+static int geni_i2c_probe_real(struct platform_device *pdev)
 {
 	struct geni_i2c_dev *gi2c;
 	struct resource *res;

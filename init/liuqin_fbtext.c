@@ -62,6 +62,7 @@ struct liuqin_board_slot {
 static struct liuqin_board_slot liuqin_board[] = {
 	{ "liuqin: build" },		/* which image is actually running */
 	{ "liuqin: i2c adapter" },	/* did the i2c bus behind the repeater probe? */
+	{ "liuqin: geni i2c" },		/* geni i2c driver probe result */
 	{ "liuqin: phandle" },		/* is the repeater node in the live DT? */
 	{ "liuqin: eusb2 step 2" },	/* is the eusb2 repeater available? */
 	{ "liuqin: repeater probe" },	/* is the i2c repeater even probed? */
