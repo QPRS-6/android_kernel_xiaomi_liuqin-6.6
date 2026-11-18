@@ -73,6 +73,8 @@ static struct liuqin_board_slot liuqin_board[] = {
 	{ "liuqin: ep0 armed" },	/* ep0 programmed and DEVTEN enabled */
 	{ "liuqin: replug" },		/* forced detach/attach to wake a latched host */
 	{ "liuqin: eusb2 init" },	/* usb2 PHY really enabled? */
+	{ "liuqin: metastability" },	/* USB2 speed actually programmed */
+	{ "liuqin: DCFG now" },		/* the speed the core ended up with */
 	{ "liuqin: ep0out" },		/* endpoint command completion */
 	{ "liuqin: ffs" },		/* functionfs state, the adb gadget path */
 	{ "liuqin: dev event" },	/* host handshake: reset / connect / suspend */

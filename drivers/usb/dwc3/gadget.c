@@ -2733,6 +2733,9 @@ static int dwc3_gadget_run_stop(struct dwc3 *dwc, int is_on)
 	dev_err(dwc->dev, "liuqin: run_stop %d wrote %#x, DCTL now %#x, DSTS %#x\n",
 		is_on, reg, dwc3_readl(dwc->regs, DWC3_DCTL),
 		dwc3_readl(dwc->regs, DWC3_DSTS));
+	dev_err(dwc->dev, "liuqin: DCFG now %#x (devspd %u)\n",
+		dwc3_readl(dwc->regs, DWC3_DCFG),
+		dwc3_readl(dwc->regs, DWC3_DCFG) & DWC3_DCFG_SPEED_MASK);
 
 	do {
 		usleep_range(1000, 2000);

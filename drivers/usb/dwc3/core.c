@@ -1933,6 +1933,16 @@ static void dwc3_check_params(struct dwc3 *dwc)
 	}
 
 	/*
+	 * LIUQIN bring-up: with this core revision the driver forces
+	 * DCFG.DEVSPD to SuperSpeed unless dis_metastability_quirk is set
+	 * (STAR#9000525659). A SuperSpeed device controller does not assert the
+	 * USB2 D+ pullup, which is why the host saw absolutely nothing while the
+	 * gadget claimed to be up. We run USB2 only, so opt out of that path.
+	 */
+	dwc->dis_metastability_quirk = true;
+	dev_err(dev, "liuqin: metastability quirk disabled, USB2 speed enabled\n");
+
+	/*
 	 * Currently the controller does not have visibility into the HW
 	 * parameter to determine the maximum number of lanes the HW supports.
 	 * If the number of lanes is not specified in the device property, then
