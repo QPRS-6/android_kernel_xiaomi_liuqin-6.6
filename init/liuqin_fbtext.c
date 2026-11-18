@@ -64,7 +64,7 @@ static struct liuqin_board_slot liuqin_board[] = {
 	{ "msm-dwc3" },		/* USB controller */
 	{ "^88e3000.hsphy:" },	/* USB2 PHY's own messages */
 	{ "^88e8000.ssphy:" },	/* USB3/DP PHY's own messages */
-	{ "liuqin: adbd" },	/* adbd lifecycle: needed by the FunctionFS gadget */
+	{ "liuqin: ffs" },	/* functionfs mount/ep0/bind, the adb gadget path */
 	{ "liuqin: gdsc" },	/* gdsc regulator probe failures */
 	{ "usbmod repeater" },
 	{ "usbfail" },		/* any usb module that failed to load/init */

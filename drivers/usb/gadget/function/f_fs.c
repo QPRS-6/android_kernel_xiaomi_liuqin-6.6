@@ -611,6 +611,9 @@ static int ffs_ep0_open(struct inode *inode, struct file *file)
 	if (ffs->state == FFS_CLOSING)
 		return -EBUSY;
 
+	pr_err("liuqin: ffs %s ep0 opened by %s\n",
+	       ffs->dev_name ?: "?", current->comm);
+
 	file->private_data = ffs;
 	ffs_data_opened(ffs);
 
@@ -1560,9 +1563,14 @@ static int ffs_fs_get_tree(struct fs_context *fc)
 
 	ret = ffs_acquire_dev(ffs->dev_name, ffs);
 	if (ret) {
+		/* LIUQIN bring-up: this is what "mount functionfs adb ..." hits
+		 * when the configfs instance is missing. */
+		pr_err("liuqin: ffs mount %s failed: %d\n", ffs->dev_name, ret);
 		ffs_data_put(ffs);
 		return ret;
 	}
+
+	pr_err("liuqin: ffs %s mounted\n", ffs->dev_name);
 
 	ctx->ffs_data = ffs;
 	return get_tree_nodev(fc, ffs_sb_fill);
@@ -3059,6 +3067,11 @@ static int _ffs_func_bind(struct usb_configuration *c,
 {
 	struct ffs_function *func = ffs_func_from_usb(f);
 	struct ffs_data *ffs = func->ffs;
+
+	/* LIUQIN bring-up: -EBADFD from here means the daemon has not opened
+	 * ep0 yet, which is why Android's UDC write fails. */
+	pr_err("liuqin: ffs bind %s state %d eps %d\n",
+	       ffs->dev_name ?: "?", ffs->state, ffs->eps_count);
 
 	const int full = !!func->ffs->fs_descs_count;
 	const int high = !!func->ffs->hs_descs_count;
