@@ -813,6 +813,16 @@ static int msm_eusb2_phy_init(struct usb_phy *uphy)
 
 	msm_eusb2_write_readback(phy->base, USB_PHY_CFG0,
 			CMN_CTRL_OVERRIDE_EN, 0x00);
+
+	/*
+	 * LIUQIN bring-up: the host sees nothing at all while the gadget claims
+	 * a full-speed connection. These two registers tell whether the USB2 PHY
+	 * is actually enabled (PHY_ENABLE / RETENABLEN / SIDDQ) and whether the
+	 * APB block is out of reset.
+	 */
+	dev_err(phy->phy.dev, "liuqin: eusb2 init done, PHYCTRL %#x CFG0 %#x\n",
+		readl_relaxed(phy->base + USB_PHY_HS_PHY_CTRL_COMMON0),
+		readl_relaxed(phy->base + USB_PHY_CFG0));
 	return 0;
 }
 
