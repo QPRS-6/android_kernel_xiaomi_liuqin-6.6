@@ -1150,12 +1150,16 @@ static int gdsc_probe(struct platform_device *pdev)
 		return -ENOMEM;
 
 	ret = gdsc_parse_dt_data(sc, dev, &init_data);
-	if (ret)
+	if (ret) {
+		dev_err(dev, "liuqin: gdsc parse dt: %d\n", ret);
 		return ret;
+	}
 
 	ret = gdsc_get_resources(sc, pdev);
-	if (ret)
+	if (ret) {
+		dev_err(dev, "liuqin: gdsc resources: %d\n", ret);
 		return ret;
+	}
 
 	/*
 	 * Disable HW trigger: collapse/restore occur based on registers writes.

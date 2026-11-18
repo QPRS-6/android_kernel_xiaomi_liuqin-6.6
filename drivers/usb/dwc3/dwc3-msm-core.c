@@ -4745,8 +4745,16 @@ static int dwc3_msm_get_clk_gdsc(struct dwc3_msm *mdwc)
 
 	mdwc->dwc3_gdsc = devm_regulator_get(mdwc->dev, "USB3_GDSC");
 	if (IS_ERR(mdwc->dwc3_gdsc)) {
-		if (PTR_ERR(mdwc->dwc3_gdsc) == -EPROBE_DEFER)
-			return PTR_ERR(mdwc->dwc3_gdsc);
+		/*
+		 * LIUQIN bring-up: this used to return -EPROBE_DEFER without any
+		 * message, so dwc3 silently disappeared from the probe list.
+		 * The gdsc-regulator driver keeps deferring on this devicetree
+		 * (the node's proxy-supply points at itself), while the
+		 * bootloader has already left the USB3 GDSC on and the node is
+		 * qcom,retain-regs, so carry on without it.
+		 */
+		dev_warn(mdwc->dev, "liuqin: USB3_GDSC unavailable (%ld), continuing\n",
+			 PTR_ERR(mdwc->dwc3_gdsc));
 		mdwc->dwc3_gdsc = NULL;
 	}
 

@@ -65,7 +65,7 @@ static struct liuqin_board_slot liuqin_board[] = {
 	{ "^88e3000.hsphy:" },	/* USB2 PHY's own messages */
 	{ "^88e8000.ssphy:" },	/* USB3/DP PHY's own messages */
 	{ "liuqin: eusb2" },	/* eusb2 PHY step markers */
-	{ "liuqin: repeater" },	/* i2c redriver diagnostics */
+	{ "liuqin: gdsc" },	/* gdsc regulator probe failures */
 	{ "usbmod repeater" },
 	{ "usbfail" },		/* any usb module that failed to load/init */
 	{ "UDC" },		/* gadget registered */
