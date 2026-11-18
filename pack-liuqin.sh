@@ -208,12 +208,20 @@ fi
 # The partition is only 27 MiB, so it carries exactly the set that also goes
 # into the vendor_boot ramdisk (core modules + display/GPU): ~19 MiB.
 VD_SRC="${DIST_DIR}/vendor_ramdisk_stage"
+VD_KB=$(du -sk "${VD_SRC}" 2>/dev/null | awk '{print $1}')
 if [ "${DO_VENDOR_DLKM}" = 1 ] && [ -d "${VD_SRC}/lib/modules" ]; then
-	msg "packing vendor_dlkm.img (ext4, ${VENDOR_DLKM_SIZE} bytes)"
-	rm -f "${DIST_DIR}/vendor_dlkm.img"
-	mke2fs -q -t ext4 -b 4096 -L vendor_dlkm -d "${VD_SRC}" \
-		"${DIST_DIR}/vendor_dlkm.img" $((VENDOR_DLKM_SIZE / 4096))
-	e2fsck -fy "${DIST_DIR}/vendor_dlkm.img" >/dev/null || true
+	if [ -n "${VD_KB}" ] && [ $((VD_KB * 1024)) -gt "${VENDOR_DLKM_SIZE}" ]; then
+		# ext4 cannot hold it and vendor_dlkm is not even needed: the same
+		# modules are loaded from the vendor_boot ramdisk.
+		msg "skip vendor_dlkm.img: ${VD_KB} KiB of modules do not fit the ${VENDOR_DLKM_SIZE} byte partition"
+		rm -f "${DIST_DIR}/vendor_dlkm.img"
+	else
+		msg "packing vendor_dlkm.img (ext4, ${VENDOR_DLKM_SIZE} bytes)"
+		rm -f "${DIST_DIR}/vendor_dlkm.img"
+		mke2fs -q -t ext4 -b 4096 -L vendor_dlkm -d "${VD_SRC}" \
+			"${DIST_DIR}/vendor_dlkm.img" $((VENDOR_DLKM_SIZE / 4096))
+		e2fsck -fy "${DIST_DIR}/vendor_dlkm.img" >/dev/null || true
+	fi
 elif [ "${DO_VENDOR_DLKM}" = 1 ]; then
 	msg "note: ${VD_SRC} missing, run ./build-vendor.sh ramdisk"
 fi
@@ -228,10 +236,18 @@ cat <<'EOF'
 Flash (bootloader unlocked, device in fastboot):
 
   fastboot flash boot        dist/boot.img
-  fastboot flash vendor_boot dist/vendor_boot.img   # 89 modules (LZ4) + stock dtb
-  fastboot flash vendor_dlkm dist/vendor_dlkm.img   # same modules, 27 MiB partition
-  fastboot flash dtbo        dist/dtbo.img
+  fastboot flash vendor_boot dist/vendor_boot.selfdt.img   # modules (LZ4) + our platform dtb
+  fastboot flash dtbo        ../incoming/liuqin/dtbo.img   # must pair with that dtb
   fastboot flash vbmeta      dist/vbmeta.img
+EOF
+
+if [ -f "${DIST_DIR}/vendor_dlkm.img" ]; then
+	echo "  fastboot flash vendor_dlkm dist/vendor_dlkm.img           # same modules, 27 MiB partition"
+else
+	echo "  (no vendor_dlkm.img: the modules are loaded from the vendor_boot ramdisk)"
+fi
+
+cat <<'EOF'
 
 Rollback: re-flash the stock boot/vendor_boot/vendor_dlkm/dtbo/vbmeta from the ROM zip.
 EOF

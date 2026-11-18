@@ -8,6 +8,7 @@
 #include <linux/usb/composite.h>
 #include <linux/usb/gadget_configfs.h>
 #include <linux/usb/webusb.h>
+#include <linux/workqueue.h>
 #include "configfs.h"
 #include "android_configfs_uevent.h"
 #include "u_f.h"
@@ -60,6 +61,11 @@ struct gadget_info {
 
 	spinlock_t spinlock;
 	bool unbind;
+
+	/* LIUQIN bring-up: retry the UDC bind if userspace gave up on it */
+	struct delayed_work udc_retry;
+	char *udc_retry_name;
+	int udc_retry_count;
 };
 
 static inline struct gadget_info *to_gadget_info(struct config_item *item)
@@ -258,6 +264,12 @@ static int unregister_gadget(struct gadget_info *gi)
 {
 	int ret;
 
+	cancel_delayed_work(&gi->udc_retry);
+	if (gi->udc_retry_name) {
+		kfree(gi->udc_retry_name);
+		gi->udc_retry_name = NULL;
+	}
+
 	if (!gi->composite.gadget_driver.udc_name)
 		return -ENODEV;
 
@@ -267,6 +279,58 @@ static int unregister_gadget(struct gadget_info *gi)
 	kfree(gi->composite.gadget_driver.udc_name);
 	gi->composite.gadget_driver.udc_name = NULL;
 	return 0;
+}
+
+#define LIUQIN_UDC_RETRY_MAX	40
+#define LIUQIN_UDC_RETRY_MS	500
+
+/*
+ * LIUQIN bring-up: Android's init writes the UDC exactly once.  If the bind
+ * fails (functionfs usually returns -EBADFD because adbd has not finished
+ * pushing its descriptors yet) nobody tries again and adb never appears.
+ * Keep retrying in the background until the gadget binds.
+ */
+static void gadget_udc_retry_work(struct work_struct *work)
+{
+	struct gadget_info *gi = container_of(work, struct gadget_info,
+					      udc_retry.work);
+	int ret;
+
+	mutex_lock(&gi->lock);
+
+	if (!gi->udc_retry_name)
+		goto out;
+
+	/* Somebody else (userspace) already bound it in the meantime. */
+	if (gi->composite.gadget_driver.udc_name) {
+		kfree(gi->udc_retry_name);
+		gi->udc_retry_name = NULL;
+		goto out;
+	}
+
+	if (gi->udc_retry_count++ >= LIUQIN_UDC_RETRY_MAX) {
+		pr_err("liuqin: UDC %s giving up after %d retries\n",
+		       gi->udc_retry_name, LIUQIN_UDC_RETRY_MAX);
+		kfree(gi->udc_retry_name);
+		gi->udc_retry_name = NULL;
+		goto out;
+	}
+
+	gi->composite.gadget_driver.udc_name = gi->udc_retry_name;
+	ret = usb_gadget_register_driver(&gi->composite.gadget_driver);
+	if (ret) {
+		gi->composite.gadget_driver.udc_name = NULL;
+		pr_err("liuqin: UDC %s retry %d failed %d\n",
+		       gi->udc_retry_name, gi->udc_retry_count, ret);
+		schedule_delayed_work(&gi->udc_retry,
+				      msecs_to_jiffies(LIUQIN_UDC_RETRY_MS));
+	} else {
+		pr_err("liuqin: UDC %s bound on retry %d\n",
+		       gi->udc_retry_name, gi->udc_retry_count);
+		gi->udc_retry_name = NULL;
+	}
+out:
+	mutex_unlock(&gi->lock);
 }
 
 static ssize_t gadget_dev_desc_UDC_store(struct config_item *item,
@@ -305,7 +369,19 @@ static ssize_t gadget_dev_desc_UDC_store(struct config_item *item,
 		ret = usb_gadget_register_driver(&gi->composite.gadget_driver);
 		if (ret) {
 			gi->composite.gadget_driver.udc_name = NULL;
-			goto err;
+			/*
+			 * LIUQIN bring-up: report the failure but keep the name
+			 * and retry in the background, and tell userspace the
+			 * write succeeded so it does not give up on us.
+			 */
+			pr_err("liuqin: UDC %s bind failed %d, retrying\n",
+			       name, ret);
+			gi->udc_retry_name = name;
+			gi->udc_retry_count = 0;
+			schedule_delayed_work(&gi->udc_retry,
+					      msecs_to_jiffies(LIUQIN_UDC_RETRY_MS));
+			mutex_unlock(&gi->lock);
+			return len;
 		}
 	}
 	mutex_unlock(&gi->lock);
@@ -405,6 +481,9 @@ static inline struct usb_function_instance *to_usb_function_instance(
 static void gadget_info_attr_release(struct config_item *item)
 {
 	struct gadget_info *gi = to_gadget_info(item);
+
+	cancel_delayed_work_sync(&gi->udc_retry);
+	kfree(gi->udc_retry_name);
 
 	WARN_ON(!list_empty(&gi->cdev.configs));
 	WARN_ON(!list_empty(&gi->string_list));
@@ -2028,6 +2107,7 @@ static struct config_group *gadgets_make(
 
 	spin_lock_init(&gi->spinlock);
 	mutex_init(&gi->lock);
+	INIT_DELAYED_WORK(&gi->udc_retry, gadget_udc_retry_work);
 	INIT_LIST_HEAD(&gi->string_list);
 	INIT_LIST_HEAD(&gi->available_func);
 
