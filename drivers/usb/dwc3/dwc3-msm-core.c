@@ -6005,17 +6005,19 @@ static int dwc3_msm_parse_core_params(struct dwc3_msm *mdwc, struct device_node 
 	mdwc->hs_phy = devm_usb_get_phy_by_node(mdwc->dev, phy_node, NULL);
 	if (IS_ERR(mdwc->hs_phy)) {
 		ret = PTR_ERR(mdwc->hs_phy);
-		dev_err(mdwc->dev, "unable to get hsphy device: %d\n", ret);
+		dev_err(mdwc->dev, "liuqin: dwc3 hsphy: %d\n", ret);
 		return ret;
 	}
+	dev_err(mdwc->dev, "liuqin: dwc3 hsphy ok\n");
 
 	phy_node = of_parse_phandle(dwc3_node, "usb-phy", 1);
 	mdwc->ss_phy = devm_usb_get_phy_by_node(mdwc->dev, phy_node, NULL);
 	if (IS_ERR(mdwc->ss_phy)) {
 		ret = PTR_ERR(mdwc->ss_phy);
-		dev_err(mdwc->dev, "unable to get ssphy device: %d\n", ret);
+		dev_err(mdwc->dev, "liuqin: dwc3 ssphy: %d\n", ret);
 		return ret;
 	}
+	dev_err(mdwc->dev, "liuqin: dwc3 ssphy ok\n");
 
 	/* Populate USB repeater version for TD 9.23 WA */
 	dwc3_msm_get_repeater_ver(mdwc);
@@ -6320,7 +6322,7 @@ static int dwc3_msm_probe(struct platform_device *pdev)
 	platform_set_drvdata(pdev, mdwc);
 	mdwc->dev = &pdev->dev;
 
-	dev_info(dev, "liuqin: dwc3_msm_probe start\n");
+	dev_err(dev, "liuqin: dwc3 probe start\n");
 
 	INIT_LIST_HEAD(&mdwc->req_complete_list);
 	INIT_WORK(&mdwc->resume_work, dwc3_resume_work);
@@ -6538,6 +6540,7 @@ static int dwc3_msm_probe(struct platform_device *pdev)
 					    PM_QOS_DEFAULT_VALUE);
 
 	mdwc->force_disconnect = false;
+	dev_err(dev, "liuqin: dwc3 probe ok\n");
 	return 0;
 
 put_dwc3:
