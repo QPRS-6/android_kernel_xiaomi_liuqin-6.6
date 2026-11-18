@@ -63,6 +63,8 @@ static struct liuqin_board_slot liuqin_board[] = {
 	{ "liuqin: build" },		/* which image is actually running */
 	{ "usbmod i2c_msm_geni" },	/* was this module even attempted? */
 	{ "usbfail i2c_msm_geni" },	/* why its load failed */
+	{ "usbmod rpmh" },		/* rpmh stack module loads */
+	{ "usbfail rpmh" },		/* rpmh stack module load failures */
 	{ "liuqin: usbfail" },		/* any module load failure */
 	{ "liuqin: i2c adapter compat" },	/* must match qcom,i2c-geni */
 	{ "liuqin: i2c sup" },		/* which supplier is not ready */

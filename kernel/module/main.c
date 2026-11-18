@@ -3236,7 +3236,7 @@ static bool liuqin_usbmod_interesting(const char *name)
 	 * file is i2c-msm-geni.ko, so match on the distinctive part only. */
 	return strstr(name, "eusb2") || strstr(name, "repeater") ||
 	       strstr(name, "dwc3") || strstr(name, "geni") ||
-	       strstr(name, "rpmh-regulator");
+	       strstr(name, "rpmh");
 }
 
 static int init_module_from_file(struct file *f, const char __user * uargs, int flags)
