@@ -1143,6 +1143,10 @@ EXPORT_SYMBOL_GPL(usb_gadget_set_state);
 /* Acquire connect_lock before calling this function. */
 static void usb_udc_connect_control_locked(struct usb_udc *udc) __must_hold(&udc->connect_lock)
 {
+	/* LIUQIN bring-up: whoever pulls the gadget down has to be identifiable. */
+	dev_err(&udc->dev, "liuqin: connect control, vbus %d allow %d deact %d\n",
+		udc->vbus, udc->allow_connect, udc->gadget->deactivated);
+
 	if (udc->vbus)
 		usb_gadget_connect_locked(udc->gadget);
 	else
@@ -1689,6 +1693,7 @@ static void gadget_unbind_driver(struct device *dev)
 	struct usb_gadget_driver *driver = udc->driver;
 
 	dev_dbg(&udc->dev, "unbinding gadget driver [%s]\n", driver->function);
+	dev_err(&udc->dev, "liuqin: unbind gadget driver %s\n", driver->function);
 
 	udc->allow_connect = false;
 	cancel_work_sync(&udc->vbus_work);
