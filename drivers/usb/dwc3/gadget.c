@@ -2728,6 +2728,12 @@ static int dwc3_gadget_run_stop(struct dwc3 *dwc, int is_on)
 
 	dwc3_gadget_dctl_write_safe(dwc, reg);
 
+	/* LIUQIN bring-up: DSTS says "not halted" while DCTL reads RUN_STOP=0 -
+	 * log the write and the read back so we can tell who is lying. */
+	dev_err(dwc->dev, "liuqin: run_stop %d wrote %#x, DCTL now %#x, DSTS %#x\n",
+		is_on, reg, dwc3_readl(dwc->regs, DWC3_DCTL),
+		dwc3_readl(dwc->regs, DWC3_DSTS));
+
 	do {
 		usleep_range(1000, 2000);
 		reg = dwc3_readl(dwc->regs, DWC3_DSTS);
