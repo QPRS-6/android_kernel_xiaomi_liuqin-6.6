@@ -1847,6 +1847,19 @@ static void dwc3_check_params(struct dwc3 *dwc)
 	}
 
 	/*
+	 * LIUQIN bring-up: this port has no functional USB3 QMP PHY yet (the
+	 * glue falls back to a nop phy), so never advertise SuperSpeed. With SS
+	 * enabled the host negotiates SS, the link comes up on a dead pipe and
+	 * enumeration stops before SET_CONFIGURATION - which looks exactly like
+	 * "gadget started, speed UNKNOWN, no adb" on the status board.
+	 */
+	if (dwc->maximum_speed > USB_SPEED_HIGH) {
+		dev_err(dev, "liuqin: clamping maximum_speed %d to high-speed\n",
+			dwc->maximum_speed);
+		dwc->maximum_speed = USB_SPEED_HIGH;
+	}
+
+	/*
 	 * Currently the controller does not have visibility into the HW
 	 * parameter to determine the maximum number of lanes the HW supports.
 	 * If the number of lanes is not specified in the device property, then
