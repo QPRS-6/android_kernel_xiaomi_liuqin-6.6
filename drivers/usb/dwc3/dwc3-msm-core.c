@@ -6013,11 +6013,34 @@ static int dwc3_msm_parse_core_params(struct dwc3_msm *mdwc, struct device_node 
 	phy_node = of_parse_phandle(dwc3_node, "usb-phy", 1);
 	mdwc->ss_phy = devm_usb_get_phy_by_node(mdwc->dev, phy_node, NULL);
 	if (IS_ERR(mdwc->ss_phy)) {
-		ret = PTR_ERR(mdwc->ss_phy);
-		dev_err(mdwc->dev, "liuqin: dwc3 ssphy: %d\n", ret);
-		return ret;
+		/*
+		 * LIUQIN bring-up: the vendor overlay points slot 1 at the QMP
+		 * USB3/DP PHY (88e8000), which does not come up on this kernel
+		 * yet. Slot 1 is only needed for super-speed and DP alt mode, so
+		 * fall back to the "usb-nop-xceiv" stub from the devicetree: it
+		 * is a real struct usb_phy, which keeps the ~15 unguarded
+		 * mdwc->ss_phy->flags uses safe, and USB2 - all adb needs -
+		 * keeps working. Drop this once the QMP PHY probes.
+		 */
+		struct device_node *nop;
+
+		dev_warn(mdwc->dev, "liuqin: dwc3 ssphy unavailable (%ld), using the nop phy\n",
+			 PTR_ERR(mdwc->ss_phy));
+		nop = of_find_compatible_node(NULL, NULL, "usb-nop-xceiv");
+		if (nop) {
+			mdwc->ss_phy =
+				devm_usb_get_phy_by_node(mdwc->dev, nop, NULL);
+			of_node_put(nop);
+		}
+		if (IS_ERR(mdwc->ss_phy)) {
+			ret = PTR_ERR(mdwc->ss_phy);
+			dev_err(mdwc->dev, "liuqin: dwc3 ssphy+nop: %d\n", ret);
+			return ret;
+		}
+		dev_err(mdwc->dev, "liuqin: dwc3 ssphy -> nop phy\n");
+	} else {
+		dev_err(mdwc->dev, "liuqin: dwc3 ssphy ok\n");
 	}
-	dev_err(mdwc->dev, "liuqin: dwc3 ssphy ok\n");
 
 	/* Populate USB repeater version for TD 9.23 WA */
 	dwc3_msm_get_repeater_ver(mdwc);

@@ -1026,6 +1026,8 @@ static int msm_ssphy_qmp_probe(struct platform_device *pdev)
 	if (!phy)
 		return -ENOMEM;
 
+	dev_err(dev, "liuqin: qmp ssphy probe\n");
+
 	phy->phy_type = USB3;
 	if (of_device_is_compatible(dev->of_node,
 			"qcom,usb-ssphy-qmp-dp-combo"))
@@ -1233,6 +1235,9 @@ static int msm_ssphy_qmp_probe(struct platform_device *pdev)
 	ret = usb_add_phy_dev(&phy->phy);
 
 err:
+	/* LIUQIN bring-up: most failure paths here log at dev_dbg only. */
+	if (ret)
+		dev_err(dev, "liuqin: qmp ssphy probe failed: %d\n", ret);
 	return ret;
 }
 
