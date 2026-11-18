@@ -2127,13 +2127,17 @@ static int rpmh_regulator_probe(struct platform_device *pdev)
 	if (!aggr_vreg->addr) {
 		aggr_vreg_err(aggr_vreg, "could not find RPMh address for resource\n");
 		/*
-		 * LIUQIN bring-up: this used to be a hard -ENODEV. When the
-		 * regulator driver probes before the command DB is ready the
-		 * lookup returns 0 and the device would stay unbound for ever,
-		 * which in turn kept every consumer (geni i2c, the eUSB2
-		 * repeater, display supplies) deferred. Defer instead so the
-		 * core retries once cmd-db has initialised.
+		 * LIUQIN bring-up: a hard -ENODEV here was permanent, so a probe
+		 * that ran before cmd-db was ready left the device unbound for
+		 * ever and every consumer (geni i2c, eUSB2 repeater, display
+		 * supplies) deferred. But deferring unconditionally is just as
+		 * wrong: resources such as ldoh4 do not exist in this platform's
+		 * command DB, and they would keep the deferred-probe worker busy
+		 * for ever. Only defer while the DB itself is not up yet.
 		 */
+		if (cmd_db_ready() == 0)
+			return -ENODEV;
+
 		return -EPROBE_DEFER;
 	}
 
