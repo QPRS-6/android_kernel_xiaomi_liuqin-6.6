@@ -384,6 +384,9 @@ static ssize_t ffs_ep0_write(struct file *file, const char __user *buf,
 			ffs->state = FFS_ACTIVE;
 			mutex_unlock(&ffs->mutex);
 
+			/* LIUQIN bring-up: from here on the UDC write can bind. */
+			pr_err("liuqin: ffs %s active\n", ffs->dev_name ?: "?");
+
 			ret = ffs_ready(ffs);
 			if (ret < 0) {
 				ffs->state = FFS_CLOSING;
