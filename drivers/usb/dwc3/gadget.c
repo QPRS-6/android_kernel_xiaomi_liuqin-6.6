@@ -430,6 +430,12 @@ int dwc3_send_gadget_ep_cmd(struct dwc3_ep *dep, unsigned int cmd,
 	} while (--timeout);
 
 	if (timeout == 0) {
+		/* LIUQIN bring-up: a command that never completes means the core
+		 * is not executing; log the register so we can tell it apart from
+		 * a real error status. */
+		dev_err(dwc->dev, "liuqin: %s cmd %u timed out, DEPCMD %#x\n",
+			dep->name, DWC3_DEPCMD_CMD(cmd),
+			dwc3_readl(dep->regs, DWC3_DEPCMD));
 		ret = -ETIMEDOUT;
 		cmd_status = -ETIMEDOUT;
 	}
@@ -3020,7 +3026,7 @@ static int __dwc3_gadget_start(struct dwc3 *dwc)
 	dep->flags = 0;
 	ret = __dwc3_gadget_ep_enable(dep, DWC3_DEPCFG_ACTION_INIT);
 	if (ret) {
-		dev_err(dwc->dev, "failed to enable %s\n", dep->name);
+		dev_err(dwc->dev, "failed to enable %s (%d)\n", dep->name, ret);
 		goto err0;
 	}
 
@@ -3028,7 +3034,7 @@ static int __dwc3_gadget_start(struct dwc3 *dwc)
 	dep->flags = 0;
 	ret = __dwc3_gadget_ep_enable(dep, DWC3_DEPCFG_ACTION_INIT);
 	if (ret) {
-		dev_err(dwc->dev, "failed to enable %s\n", dep->name);
+		dev_err(dwc->dev, "failed to enable %s (%d)\n", dep->name, ret);
 		goto err1;
 	}
 

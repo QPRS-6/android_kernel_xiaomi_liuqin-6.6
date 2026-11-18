@@ -73,6 +73,8 @@ static struct liuqin_board_slot liuqin_board[] = {
 	{ "liuqin: UDC" },	/* configfs bind retry outcome */
 	{ "liuqin: gadget" },	/* udc bind/start result, the last gate before adb */
 	{ "liuqin: pullup" },	/* DCTL/DSTS after the D+ pullup attempt */
+	{ "failed to enable ep" },	/* ep0 programming, the gate before enumeration */
+	{ "liuqin: ep0out" },	/* endpoint command timeouts */
 	{ "liuqin: dwc3 glue" },	/* the glue's own runtime PM state */
 	{ "liuqin: core soft reset" },	/* whether the controller reset was attempted */
 	{ "liuqin: dev event" },	/* host handshake: reset / connect done / suspend */
