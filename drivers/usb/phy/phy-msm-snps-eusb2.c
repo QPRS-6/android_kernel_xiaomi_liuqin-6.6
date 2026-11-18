@@ -14,6 +14,7 @@
 #include <linux/kernel.h>
 #include <linux/module.h>
 #include <linux/of.h>
+#include <linux/of_platform.h>
 #include <linux/platform_device.h>
 #include <linux/power_supply.h>
 #include <linux/firmware/qcom/qcom_scm.h>
@@ -1236,6 +1237,29 @@ static int __init msm_eusb2_phy_driver_init(void)
 	 * exactly like a driver that never probed, so say which it is. */
 	np = of_find_compatible_node(NULL, NULL, "qcom,usb-snps-eusb2-phy");
 	pr_err("liuqin: eusb2dt node %s\n", np ? of_node_full_name(np) : "MISSING");
+	if (np) {
+		struct platform_device *pdev = of_find_device_by_node(np);
+
+		/*
+		 * of_find_compatible_node() ignores status, so a disabled node
+		 * is still "found" while no platform device ever gets created -
+		 * which looks exactly like a probe that never ran.
+		 */
+		pr_err("liuqin: eusb2pdev avail=%d pdev=%s drv=%s\n",
+		       of_device_is_available(np),
+		       pdev ? "ok" : "MISSING",
+		       (pdev && pdev->dev.driver) ?
+				pdev->dev.driver->name : "none");
+		if (pdev && !pdev->dev.driver) {
+			/* Force the bind: registration is done, so a device that
+			 * did not get attached will never be probed otherwise. */
+			int attached = device_attach(&pdev->dev);
+
+			pr_err("liuqin: eusb2pdev attach=%d\n", attached);
+		}
+		if (pdev)
+			put_device(&pdev->dev);
+	}
 	of_node_put(np);
 
 	ret = platform_driver_register(&msm_eusb2_phy_driver);
