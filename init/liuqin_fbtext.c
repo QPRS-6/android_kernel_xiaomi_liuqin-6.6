@@ -64,7 +64,8 @@ static struct liuqin_board_slot liuqin_board[] = {
 	{ "usbmod i2c_msm_geni" },	/* was this module even attempted? */
 	{ "usbfail i2c_msm_geni" },	/* why its load failed */
 	{ "liuqin: usbfail" },		/* any module load failure */
-	{ "liuqin: i2c adapter" },	/* device, driver and runtime compatible */
+	{ "liuqin: i2c adapter compat" },	/* must match qcom,i2c-geni */
+	{ "liuqin: i2c adapter" },	/* device, bus and driver state */
 	{ "liuqin: geni i2c driver" },	/* did its platform_driver_register work? */
 	{ "liuqin: geni i2c" },		/* geni i2c driver probe result */
 	{ "liuqin: repeater probe" },	/* is the i2c repeater probed? */

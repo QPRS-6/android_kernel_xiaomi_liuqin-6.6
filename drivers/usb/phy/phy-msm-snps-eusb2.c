@@ -1037,10 +1037,11 @@ static int msm_eusb2_phy_probe(struct platform_device *pdev)
 			const char *compat = "?";
 
 			of_property_read_string(rp->parent, "compatible", &compat);
-			dev_err(dev, "liuqin: i2c adapter dev %s drv %s compat %s\n",
+			dev_err(dev, "liuqin: i2c adapter dev %s bus %s drv %s\n",
 				pd ? "ok" : "none",
-				(pd && pd->dev.driver) ? "ok" : "none",
-				compat);
+				(pd && pd->dev.bus) ? pd->dev.bus->name : "none",
+				(pd && pd->dev.driver) ? pd->dev.driver->name : "none");
+			dev_err(dev, "liuqin: i2c adapter compat %s\n", compat);
 			if (pd)
 				platform_device_put(pd);
 		}
