@@ -1052,6 +1052,27 @@ static int msm_eusb2_phy_probe(struct platform_device *pdev)
 					pd->dev.driver ? pd->dev.driver->name
 						       : "none");
 			}
+			/* LIUQIN bring-up: -EPROBE_DEFER comes from
+			 * device_links_check_supplicant(), so name the supplier
+			 * that is not available yet. */
+			if (pd && pd->dev.links.status == DL_DEV_NO_DRIVER) {
+				struct device_link *link;
+				int n = 0;
+
+				/* No SRCU lock here on purpose: this is a bring-up
+				 * diagnostic and the lock is not exported. */
+				list_for_each_entry(link, &pd->dev.links.suppliers,
+						    s_node) {
+					dev_err(dev, "liuqin: i2c sup %d %s\n",
+						(int)link->status,
+						link->supplier->init_name ?:
+						dev_name(link->supplier));
+					if (++n >= 4)
+						break;
+				}
+				if (!n)
+					dev_err(dev, "liuqin: i2c sup none\n");
+			}
 			if (pd)
 				platform_device_put(pd);
 		}
