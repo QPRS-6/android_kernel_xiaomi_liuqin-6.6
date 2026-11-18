@@ -107,6 +107,10 @@ do_config() {
 
 build_image() {
 	msg "building kernel image + in-tree modules (-j${JOBS})"
+	# The panel shows the build time from this file, so force it to rebuild:
+	# otherwise a config-only change leaves a stale stamp on screen and it
+	# looks as if the previous image is still running.
+	touch init/liuqin_fbtext.c
 	make "${MAKE_ARGS[@]}" -j"${JOBS}" Image modules
 }
 
