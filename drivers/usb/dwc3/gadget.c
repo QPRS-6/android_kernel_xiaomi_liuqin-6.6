@@ -2639,8 +2639,12 @@ static int dwc3_gadget_run_stop(struct dwc3 *dwc, int is_on)
 	u32			timeout = 2000;
 	u32			saved_config = 0;
 
-	if (pm_runtime_suspended(dwc->dev))
+	if (pm_runtime_suspended(dwc->dev)) {
+		/* LIUQIN bring-up: this silently made the pullup a no-op. */
+		dev_err(dwc->dev, "liuqin: run_stop %d skipped, core suspended\n",
+			is_on);
 		return 0;
+	}
 
 	/*
 	 * When operating in USB 2.0 speeds (HS/FS), ensure that

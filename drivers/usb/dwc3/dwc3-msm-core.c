@@ -6620,6 +6620,21 @@ static int dwc3_msm_probe(struct platform_device *pdev)
 	stage = 9;	dev_err(mdwc->dev, "liuqin: dwc3 step 9 (extcon ok)\n");
 
 
+	mdwc->force_disconnect = false;
+
+	/*
+	 * LIUQIN bring-up: nothing on this port reports vbus or a role change, so
+	 * the glue state machine suspends the core shortly after probe. A
+	 * suspended dwc3 makes dwc3_gadget_run_stop() return early, which turns
+	 * the D+ pullup into a no-op: the gadget reports "started" while DCTL
+	 * stays 0 and the host never enumerates. Hold a reference so the core
+	 * stays runtime-active until vbus/extcon detection works.
+	 */
+	if (mdwc->dwc3) {
+		ret = pm_runtime_get_sync(&mdwc->dwc3->dev);
+		dev_err(dev, "liuqin: dwc3 core pinned active (%d)\n", ret);
+	}
+
 	/* Add pm_qos with default mode intially */
 	if (mdwc->pm_qos_latency)
 		cpu_latency_qos_add_request(&mdwc->pm_qos_req_dma,

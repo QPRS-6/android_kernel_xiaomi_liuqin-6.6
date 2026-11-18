@@ -73,6 +73,7 @@ static struct liuqin_board_slot liuqin_board[] = {
 	{ "liuqin: UDC" },	/* configfs bind retry outcome */
 	{ "liuqin: gadget" },	/* udc bind/start result, the last gate before adb */
 	{ "liuqin: pullup" },	/* DCTL/DSTS after the D+ pullup attempt */
+	{ "liuqin: run_stop" },	/* whether the core was suspended when asked to connect */
 	{ "liuqin: clamping" },	/* speed cap that keeps the link on USB2 */
 	{ "liuqin: CSFTRST" },	/* whether the stuck soft reset bit could be cleared */
 	{ ".dwc3" },		/* udc/gadget bind failures (after the dwc3 slot) */
