@@ -1060,11 +1060,13 @@ static int msm_eusb2_phy_probe(struct platform_device *pdev)
 				int n = 0;
 
 				/* No SRCU lock here on purpose: this is a bring-up
-				 * diagnostic and the lock is not exported. */
+				 * diagnostic and the lock is not exported.
+				 * NOTE: a link is chained in the consumer's supplier
+				 * list through c_node, not s_node. */
 				list_for_each_entry(link, &pd->dev.links.suppliers,
-						    s_node) {
-					dev_err(dev, "liuqin: i2c sup %d %s\n",
-						(int)link->status,
+						    c_node) {
+					dev_err(dev, "liuqin: i2c sup %d f%d %s\n",
+						(int)link->status, link->flags,
 						link->supplier->init_name ?:
 						dev_name(link->supplier));
 					if (++n >= 4)
