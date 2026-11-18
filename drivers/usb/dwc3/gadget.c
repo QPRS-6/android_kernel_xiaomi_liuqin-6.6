@@ -2860,9 +2860,11 @@ static int dwc3_gadget_pullup(struct usb_gadget *g, int is_on)
 		ret = dwc3_gadget_soft_connect(dwc);
 
 	/* LIUQIN bring-up: state after the pullup attempt decides adb or not. */
-	dev_err(dwc->dev, "liuqin: pullup %d -> %d, DCTL %#x DSTS %#x\n",
+	dev_err(dwc->dev, "liuqin: pullup %d -> %d, DCTL %#x DSTS %#x DCFG %#x GUSB2PHYCFG %#x\n",
 		is_on, ret, dwc3_readl(dwc->regs, DWC3_DCTL),
-		dwc3_readl(dwc->regs, DWC3_DSTS));
+		dwc3_readl(dwc->regs, DWC3_DSTS),
+		dwc3_readl(dwc->regs, DWC3_DCFG),
+		dwc3_readl(dwc->regs, DWC3_GUSB2PHYCFG(0)));
 
 	pm_runtime_put(dwc->dev);
 
@@ -4474,6 +4476,15 @@ static void dwc3_gadget_suspend_interrupt(struct dwc3 *dwc,
 static void dwc3_gadget_interrupt(struct dwc3 *dwc,
 		const struct dwc3_event_devt *event)
 {
+	/*
+	 * LIUQIN bring-up: without a serial console these events are the only way
+	 * to see how far host enumeration gets: RESET -> CONNECT_DONE -> SETUP
+	 * (SETUP is an endpoint event, printed by dwc3_ep0_interrupt).
+	 */
+	if (event->type != DWC3_DEVICE_EVENT_SOF)
+		dev_err(dwc->dev, "liuqin: dev event %d info %#x\n",
+			event->type, event->event_info);
+
 	switch (event->type) {
 	case DWC3_DEVICE_EVENT_DISCONNECT:
 		dwc3_gadget_disconnect_interrupt(dwc);
