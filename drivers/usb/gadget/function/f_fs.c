@@ -15,6 +15,7 @@
 /* #define VERBOSE_DEBUG */
 
 #include <linux/blkdev.h>
+#include <linux/delay.h>
 #include <linux/pagemap.h>
 #include <linux/export.h>
 #include <linux/fs_parser.h>
@@ -3071,10 +3072,29 @@ static int _ffs_func_bind(struct usb_configuration *c,
 	struct ffs_function *func = ffs_func_from_usb(f);
 	struct ffs_data *ffs = func->ffs;
 
-	/* LIUQIN bring-up: -EBADFD from here means the daemon has not opened
-	 * ep0 yet, which is why Android's UDC write fails. */
+	/*
+	 * LIUQIN bring-up: -EBADFD from here means the daemon has not opened
+	 * ep0 yet, which is why Android's UDC write fails.
+	 */
 	pr_err("liuqin: ffs bind %s state %d eps %d\n",
 	       ffs->dev_name ?: "?", ffs->state, ffs->eps_count);
+
+	/*
+	 * LIUQIN bring-up: Android writes the UDC as soon as the gadget exists,
+	 * often before adbd has finished pushing the descriptors into ep0, and
+	 * the bind then fails with -EBADFD. init does not necessarily retry, so
+	 * wait here (process context) for the daemon to finish. Without this the
+	 * gadget never binds and adb never appears.
+	 */
+	if (ffs->state != FFS_ACTIVE) {
+		int i;
+
+		for (i = 0; i < 30 && ffs->state != FFS_ACTIVE; i++)
+			msleep(100);
+
+		pr_err("liuqin: ffs bind %s waited %d ms, state %d\n",
+		       ffs->dev_name ?: "?", i * 100, ffs->state);
+	}
 
 	const int full = !!func->ffs->fs_descs_count;
 	const int high = !!func->ffs->hs_descs_count;
