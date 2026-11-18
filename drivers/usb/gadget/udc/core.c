@@ -1123,6 +1123,15 @@ static void usb_gadget_state_work(struct work_struct *work)
 void usb_gadget_set_state(struct usb_gadget *gadget,
 		enum usb_device_state state)
 {
+	/*
+	 * LIUQIN bring-up: reaching CONFIGURED means the host enumerated us and
+	 * set a configuration, i.e. adb has a real chance of working. There is
+	 * no other channel to observe this.
+	 */
+	if (state == USB_STATE_CONFIGURED)
+		dev_err(&gadget->dev, "liuqin: usb configured, speed %s\n",
+			usb_speed_string(gadget->speed));
+
 	gadget->state = state;
 	schedule_work(&gadget->work);
 	trace_usb_gadget_set_state(gadget, 0);
