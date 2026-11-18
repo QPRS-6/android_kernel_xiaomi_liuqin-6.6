@@ -6402,11 +6402,19 @@ static void liuqin_replug(struct work_struct *w)
 	if (!dwc || !dwc->gadget)
 		goto again;
 
-	dev_err(dwc->dev, "liuqin: replug cycle %d, detach\n", liuqin_replug_left);
-	usb_udc_vbus_handler(dwc->gadget, false);
-	msleep(400);
-	dev_err(dwc->dev, "liuqin: replug cycle %d, attach\n", liuqin_replug_left);
-	usb_udc_vbus_handler(dwc->gadget, true);
+	/*
+	 * Drive the pullup directly instead of going through
+	 * usb_udc_vbus_handler(): the UDC core refuses to reconnect while
+	 * udc->allow_connect is 0, which leaves the device detached for good.
+	 */
+	dev_err(dwc->dev, "liuqin: replug %d detach\n", liuqin_replug_left);
+	dwc->gadget->ops->pullup(dwc->gadget, 0);
+	msleep(500);
+	dev_err(dwc->dev, "liuqin: replug %d attach, run %d\n", liuqin_replug_left,
+		dwc->gadget->ops->pullup(dwc->gadget, 1));
+	msleep(50);
+	dev_err(dwc->dev, "liuqin: replug %d state run %d\n", liuqin_replug_left,
+		!!(dwc3_readl(dwc->regs, DWC3_DCTL) & DWC3_DCTL_RUN_STOP));
 
 again:
 	if (--liuqin_replug_left > 0)
