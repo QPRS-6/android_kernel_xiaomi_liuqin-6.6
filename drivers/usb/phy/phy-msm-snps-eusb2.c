@@ -1016,6 +1016,18 @@ static int msm_eusb2_phy_probe(struct platform_device *pdev)
 	ur = devm_usb_get_repeater_by_phandle(dev, "usb-repeater", 0);
 	if (IS_ERR(ur)) {
 		long err = PTR_ERR(ur);
+		struct device_node *rp = of_parse_phandle(dev->of_node,
+							  "usb-repeater", 0);
+
+		/* LIUQIN bring-up: distinguish "no node", "node disabled" and
+		 * "node present but its driver never bound". */
+		dev_err(dev, "liuqin: phandle %s node %s bus %s\n",
+			rp ? "ok" : "null",
+			!rp ? "-" : (of_device_is_available(rp) ? "ok" : "off"),
+			(rp && rp->parent) ?
+				(of_device_is_available(rp->parent) ? "ok" : "off")
+				: "-");
+		of_node_put(rp);
 
 		dev_err(dev, "liuqin: eusb2 step 2 (repeater err %ld)\n", err);
 

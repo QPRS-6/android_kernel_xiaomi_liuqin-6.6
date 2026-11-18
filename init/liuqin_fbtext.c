@@ -61,6 +61,7 @@ struct liuqin_board_slot {
 
 static struct liuqin_board_slot liuqin_board[] = {
 	{ "liuqin: build" },		/* which image is actually running */
+	{ "liuqin: phandle" },		/* is the repeater node in the live DT? */
 	{ "liuqin: eusb2 step 2" },	/* is the eusb2 repeater available? */
 	{ "liuqin: repeater probe" },	/* is the i2c repeater even probed? */
 	{ "liuqin: repeater supplies" },/* which ldo is missing */
