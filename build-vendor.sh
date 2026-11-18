@@ -128,7 +128,7 @@ build_vendor_ramdisk() {
 	# EXCLUDE: space separated module basenames to leave out of the ramdisk.
 	# Default: the big vendor display/GPU drivers, because a probe failure in
 	# them panics before we have any way to read a log on this device.
-	local exclude="${EXCLUDE:-msm_drm.ko msm_kgsl.ko msm-mmrm.ko}"
+	local exclude="${EXCLUDE:-msm_drm.ko msm_kgsl.ko msm-mmrm.ko synaptics_tcm_reflash.ko}"
 	add_module() {
 		local ko="$1"
 		[ -f "${ko}" ] || return 0
