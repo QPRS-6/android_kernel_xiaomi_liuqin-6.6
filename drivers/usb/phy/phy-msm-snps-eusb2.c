@@ -1019,65 +1019,12 @@ static int msm_eusb2_phy_probe(struct platform_device *pdev)
 		struct device_node *rp = of_parse_phandle(dev->of_node,
 							  "usb-repeater", 0);
 
-		/* LIUQIN bring-up: distinguish "no node", "node disabled" and
-		 * "node present but its driver never bound". */
 		dev_err(dev, "liuqin: phandle %s node %s bus %s\n",
 			rp ? "ok" : "null",
 			!rp ? "-" : (of_device_is_available(rp) ? "ok" : "off"),
 			(rp && rp->parent) ?
 				(of_device_is_available(rp->parent) ? "ok" : "off")
 				: "-");
-
-		/* LIUQIN bring-up: an available node is useless if the i2c
-		 * adapter never probed, because then no child device is created
-		 * and the repeater driver is never called. */
-		if (rp && rp->parent) {
-			struct platform_device *pd =
-				of_find_device_by_node(rp->parent);
-			const char *compat = "?";
-
-			of_property_read_string(rp->parent, "compatible", &compat);
-			dev_err(dev, "liuqin: i2c adapter dev %s bus %s drv %s\n",
-				pd ? "ok" : "none",
-				(pd && pd->dev.bus) ? pd->dev.bus->name : "none",
-				(pd && pd->dev.driver) ? pd->dev.driver->name : "none");
-			dev_err(dev, "liuqin: i2c adapter compat %s\n", compat);
-			dev_err(dev, "liuqin: i2c adapter link %d reg %d\n",
-				pd ? (int)pd->dev.links.status : -1,
-				pd ? (int)device_is_registered(&pd->dev) : -1);
-			if (pd) {
-				int ar = device_attach(&pd->dev);
-
-				dev_err(dev, "liuqin: i2c attach -> %d drv %s\n", ar,
-					pd->dev.driver ? pd->dev.driver->name
-						       : "none");
-			}
-			/* LIUQIN bring-up: -EPROBE_DEFER comes from
-			 * device_links_check_supplicant(), so name the supplier
-			 * that is not available yet. */
-			if (pd && pd->dev.links.status == DL_DEV_NO_DRIVER) {
-				struct device_link *link;
-				int n = 0;
-
-				/* No SRCU lock here on purpose: this is a bring-up
-				 * diagnostic and the lock is not exported.
-				 * NOTE: a link is chained in the consumer's supplier
-				 * list through c_node, not s_node. */
-				list_for_each_entry(link, &pd->dev.links.suppliers,
-						    c_node) {
-					dev_err(dev, "liuqin: i2c sup %d f%d %s\n",
-						(int)link->status, link->flags,
-						link->supplier->init_name ?:
-						dev_name(link->supplier));
-					if (++n >= 4)
-						break;
-				}
-				if (!n)
-					dev_err(dev, "liuqin: i2c sup none\n");
-			}
-			if (pd)
-				platform_device_put(pd);
-		}
 		of_node_put(rp);
 
 		dev_err(dev, "liuqin: eusb2 step 2 (repeater err %ld)\n", err);

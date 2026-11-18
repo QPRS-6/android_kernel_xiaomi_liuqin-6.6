@@ -61,28 +61,11 @@ struct liuqin_board_slot {
 
 static struct liuqin_board_slot liuqin_board[] = {
 	{ "liuqin: build" },		/* which image is actually running */
-	{ "usbmod i2c_msm_geni" },	/* was this module even attempted? */
-	{ "usbfail i2c_msm_geni" },	/* why its load failed */
-	{ "usbmod rpmh" },		/* rpmh stack module loads */
-	{ "usbfail rpmh" },		/* rpmh stack module load failures */
-	{ "usbmod cmd" },		/* cmd-db module load */
-	{ "usbfail cmd" },		/* cmd-db module load failure */
-	{ "Command DB" },		/* cmd-db driver verdict */
-	{ "cmd-db" },			/* cmd-db driver errors */
-	{ "rpmh reg ldob2" },		/* the regulator the usb i2c bus waits for */
-	{ "liuqin: rpmh reg" },		/* cmd-db lookup + bind result per regulator */
-	{ "liuqin: usbfail" },		/* any module load failure */
-	{ "liuqin: i2c adapter compat" },	/* must match qcom,i2c-geni */
-	{ "liuqin: i2c sup" },		/* which supplier is not ready */
-	{ "liuqin: i2c attach" },	/* forced bind result */
-	{ "liuqin: i2c adapter link" },	/* devlink state that blocks probe */
-	{ "liuqin: i2c adapter" },	/* device, bus and driver state */
-	{ "994000" },			/* driver core's own report for this bus */
-	{ "liuqin: geni i2c driver" },	/* did its platform_driver_register work? */
 	{ "liuqin: geni i2c" },		/* geni i2c driver probe result */
 	{ "liuqin: repeater probe" },	/* is the i2c repeater probed? */
 	{ "liuqin: repeater supplies" },/* which ldo name is missing */
 	{ "liuqin: repeater" },		/* eUSB2->USB level converter state */
+	{ "rpmh reg ldob2" },		/* the regulator the usb i2c bus waits for */
 	{ "liuqin: eusb2 step 2" },	/* is the eusb2 repeater available? */
 	{ "liuqin: dev event" },	/* host handshake: reset / connect / suspend */
 	{ "liuqin: setup" },		/* control requests, the enumeration handshake */
