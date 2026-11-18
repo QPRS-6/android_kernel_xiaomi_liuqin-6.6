@@ -62,6 +62,8 @@ struct liuqin_board_slot {
 static struct liuqin_board_slot liuqin_board[] = {
 	{ "liuqin: build" },		/* which image is actually running */
 	{ "init: " },			/* the last thing init did before it died */
+	{ "segfault" },			/* userspace crash of init or a service */
+	{ "execv" },			/* init failing to exec the next stage */
 	{ "usbfail" },			/* module whose init failed and killed init */
 	{ "Unable to handle" },		/* oops reason: bad memory access */
 	{ "Internal error" },		/* oops reason: BUG() */
@@ -126,6 +128,19 @@ static bool liuqin_is_noise(const char *line)
 		return true;
 	if (strstr(line, "x19:") || strstr(line, "x20:") ||
 	    strstr(line, " x29:") || strstr(line, " sp: "))
+		return true;
+	/*
+	 * The panic dump itself: "Hardware name:", the "Call trace:" header and
+	 * the "VendorHooks: CPUn: stopping" lines are dozens of rows of
+	 * register state that push the status board off screen exactly when we
+	 * need it most.
+	 */
+	if (strstr(line, "Hardware name:") || strstr(line, "Call trace:") ||
+	    strstr(line, "VendorHooks:") || strstr(line, "CPU0: stopping") ||
+	    strstr(line, "CPU1: stopping") || strstr(line, "CPU2: stopping") ||
+	    strstr(line, "CPU3: stopping") || strstr(line, "CPU4: stopping") ||
+	    strstr(line, "CPU5: stopping") || strstr(line, "CPU6: stopping") ||
+	    strstr(line, "CPU7: stopping"))
 		return true;
 
 	/* 374 modules loading would fill the whole screen twice over */
