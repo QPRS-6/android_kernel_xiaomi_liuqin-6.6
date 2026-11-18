@@ -288,7 +288,7 @@ static int eusb2_repeater_i2c_probe(struct i2c_client *client)
 
 	/* LIUQIN bring-up: dev_err_probe() hides -EPROBE_DEFER, which is exactly
 	 * what we need to see here. */
-	dev_info(dev, "liuqin: eusb2 repeater probe\n");
+	dev_err(dev, "liuqin: repeater probe entry\n");
 
 	er = devm_kzalloc(dev, sizeof(*er), GFP_KERNEL);
 	if (!er)
@@ -316,7 +316,12 @@ static int eusb2_repeater_i2c_probe(struct i2c_client *client)
 	ret = devm_regulator_bulk_get_const(dev, NUM_SUPPLIES,
 			eusb2_repeater_supplies, &er->supplies);
 	if (ret < 0) {
-		dev_err(dev, "liuqin: repeater supplies: %d\n", ret);
+		/* vdd3v3 / vdd1v8 come from the PMIC; if those ldos are missing
+		 * the repeater defers forever and the USB port stays silent. */
+		dev_err(dev, "liuqin: repeater supplies %d (vdd3v3 %s vdd1v8 %s)\n",
+			ret,
+			IS_ERR_OR_NULL(er->supplies[0].consumer) ? "missing" : "ok",
+			IS_ERR_OR_NULL(er->supplies[1].consumer) ? "missing" : "ok");
 		return ret;
 	}
 
