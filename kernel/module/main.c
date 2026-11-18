@@ -3232,8 +3232,10 @@ static int idempotent_wait_for_completion(struct idempotent *u)
  */
 static bool liuqin_usbmod_interesting(const char *name)
 {
+	/* i2c-msm-geni carries the eusb2 repeater, whose absence keeps the whole
+	 * USB port silent, so it belongs on the status board as well. */
 	return strstr(name, "eusb2") || strstr(name, "repeater") ||
-	       strstr(name, "dwc3");
+	       strstr(name, "dwc3") || strstr(name, "i2c-msm-geni");
 }
 
 static int init_module_from_file(struct file *f, const char __user * uargs, int flags)
