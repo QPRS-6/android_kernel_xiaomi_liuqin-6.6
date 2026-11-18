@@ -2702,8 +2702,13 @@ static int dwc3_gadget_run_stop(struct dwc3 *dwc, int is_on)
 		dwc3_writel(dwc->regs, DWC3_GUSB2PHYCFG(0), reg);
 	}
 
-	if (!timeout)
+	if (!timeout) {
+		/* LIUQIN bring-up: a stuck RUN_STOP is exactly "no pullup". */
+		dev_err(dwc->dev, "liuqin: run_stop %d timed out, DCTL %#x DSTS %#x\n",
+			is_on, dwc3_readl(dwc->regs, DWC3_DCTL),
+			dwc3_readl(dwc->regs, DWC3_DSTS));
 		return -ETIMEDOUT;
+	}
 
 	return 0;
 }
@@ -2849,6 +2854,11 @@ static int dwc3_gadget_pullup(struct usb_gadget *g, int is_on)
 		ret = dwc3_gadget_soft_disconnect(dwc);
 	else
 		ret = dwc3_gadget_soft_connect(dwc);
+
+	/* LIUQIN bring-up: state after the pullup attempt decides adb or not. */
+	dev_err(dwc->dev, "liuqin: pullup %d -> %d, DCTL %#x DSTS %#x\n",
+		is_on, ret, dwc3_readl(dwc->regs, DWC3_DCTL),
+		dwc3_readl(dwc->regs, DWC3_DSTS));
 
 	pm_runtime_put(dwc->dev);
 

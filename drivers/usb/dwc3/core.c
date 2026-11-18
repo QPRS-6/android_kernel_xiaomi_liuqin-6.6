@@ -364,7 +364,18 @@ int dwc3_core_soft_reset(struct dwc3 *dwc)
 	 * already configured by the bootloader and USB2 works without the
 	 * extra reset; failing here kills both dwc3_core_init() and
 	 * dwc3_gadget_init(), i.e. no UDC and no adb.
+	 *
+	 * But do not leave CSFTRST asserted: a core stuck in soft reset ignores
+	 * DCTL.RUN_STOP, so the gadget starts "successfully" and never pulls D+
+	 * up, which looks exactly like a missing adb. Clear it by hand and
+	 * report whether the bit sticks.
 	 */
+	reg = dwc3_readl(dwc->regs, DWC3_DCTL);
+	reg &= ~DWC3_DCTL_CSFTRST;
+	dwc3_writel(dwc->regs, DWC3_DCTL, reg);
+	udelay(20);
+	dev_err(dwc->dev, "liuqin: CSFTRST cleared -> DCTL %#x\n",
+		dwc3_readl(dwc->regs, DWC3_DCTL));
 	return 0;
 
 done:

@@ -72,6 +72,8 @@ static struct liuqin_board_slot liuqin_board[] = {
 	{ "usbfail" },		/* any usb module that failed to load/init */
 	{ "liuqin: UDC" },	/* configfs bind retry outcome */
 	{ "liuqin: gadget" },	/* udc bind/start result, the last gate before adb */
+	{ "liuqin: pullup" },	/* DCTL/DSTS after the D+ pullup attempt */
+	{ "liuqin: CSFTRST" },	/* whether the stuck soft reset bit could be cleared */
 	{ ".dwc3" },		/* udc/gadget bind failures (after the dwc3 slot) */
 	{ "ufshcd" },
 	{ "liuqin: voter" },	/* interconnect degradation */
