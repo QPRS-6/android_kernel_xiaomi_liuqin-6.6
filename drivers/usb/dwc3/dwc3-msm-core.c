@@ -5898,6 +5898,9 @@ static int dwc3_msm_core_init(struct dwc3_msm *mdwc)
 		return 0;
 
 	mdwc->cap_length = dwc3_msm_read_reg(mdwc->base, 0) & CAPLENGTH_MASK;
+	/* LIUQIN bring-up: 0xffffffff or 0 here means the core is not clocked or
+	 * not powered, and the snps,dwc3 child will fail for ever after. */
+	dev_err(mdwc->dev, "liuqin: dwc3 caplength %#x\n", mdwc->cap_length);
 
 	ret = usb_phy_init(mdwc->hs_phy);
 	if (ret) {
