@@ -1045,6 +1045,13 @@ static int msm_eusb2_phy_probe(struct platform_device *pdev)
 			dev_err(dev, "liuqin: i2c adapter link %d reg %d\n",
 				pd ? (int)pd->dev.links.status : -1,
 				pd ? (int)device_is_registered(&pd->dev) : -1);
+			if (pd) {
+				int ar = device_attach(&pd->dev);
+
+				dev_err(dev, "liuqin: i2c attach -> %d drv %s\n", ar,
+					pd->dev.driver ? pd->dev.driver->name
+						       : "none");
+			}
 			if (pd)
 				platform_device_put(pd);
 		}
