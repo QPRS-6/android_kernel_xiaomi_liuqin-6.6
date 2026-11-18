@@ -440,6 +440,19 @@ int dwc3_send_gadget_ep_cmd(struct dwc3_ep *dep, unsigned int cmd,
 	} while (--timeout);
 
 	if (timeout == 0) {
+		/*
+		 * LIUQIN bring-up: on this core the command regularly finishes a
+		 * moment after the poll loop expires - the register then reads
+		 * back as idle with a success status. Look once more before
+		 * declaring a timeout so a slow core cannot break ep0 setup.
+		 */
+		reg = dwc3_readl(dep->regs, DWC3_DEPCMD);
+		if (!(reg & DWC3_DEPCMD_CMDACT) && !DWC3_DEPCMD_STATUS(reg)) {
+			ret = 0;
+			cmd_status = 0;
+			goto skip_status;
+		}
+
 		/* LIUQIN bring-up: a command that never completes means the core
 		 * is not executing; log the register so we can tell it apart from
 		 * a real error status. */
@@ -2987,11 +3000,13 @@ static int __dwc3_gadget_start(struct dwc3 *dwc)
 	 * core is not executing them. GCTL shows whether it is in device mode,
 	 * and the ref clock is what the core needs to run its command engine.
 	 */
-	dev_err(dwc->dev, "liuqin: gadget start, GCTL %#x DCTL %#x DSTS %#x ref_clk %ld\n",
+	dev_err(dwc->dev, "liuqin: gadget start, GCTL %#x DCTL %#x DSTS %#x ref_clk %ld GUSB2PHYCFG %#x GUSB3PIPECTL %#x\n",
 		dwc3_readl(dwc->regs, DWC3_GCTL),
 		dwc3_readl(dwc->regs, DWC3_DCTL),
 		dwc3_readl(dwc->regs, DWC3_DSTS),
-		dwc->ref_clk ? clk_get_rate(dwc->ref_clk) : -1L);
+		dwc->ref_clk ? clk_get_rate(dwc->ref_clk) : -1L,
+		dwc3_readl(dwc->regs, DWC3_GUSB2PHYCFG(0)),
+		dwc3_readl(dwc->regs, DWC3_GUSB3PIPECTL(0)));
 
 	/*
 	 * Use IMOD if enabled via dwc->imod_interval. Otherwise, if

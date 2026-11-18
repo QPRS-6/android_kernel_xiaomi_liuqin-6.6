@@ -340,8 +340,26 @@ int dwc3_core_soft_reset(struct dwc3 *dwc)
 	 *   echo 1 > /sys/module/dwc3/parameters/liuqin_soft_reset
 	 */
 	if (!liuqin_soft_reset) {
-		dev_err(dwc->dev, "liuqin: core soft reset skipped, DCTL %#x\n",
-			dwc3_readl(dwc->regs, DWC3_DCTL));
+		/*
+		 * Skipping the core reset also skips the PHY reset that comes with
+		 * it. A PHY held in reset never hands us its UTMI clock, so the
+		 * device command engine stays busy forever (DEPCMD reads back with
+		 * CMDACT set) and every endpoint command fails with -110. Do the
+		 * GUSB2PHYCFG.PHYSOFTRST toggle by hand instead.
+		 */
+		reg = dwc3_readl(dwc->regs, DWC3_GUSB2PHYCFG(0));
+		dev_err(dwc->dev, "liuqin: core soft reset skipped, DCTL %#x GUSB2PHYCFG %#x\n",
+			dwc3_readl(dwc->regs, DWC3_DCTL), reg);
+
+		dwc3_writel(dwc->regs, DWC3_GUSB2PHYCFG(0),
+			    reg | DWC3_GUSB2PHYCFG_PHYSOFTRST);
+		udelay(20);
+		dwc3_writel(dwc->regs, DWC3_GUSB2PHYCFG(0),
+			    reg & ~DWC3_GUSB2PHYCFG_PHYSOFTRST);
+		usleep_range(1000, 2000);
+
+		dev_err(dwc->dev, "liuqin: usb2 phy reset done, GUSB2PHYCFG %#x\n",
+			dwc3_readl(dwc->regs, DWC3_GUSB2PHYCFG(0)));
 		return 0;
 	}
 
