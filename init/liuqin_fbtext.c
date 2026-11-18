@@ -64,6 +64,7 @@ static struct liuqin_board_slot liuqin_board[] = {
 	{ "liuqin: state run" },	/* run/halt/devspd as single digits */
 	{ "liuqin: phy en" },		/* PHY enable/retention/powerdown digits */
 	{ "liuqin: sof seen" },		/* host is actually driving the bus */
+	{ "liuqin: repeater" },		/* eUSB2->USB level converter state */
 	{ "liuqin: dev event" },	/* host handshake: reset / connect / suspend */
 	{ "liuqin: setup" },		/* control requests, the enumeration handshake */
 	{ "liuqin: usb configured" },	/* host enumeration reached a configuration */

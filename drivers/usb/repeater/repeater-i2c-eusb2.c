@@ -178,6 +178,14 @@ static int eusb2_repeater_init(struct usb_repeater *ur, unsigned int flags)
 	const struct i2c_repeater_chip *chip = er->chip;
 	u8 reg_val;
 
+	/*
+	 * LIUQIN bring-up: the repeater converts eUSB2 to real USB levels, so if
+	 * the board specific tuning is never written the connector stays silent
+	 * and the host sees no device at all.
+	 */
+	dev_err(er->ur.dev, "liuqin: repeater init, override %d host %d\n",
+		er->param_override_seq_cnt, er->param_override_seq_cnt_host);
+
 	switch (chip->repeater_type) {
 	case TI_REPEATER:
 		eusb2_i2c_read_reg(er, REV_ID, &reg_val);
@@ -376,6 +384,10 @@ static int eusb2_repeater_i2c_probe(struct i2c_client *client)
 	ret = usb_add_repeater_dev(&er->ur);
 	if (ret)
 		dev_err(dev, "liuqin: usb_add_repeater_dev: %d\n", ret);
+	else
+		dev_err(dev, "liuqin: repeater probe ok, override %d host %d\n",
+			er->param_override_seq_cnt,
+			er->param_override_seq_cnt_host);
 
 	return ret;
 }
