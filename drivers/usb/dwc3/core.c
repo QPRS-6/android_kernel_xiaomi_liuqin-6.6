@@ -363,13 +363,24 @@ int dwc3_core_soft_reset(struct dwc3 *dwc)
 
 		/*
 		 * With the borrowed clocks the reset handshake may finally
-		 * complete. Try it once, and never leave CSftRst asserted: a core
-		 * stuck in soft reset ignores everything on the device side.
+		 * complete. The vendor kernel resets the whole core through
+		 * GCTL.CORESOFTRESET when switching port capabilities, which
+		 * initialises the device side as well; DCTL.CSftRst alone never
+		 * completes on this controller. Try the global reset and always
+		 * leave CSftRst clear, otherwise the device side ignores every
+		 * command.
 		 */
-		reg = dwc3_readl(dwc->regs, DWC3_DCTL);
-		dwc3_writel(dwc->regs, DWC3_DCTL,
-			    (reg | DWC3_DCTL_CSFTRST) & ~DWC3_DCTL_RUN_STOP);
-		msleep(60);
+		reg = dwc3_readl(dwc->regs, DWC3_GCTL);
+		dwc3_writel(dwc->regs, DWC3_GCTL, reg | DWC3_GCTL_CORESOFTRESET);
+		msleep(100);
+		reg = dwc3_readl(dwc->regs, DWC3_GCTL);
+		dwc3_writel(dwc->regs, DWC3_GCTL, reg & ~DWC3_GCTL_CORESOFTRESET);
+		msleep(20);
+
+		dev_err(dwc->dev, "liuqin: gctl reset -> GCTL %#x DCTL %#x\n",
+			dwc3_readl(dwc->regs, DWC3_GCTL),
+			dwc3_readl(dwc->regs, DWC3_DCTL));
+
 		reg = dwc3_readl(dwc->regs, DWC3_DCTL);
 		if (reg & DWC3_DCTL_CSFTRST) {
 			dev_err(dwc->dev, "liuqin: csfrst still stuck %#x, clearing\n", reg);
@@ -377,7 +388,7 @@ int dwc3_core_soft_reset(struct dwc3 *dwc)
 				    reg & ~DWC3_DCTL_CSFTRST);
 			udelay(20);
 		} else {
-			dev_err(dwc->dev, "liuqin: csfrst completed, DCTL %#x\n", reg);
+			dev_err(dwc->dev, "liuqin: csfrst clear, DCTL %#x\n", reg);
 		}
 
 		return 0;
