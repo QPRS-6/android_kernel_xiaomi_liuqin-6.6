@@ -60,35 +60,18 @@ struct liuqin_board_slot {
 };
 
 static struct liuqin_board_slot liuqin_board[] = {
-	{ "liuqin: build" },	/* which image is actually running */
-	{ "liuqin: dwc3" },	/* dwc3 probe progress (must precede msm-dwc3) */
-	{ "msm-dwc3" },		/* USB controller */
-	{ "^88e3000.hsphy:" },	/* USB2 PHY's own messages */
-	{ "^88e8000.ssphy:" },	/* USB3/DP PHY's own messages */
-	{ "liuqin: ffs" },	/* functionfs mount/ep0/bind, the adb gadget path */
+	{ "liuqin: build" },		/* which image is actually running */
+	{ "liuqin: ref_clk" },		/* clock feeding the device command engine */
+	{ "liuqin: gadget" },		/* udc bind/start result */
+	{ "liuqin: pullup" },		/* DCTL/DSTS after the D+ pullup attempt */
+	{ "liuqin: ep0out" },		/* endpoint command completion */
+	{ "liuqin: ffs" },		/* functionfs state, the adb gadget path */
+	{ "liuqin: dev event" },	/* host handshake: reset / connect / suspend */
+	{ "liuqin: setup" },		/* control requests, the enumeration handshake */
 	{ "liuqin: usb configured" },	/* host enumeration reached a configuration */
-	{ "liuqin: gdsc" },	/* gdsc regulator probe failures */
-	{ "usbmod repeater" },
-	{ "usbfail" },		/* any usb module that failed to load/init */
-	{ "liuqin: UDC" },	/* configfs bind retry outcome */
-	{ "liuqin: gadget" },	/* udc bind/start result, the last gate before adb */
-	{ "liuqin: pullup" },	/* DCTL/DSTS after the D+ pullup attempt */
-	{ "failed to enable ep" },	/* ep0 programming, the gate before enumeration */
-	{ "liuqin: ep0out" },	/* endpoint command timeouts */
-	{ "liuqin: gadget start" },	/* GCTL/DCTL/ref_clk when the gadget starts */
-	{ "wait for SETUP" },	/* ep0 armed but no SETUP from the host */
-	{ "liuqin: dwc3 glue" },	/* the glue's own runtime PM state */
-	{ "liuqin: core soft reset" },	/* whether the controller reset was attempted */
-	{ "liuqin: dev event" },	/* host handshake: reset / connect done / suspend */
-	{ "liuqin: setup" },	/* control requests, the enumeration handshake */
-	{ "liuqin: run_stop" },	/* whether the core was suspended when asked to connect */
-	{ "liuqin: clamping" },	/* speed cap that keeps the link on USB2 */
-	{ "liuqin: CSFTRST" },	/* whether the stuck soft reset bit could be cleared */
-	{ ".dwc3" },		/* udc/gadget bind failures (after the dwc3 slot) */
-	{ "ufshcd" },
-	{ "liuqin: voter" },	/* interconnect degradation */
-	{ "deferred probe" },
-	{ "probe of" },		/* last failing probe */
+	{ "liuqin: clamping" },		/* speed cap that keeps the link on USB2 */
+	{ "failed to enable ep" },	/* ep0 programming failure */
+	{ "liuqin: UDC" },		/* configfs bind retry outcome */
 };
 
 #define LIUQIN_BOARD_SLOTS	(sizeof(liuqin_board) / sizeof(liuqin_board[0]))

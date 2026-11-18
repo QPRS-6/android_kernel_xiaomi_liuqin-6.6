@@ -2996,14 +2996,11 @@ static int __dwc3_gadget_start(struct dwc3 *dwc)
 	u32			reg;
 
 	/*
-	 * LIUQIN bring-up: device commands time out with -110, which means the
-	 * core is not executing them. GCTL shows whether it is in device mode,
-	 * and the ref clock is what the core needs to run its command engine.
+	 * LIUQIN bring-up: device commands stay busy forever (-110) when the
+	 * core is missing its PHY/ref clocks. Keep the two values that decide
+	 * this on one short line so the status board can pin them.
 	 */
-	dev_err(dwc->dev, "liuqin: gadget start, GCTL %#x DCTL %#x DSTS %#x ref_clk %ld GUSB2PHYCFG %#x GUSB3PIPECTL %#x\n",
-		dwc3_readl(dwc->regs, DWC3_GCTL),
-		dwc3_readl(dwc->regs, DWC3_DCTL),
-		dwc3_readl(dwc->regs, DWC3_DSTS),
+	dev_err(dwc->dev, "liuqin: ref_clk %ld GUSB2PHYCFG %#x GUSB3PIPECTL %#x\n",
 		dwc->ref_clk ? clk_get_rate(dwc->ref_clk) : -1L,
 		dwc3_readl(dwc->regs, DWC3_GUSB2PHYCFG(0)),
 		dwc3_readl(dwc->regs, DWC3_GUSB3PIPECTL(0)));
