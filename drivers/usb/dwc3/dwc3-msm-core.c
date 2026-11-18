@@ -6381,7 +6381,40 @@ static int vbus_regulator_get(struct dwc3_msm *mdwc)
 	return 0;
 }
 
+/*
+ * LIUQIN bring-up: a host disables the port after a failed enumeration and
+ * only re-tries after a real detach. Our gadget comes up long after the boot,
+ * so a cable that stayed plugged all along is never re-detected. Do a clean
+ * detach/attach cycle a few times after probe so the host sees a fresh device.
+ */
+static struct delayed_work liuqin_replug_work;
+static struct dwc3_msm *liuqin_replug_mdwc;
+static int liuqin_replug_left = 3;
+
+static void liuqin_replug(struct work_struct *w)
+{
+	struct dwc3 *dwc;
+
+	if (!liuqin_replug_mdwc || !liuqin_replug_mdwc->dwc3)
+		return;
+
+	dwc = platform_get_drvdata(liuqin_replug_mdwc->dwc3);
+	if (!dwc || !dwc->gadget)
+		goto again;
+
+	dev_err(dwc->dev, "liuqin: replug cycle %d, detach\n", liuqin_replug_left);
+	usb_udc_vbus_handler(dwc->gadget, false);
+	msleep(400);
+	dev_err(dwc->dev, "liuqin: replug cycle %d, attach\n", liuqin_replug_left);
+	usb_udc_vbus_handler(dwc->gadget, true);
+
+again:
+	if (--liuqin_replug_left > 0)
+		schedule_delayed_work(&liuqin_replug_work, msecs_to_jiffies(12000));
+}
+
 static int dwc3_msm_probe(struct platform_device *pdev)
+
 {
 	struct device_node *node = pdev->dev.of_node, *dwc3_node;
 	struct device	*dev = &pdev->dev;
@@ -6665,6 +6698,11 @@ static int dwc3_msm_probe(struct platform_device *pdev)
 		dev_err(dev, "liuqin: role set device (%d), vbus_active %d\n",
 			ret, mdwc->vbus_active);
 	}
+
+	/* LIUQIN bring-up: give the host a fresh attach after the boot. */
+	liuqin_replug_mdwc = mdwc;
+	INIT_DELAYED_WORK(&liuqin_replug_work, liuqin_replug);
+	schedule_delayed_work(&liuqin_replug_work, msecs_to_jiffies(12000));
 
 	/* Add pm_qos with default mode intially */
 	if (mdwc->pm_qos_latency)
