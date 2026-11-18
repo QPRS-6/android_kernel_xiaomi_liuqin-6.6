@@ -61,25 +61,18 @@ struct liuqin_board_slot {
 
 static struct liuqin_board_slot liuqin_board[] = {
 	{ "liuqin: build" },		/* which image is actually running */
-	{ "liuqin: i2c adapter" },	/* did the i2c bus behind the repeater probe? */
 	{ "usbmod i2c-msm-geni" },	/* was this module even attempted? */
 	{ "usbfail i2c-msm-geni" },	/* why its load failed */
 	{ "liuqin: geni i2c" },		/* geni i2c driver probe result */
-	{ "liuqin: usbfail" },		/* module load failures by name */
-	{ "liuqin: usbmod" },		/* module load attempts by name */
-	{ "liuqin: phandle" },		/* is the repeater node in the live DT? */
-	{ "liuqin: eusb2 step 2" },	/* is the eusb2 repeater available? */
-	{ "liuqin: repeater probe" },	/* is the i2c repeater even probed? */
-	{ "liuqin: repeater supplies" },/* which ldo is missing */
+	{ "liuqin: repeater probe" },	/* is the i2c repeater probed? */
+	{ "liuqin: repeater supplies" },/* which ldo name is missing */
 	{ "liuqin: repeater" },		/* eUSB2->USB level converter state */
+	{ "liuqin: eusb2 step 2" },	/* is the eusb2 repeater available? */
 	{ "liuqin: dev event" },	/* host handshake: reset / connect / suspend */
 	{ "liuqin: setup" },		/* control requests, the enumeration handshake */
 	{ "liuqin: usb configured" },	/* host enumeration reached a configuration */
 	{ "liuqin: sof seen" },		/* host is actually driving the bus */
 	{ "liuqin: state run" },	/* run/halt/devspd as single digits */
-	{ "liuqin: phy en" },		/* PHY enable/retention/powerdown digits */
-	{ "liuqin: eusb2 init" },	/* usb2 PHY register snapshot */
-	{ "liuqin: ep0 armed" },	/* ep0 programmed and DEVTEN enabled */
 	{ "liuqin: ffs" },		/* functionfs state, the adb gadget path */
 	{ "liuqin: UDC" },		/* configfs bind retry outcome */
 };
