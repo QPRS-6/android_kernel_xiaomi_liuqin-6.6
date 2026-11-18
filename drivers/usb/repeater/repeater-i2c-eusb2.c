@@ -7,6 +7,8 @@
 #include <linux/err.h>
 #include <linux/i2c.h>
 #include <linux/gpio/consumer.h>
+#include <linux/gpio.h>
+#include <linux/of_gpio.h>
 #include <linux/module.h>
 #include <linux/kernel.h>
 #include <linux/pinctrl/consumer.h>
@@ -248,11 +250,18 @@ static int eusb2_repeater_powerdown(struct usb_repeater *ur)
 }
 
 static const struct regulator_bulk_data eusb2_repeater_supplies[NUM_SUPPLIES] = {
+	/*
+	 * LIUQIN bring-up: the vendor devicetree (and mainline) name these rails
+	 * vdd3 / vdd18, while this driver used to ask for vdd3v3 / vdd1v8. With
+	 * the old names the bulk get fails with -ENODEV and the repeater - which
+	 * converts eUSB2 to real USB levels - never probes, so the port stays
+	 * electrically silent.
+	 */
 	{
-		.supply = "vdd3v3",
+		.supply = "vdd3",
 		.init_load_uA = 3500,
 	}, {
-		.supply = "vdd1v8",
+		.supply = "vdd18",
 		.init_load_uA = 32000,
 	}
 };
@@ -316,16 +325,27 @@ static int eusb2_repeater_i2c_probe(struct i2c_client *client)
 	ret = devm_regulator_bulk_get_const(dev, NUM_SUPPLIES,
 			eusb2_repeater_supplies, &er->supplies);
 	if (ret < 0) {
-		/* vdd3v3 / vdd1v8 come from the PMIC; if those ldos are missing
-		 * the repeater defers forever and the USB port stays silent. */
-		dev_err(dev, "liuqin: repeater supplies %d (vdd3v3 %s vdd1v8 %s)\n",
-			ret,
-			IS_ERR_OR_NULL(er->supplies[0].consumer) ? "missing" : "ok",
-			IS_ERR_OR_NULL(er->supplies[1].consumer) ? "missing" : "ok");
+		dev_err(dev, "liuqin: repeater supplies %d\n", ret);
 		return ret;
 	}
 
 	er->reset_gpiod = devm_gpiod_get_optional(dev, "reset", GPIOD_OUT_HIGH);
+	if (!er->reset_gpiod && dev->of_node) {
+		/*
+		 * LIUQIN bring-up: the vendor devicetree uses the singular
+		 * "reset-gpio" property, which gpiod_get() never looks at. Without
+		 * the GPIO the repeater stays in reset and the connector carries
+		 * no USB signal at all.
+		 */
+		int gpio = of_get_named_gpio(dev->of_node, "reset-gpio", 0);
+
+		if (gpio >= 0 &&
+		    !devm_gpio_request_one(dev, gpio, GPIOF_OUT_INIT_HIGH,
+					   "eusb2-repeater-reset")) {
+			er->reset_gpiod = gpio_to_desc(gpio);
+			dev_err(dev, "liuqin: repeater reset via reset-gpio\n");
+		}
+	}
 	if (IS_ERR(er->reset_gpiod)) {
 		dev_err(dev, "liuqin: repeater reset gpio: %ld\n",
 			PTR_ERR(er->reset_gpiod));
