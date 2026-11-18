@@ -1027,6 +1027,20 @@ static int msm_eusb2_phy_probe(struct platform_device *pdev)
 			(rp && rp->parent) ?
 				(of_device_is_available(rp->parent) ? "ok" : "off")
 				: "-");
+
+		/* LIUQIN bring-up: an available node is useless if the i2c
+		 * adapter never probed, because then no child device is created
+		 * and the repeater driver is never called. */
+		if (rp && rp->parent) {
+			struct platform_device *pd =
+				of_find_device_by_node(rp->parent);
+
+			dev_err(dev, "liuqin: i2c adapter dev %s drv %s\n",
+				pd ? "ok" : "none",
+				(pd && pd->dev.driver) ? "ok" : "none");
+			if (pd)
+				platform_device_put(pd);
+		}
 		of_node_put(rp);
 
 		dev_err(dev, "liuqin: eusb2 step 2 (repeater err %ld)\n", err);
