@@ -129,6 +129,23 @@ static bool liuqin_is_noise(const char *line)
 	if (strstr(line, "x19:") || strstr(line, "x20:") ||
 	    strstr(line, " x29:") || strstr(line, " sp: "))
 		return true;
+	/* The real dump format is "x26: vvvv  x25: vvvv" and "sp : vvvv",
+	 * i.e. the register name is at the start of the stripped line. */
+	if (line[0] == 'x' && line[1] >= '0' && line[1] <= '9' &&
+	    strchr(line, ':'))
+		return true;
+	if (line[0] == 's' && line[1] == 'p' && line[2] == ' ')
+		return true;
+	if (line[0] == 'p' && line[1] == 'c' && line[2] == ' ')
+		return true;
+	/* stack frames of the panic dump carry no information for us */
+	if (strstr(line, "arch_local_irq") || strstr(line, "cpuidle_enter") ||
+	    strstr(line, "do_idle") || strstr(line, "cpu_startup_entry") ||
+	    strstr(line, "secondary_start_kernel") ||
+	    strstr(line, "secondary_switched") || strstr(line, "ret_from_fork") ||
+	    strstr(line, "worker_thread") || strstr(line, "kthread+") ||
+	    strstr(line, "process_scheduled_works"))
+		return true;
 	/*
 	 * The panic dump itself: "Hardware name:", the "Call trace:" header and
 	 * the "VendorHooks: CPUn: stopping" lines are dozens of rows of
