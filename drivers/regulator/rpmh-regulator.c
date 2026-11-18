@@ -2130,7 +2130,15 @@ static int rpmh_regulator_probe(struct platform_device *pdev)
 
 	if (!aggr_vreg->addr) {
 		aggr_vreg_err(aggr_vreg, "could not find RPMh address for resource\n");
-		return -ENODEV;
+		/*
+		 * LIUQIN bring-up: this used to be a hard -ENODEV. When the
+		 * regulator driver probes before the command DB is ready the
+		 * lookup returns 0 and the device would stay unbound for ever,
+		 * which in turn kept every consumer (geni i2c, the eUSB2
+		 * repeater, display supplies) deferred. Defer instead so the
+		 * core retries once cmd-db has initialised.
+		 */
+		return -EPROBE_DEFER;
 	}
 
 	sid = cmd_db_read_slave_id(aggr_vreg->resource_name);
