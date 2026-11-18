@@ -6396,6 +6396,8 @@ static int dwc3_msm_probe(struct platform_device *pdev)
 		goto err;
 	}
 
+	dev_err(mdwc->dev, "liuqin: dwc3 step 1 (clocks ok)\n");
+
 	mdwc->id_state = DWC3_ID_FLOAT;
 	set_bit(ID, &mdwc->inputs);
 
@@ -6409,6 +6411,8 @@ static int dwc3_msm_probe(struct platform_device *pdev)
 	ret = dwc3_msm_register_interrupts(pdev);
 	if (ret)
 		goto err;
+
+	dev_err(mdwc->dev, "liuqin: dwc3 step 2 (irqs ok)\n");
 
 	res = platform_get_resource_byname(pdev, IORESOURCE_MEM, "core_base");
 	if (!res) {
@@ -6425,6 +6429,8 @@ static int dwc3_msm_probe(struct platform_device *pdev)
 		ret = -ENODEV;
 		goto err;
 	}
+
+	dev_err(mdwc->dev, "liuqin: dwc3 step 3 (core_base ok)\n");
 
 	res = platform_get_resource_byname(pdev, IORESOURCE_MEM, "tcsr_dyn_en_dis");
 	if (res) {
@@ -6485,6 +6491,8 @@ static int dwc3_msm_probe(struct platform_device *pdev)
 		}
 	}
 
+	dev_err(mdwc->dev, "liuqin: dwc3 step 4 (interrupt register ok)\n");
+
 	ret = dwc3_msm_parse_params(mdwc, node);
 	if (ret < 0)
 		goto err;
@@ -6508,6 +6516,8 @@ static int dwc3_msm_probe(struct platform_device *pdev)
 		goto err;
 	}
 
+	dev_err(mdwc->dev, "liuqin: dwc3 step 5 (params ok)\n");
+
 	ret = dwc3_msm_parse_core_params(mdwc, dwc3_node);
 	of_node_put(dwc3_node);
 	if (ret < 0)
@@ -6524,12 +6534,16 @@ static int dwc3_msm_probe(struct platform_device *pdev)
 	pm_runtime_use_autosuspend(mdwc->dev);
 	device_init_wakeup(mdwc->dev, 1);
 
+	dev_err(mdwc->dev, "liuqin: dwc3 step 6 (core params ok)\n");
+
 	ret = vbus_regulator_get(mdwc);
 	if (ret < 0)
 		goto err;
 
 	if (of_property_read_bool(node, "qcom,disable-dev-mode-pm"))
 		pm_runtime_get_noresume(mdwc->dev);
+
+	dev_err(mdwc->dev, "liuqin: dwc3 step 7 (vbus ok)\n");
 
 	mutex_init(&mdwc->suspend_resume_mutex);
 	mutex_init(&mdwc->role_switch_mutex);
@@ -6552,9 +6566,13 @@ static int dwc3_msm_probe(struct platform_device *pdev)
 		}
 	}
 
+	dev_err(mdwc->dev, "liuqin: dwc3 step 8 (role switch ok)\n");
+
 	ret = dwc3_msm_check_extcon_prop(pdev);
 	if (ret)
 		goto put_dwc3;
+
+	dev_err(mdwc->dev, "liuqin: dwc3 step 9 (extcon ok)\n");
 
 
 	/* Add pm_qos with default mode intially */
@@ -6567,11 +6585,13 @@ static int dwc3_msm_probe(struct platform_device *pdev)
 	return 0;
 
 put_dwc3:
+	dev_err(dev, "liuqin: dwc3 probe failed: %d\n", ret);
 	usb_role_switch_unregister(mdwc->role_switch);
 	for (i = 0; i < ARRAY_SIZE(mdwc->icc_paths); i++)
 		icc_put(mdwc->icc_paths[i]);
 
 err:
+	dev_err(dev, "liuqin: dwc3 probe failed: %d\n", ret);
 	destroy_workqueue(mdwc->sm_usb_wq);
 	destroy_workqueue(mdwc->dwc3_wq);
 	usb_put_redriver(mdwc->redriver);
