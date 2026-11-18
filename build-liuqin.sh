@@ -158,6 +158,9 @@ all)
 	prepare_toolchain
 	check_tools
 	do_config
+	# Drop the previous artifact first: an interrupted build must never leave a
+	# stale dist/Image that pack-liuqin.sh would silently package again.
+	rm -f "${DIST_DIR}/Image"
 	build_image
 	build_dtbs
 	collect

@@ -60,6 +60,7 @@ struct liuqin_board_slot {
 };
 
 static struct liuqin_board_slot liuqin_board[] = {
+	{ "liuqin: build" },	/* which image is actually running */
 	{ "liuqin: dwc3" },	/* dwc3 probe progress (must precede msm-dwc3) */
 	{ "msm-dwc3" },		/* USB controller */
 	{ "^88e3000.hsphy:" },	/* USB2 PHY's own messages */
@@ -528,6 +529,17 @@ static void liuqin_periodic_dump(struct work_struct *work)
 
 static int __init liuqin_fbtext_init(void)
 {
+	/*
+	 * Make the running image identifiable from a single photo. Without this
+	 * there is no way to tell a freshly flashed kernel from the previous one.
+	 * __DATE__/__TIME__ are exactly what we want here, even though they make
+	 * the build non-reproducible (which is why -Wdate-time exists).
+	 */
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wdate-time"
+	pr_err("liuqin: build " __DATE__ " " __TIME__ "\n");
+#pragma GCC diagnostic pop
+
 	liuqin_dumper.dump = liuqin_kmsg_dump;
 	liuqin_dumper.max_reason = KMSG_DUMP_OOPS;
 
