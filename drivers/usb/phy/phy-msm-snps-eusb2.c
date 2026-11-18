@@ -823,6 +823,11 @@ static int msm_eusb2_phy_init(struct usb_phy *uphy)
 	dev_err(phy->phy.dev, "liuqin: eusb2 init done, PHYCTRL %#x CFG0 %#x\n",
 		readl_relaxed(phy->base + USB_PHY_HS_PHY_CTRL_COMMON0),
 		readl_relaxed(phy->base + USB_PHY_CFG0));
+	/* LIUQIN bring-up: single digits survive a photo of the panel. */
+	dev_err(phy->phy.dev, "liuqin: phy en %d reten %d siddq %d\n",
+		!!(readl_relaxed(phy->base + USB_PHY_HS_PHY_CTRL_COMMON0) & PHY_ENABLE),
+		!!(readl_relaxed(phy->base + USB_PHY_HS_PHY_CTRL_COMMON0) & RETENABLEN),
+		!!(readl_relaxed(phy->base + USB_PHY_HS_PHY_CTRL_COMMON0) & SIDDQ));
 	return 0;
 }
 

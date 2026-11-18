@@ -61,27 +61,19 @@ struct liuqin_board_slot {
 
 static struct liuqin_board_slot liuqin_board[] = {
 	{ "liuqin: build" },		/* which image is actually running */
-	{ "liuqin: ref_clk" },		/* clock feeding the device command engine */
-	{ "liuqin: gctl reset" },	/* global core reset, the one that worked */
-	{ "liuqin: gadget" },		/* udc bind/start result */
-	{ "liuqin: pullup enter" },	/* pullup call inputs */
-	{ "liuqin: pullup done" },	/* DCTL/DSTS after the pullup */
-	{ "liuqin: run_stop" },		/* what run_stop wrote and read back */
-	{ "liuqin: unbind" },		/* gadget driver teardown, the one that kills pullup */
-	{ "liuqin: connect control" },	/* who asks for connect/disconnect and why */
-	{ "liuqin: core rpm" },		/* runtime pm pin that keeps the pullup alive */
-	{ "liuqin: ep0 armed" },	/* ep0 programmed and DEVTEN enabled */
-	{ "liuqin: replug" },		/* forced detach/attach to wake a latched host */
-	{ "liuqin: eusb2 init" },	/* usb2 PHY really enabled? */
-	{ "liuqin: metastability" },	/* USB2 speed actually programmed */
-	{ "liuqin: DCFG now" },		/* the speed the core ended up with */
-	{ "liuqin: ep0out" },		/* endpoint command completion */
-	{ "liuqin: ffs" },		/* functionfs state, the adb gadget path */
+	{ "liuqin: state run" },	/* run/halt/devspd as single digits */
+	{ "liuqin: phy en" },		/* PHY enable/retention/powerdown digits */
+	{ "liuqin: sof seen" },		/* host is actually driving the bus */
 	{ "liuqin: dev event" },	/* host handshake: reset / connect / suspend */
 	{ "liuqin: setup" },		/* control requests, the enumeration handshake */
 	{ "liuqin: usb configured" },	/* host enumeration reached a configuration */
-	{ "liuqin: clamping" },		/* speed cap that keeps the link on USB2 */
-	{ "failed to enable ep" },	/* ep0 programming failure */
+	{ "liuqin: eusb2 init" },	/* usb2 PHY register snapshot */
+	{ "liuqin: metastability" },	/* USB2 speed actually programmed */
+	{ "liuqin: replug" },		/* forced detach/attach to wake a latched host */
+	{ "liuqin: ep0 armed" },	/* ep0 programmed and DEVTEN enabled */
+	{ "liuqin: pullup done" },	/* DCTL/DSTS after the pullup */
+	{ "liuqin: ref_clk" },		/* clock feeding the device command engine */
+	{ "liuqin: ffs" },		/* functionfs state, the adb gadget path */
 	{ "liuqin: UDC" },		/* configfs bind retry outcome */
 };
 

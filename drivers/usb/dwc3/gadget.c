@@ -2736,6 +2736,11 @@ static int dwc3_gadget_run_stop(struct dwc3 *dwc, int is_on)
 	dev_err(dwc->dev, "liuqin: DCFG now %#x (devspd %u)\n",
 		dwc3_readl(dwc->regs, DWC3_DCFG),
 		dwc3_readl(dwc->regs, DWC3_DCFG) & DWC3_DCFG_SPEED_MASK);
+	/* LIUQIN bring-up: single digits survive a photo of the panel. */
+	dev_err(dwc->dev, "liuqin: state run %d halt %d devspd %d\n",
+		!!(dwc3_readl(dwc->regs, DWC3_DCTL) & DWC3_DCTL_RUN_STOP),
+		!!(dwc3_readl(dwc->regs, DWC3_DSTS) & DWC3_DSTS_DEVCTRLHLT),
+		dwc3_readl(dwc->regs, DWC3_DCFG) & DWC3_DCFG_SPEED_MASK);
 
 	do {
 		usleep_range(1000, 2000);
@@ -4571,6 +4576,17 @@ static void dwc3_gadget_interrupt(struct dwc3 *dwc,
 	if (event->type != DWC3_DEVICE_EVENT_SOF)
 		dev_err(dwc->dev, "liuqin: dev event %d info %#x\n",
 			event->type, event->event_info);
+	else {
+		/*
+		 * LIUQIN bring-up: SOF packets only exist while the host is
+		 * actively driving the bus. Seeing them proves the electrical
+		 * link is alive even when no control request arrives.
+		 */
+		static int sof;
+
+		if ((++sof % 100) == 0)
+			dev_err(dwc->dev, "liuqin: sof seen %d\n", sof);
+	}
 
 	switch (event->type) {
 	case DWC3_DEVICE_EVENT_DISCONNECT:
