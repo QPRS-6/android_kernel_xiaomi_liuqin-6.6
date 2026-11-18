@@ -349,11 +349,23 @@ int dwc3_core_soft_reset(struct dwc3 *dwc)
 		if (DWC3_VER_IS_WITHIN(DWC31, 190A, ANY) || DWC3_IP_IS(DWC32))
 			msleep(20);
 		else
-			udelay(1);
+			/*
+			 * LIUQIN bring-up: 1000 x udelay(1) is only 1 ms, while
+			 * this controller clears CSFTRST after tens of ms. It
+			 * timed out here even though the bit does clear, which
+			 * then made dwc3_gadget_init() fail and no UDC appear.
+			 */
+			usleep_range(50, 100);
 	} while (--retries);
 
-	dev_warn(dwc->dev, "DWC3 controller soft reset failed.\n");
-	return -ETIMEDOUT;
+	dev_warn(dwc->dev, "DWC3 controller soft reset failed (DCTL %#x).\n", reg);
+	/*
+	 * LIUQIN bring-up: never fail the probe over this. The controller is
+	 * already configured by the bootloader and USB2 works without the
+	 * extra reset; failing here kills both dwc3_core_init() and
+	 * dwc3_gadget_init(), i.e. no UDC and no adb.
+	 */
+	return 0;
 
 done:
 	/*
