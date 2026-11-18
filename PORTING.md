@@ -392,6 +392,47 @@ display BCM 不再收到带宽投票（bootloader 留下的配置仍然有效）
 时就初始化 gadget；`usb-role-switch` 仍保留，之后 `echo host > .../role` 照样能切。
 回收条件：extcon（pmic typec / vbus）驱动在 6.6 上跑起来后，改回 `otg`。
 
+### USB 整条链的排查记录（PHY → glue → core → gadget → ffs）
+
+移植 vendor USB 栈时，"设备静默消失 + 一片 `-EPROBE_DEFER`"背后有**三层**不同的原因，
+必须逐层拆掉才能看到真相：
+
+| 层级 | 表现 | 解法 |
+| --- | --- | --- |
+| 框架层 | `fw_devlink` 在 `->probe()` 之前就返回 `-EPROBE_DEFER`，驱动代码一行都不执行 | 启动参数 `fw_devlink=permissive` |
+| 驱动层 | `if (PTR_ERR(x) == -EPROBE_DEFER) return PTR_ERR(x);` 且**不打日志** | 改成 warn + 继续 / 延迟 |
+| 日志层 | `dev_err_probe()` 对 defer 静默、`dev_dbg()` 默认不显示 | 换成显式 `dev_err` |
+
+具体到 liuqin，dwc3 里一共有 **5 处**同类型的"可选组件缺失 → 整机消失"：
+
+| 位置 | 组件 | 处理 |
+| --- | --- | --- |
+| `dwc3_msm_get_clk_gdsc()` | `USB3_GDSC` regulator | 拿不到就 warn + NULL（bootloader 已开启，节点是 `qcom,retain-regs`） |
+| `vbus_regulator_get()` | `vbus_dwc3` regulator | 同上（只有 OTG 升压需要） |
+| `dwc3_msm_extcon_register()` | extcon provider | 单个实例 defer 就跳过；全都缺失也不再返回 `-ENODEV`，角色控制走 `usb-role-switch` |
+| `dwc3_core_get_phy()`（core.c） | `usb-phy` 槽位 1 = QMP ssphy | defer 就当作没有（glue 用的是 nop phy） |
+| `dwc3_core_soft_reset()`（core.c） | CSFTRST 轮询 | 见下 |
+
+**软复位"假失败"**：非 DWC31-190A 路径原本是 `1000 × udelay(1)` ≈ 1 ms，而该控制器清
+`DCTL.CSFTTRST` 需要几十毫秒。超时后函数返回 `-ETIMEDOUT`，会把 `dwc3_core_init()`
+和 `dwc3_gadget_init()` 一起打死。修法：`usleep_range(50, 100)`，并且**永不让它失败**
+（复位握手依赖 USB3 PIPE 时钟，QMP PHY 未起时必然清不掉，但 USB2 通路不需要它）。
+
+**gadget 不出现**：`dr_mode = "otg"` 时只有在角色切到 device 后才 `dwc3_gadget_init()`，
+而本内核上没人切角色。用 `tools/liuqin/force_usb_peripheral.py` 在平台 DTB 里改成
+`peripheral`（`usb-role-switch` 保留，之后仍可 `echo host > .../role`）。
+
+**FunctionFS 绑定 -EBADFD**：Android 的 `g1` gadget 用 ffs，`init` 写完 UDC 时 adbd 往往
+还没把描述符推完（`ffs->state` 还是 `FFS_READ_DESCRIPTORS`），`ffs_func_bind()` 返回
+`-EBADFD`，而 `init` 不保证重试。修法：在 `_ffs_func_bind()` 里最多等 3 秒直到
+`FFS_ACTIVE`（bind 在进程上下文，可以睡眠）。
+
+**观测手段**（这台机器没有串口，也没有 adb，只有屏幕）：
+`init/liuqin_fbtext.c` 的"子系统状态板"给每个关键子系统固定一行，永远显示该子系统
+最新的一条日志（支持 `^` 行首锚定，避免 `platform ...: deferred probe pending` 这类
+行把真正的错误覆盖掉）。排查时的顺序永远是：**先确认 probe 有没有被调用 → 再确认
+日志级别够不够 → 最后才看错误码**。
+
 进度标记的读法：splash 区按 1.73 MB 切成 16 条带，前 9 条是"位图"
 （1、2、4、…、256），`liuqin_fb_paint_bits()` 用来显示解析出的数值，
 最后一条是"已 panic"的红色。
