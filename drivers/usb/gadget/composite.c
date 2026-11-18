@@ -1796,6 +1796,13 @@ composite_setup(struct usb_gadget *gadget, const struct usb_ctrlrequest *ctrl)
 
 	android_set_connected(&cdev->android_opts);
 
+	/*
+	 * LIUQIN bring-up: show the enumeration handshake. Getting here at all
+	 * means the host saw our pullup and started talking to us.
+	 */
+	pr_err("liuqin: setup %02x.%02x v%04x i%04x l%04x\n",
+	       ctrl->bRequestType, ctrl->bRequest, w_value, w_index, w_length);
+
 	if (w_length > USB_COMP_EP0_BUFSIZ) {
 		if (ctrl->bRequestType & USB_DIR_IN) {
 			/* Cast away the const, we are going to overwrite on purpose. */
