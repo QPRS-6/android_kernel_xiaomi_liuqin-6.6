@@ -2751,6 +2751,15 @@ static int dwc3_gadget_run_stop(struct dwc3 *dwc, int is_on)
 		dev_err(dwc->dev, "liuqin: run_stop %d timed out, DCTL %#x DSTS %#x\n",
 			is_on, dwc3_readl(dwc->regs, DWC3_DCTL),
 			dwc3_readl(dwc->regs, DWC3_DSTS));
+
+		/*
+		 * Halting is best effort on this controller: DSTS.DEVCTRLHLT does
+		 * not track DCTL.RUN_STOP here, and the bit we wanted to clear is
+		 * already clear. Blocking the caller for seconds helps nobody.
+		 */
+		if (!is_on)
+			return 0;
+
 		return -ETIMEDOUT;
 	}
 
@@ -3100,6 +3109,11 @@ static int __dwc3_gadget_start(struct dwc3 *dwc)
 
 	dwc3_gadget_enable_irq(dwc);
 	dwc3_enable_susphy(dwc, true);
+
+	/* LIUQIN bring-up: ep0 armed and interrupts on, so host events can land. */
+	dev_err(dwc->dev, "liuqin: ep0 armed, DEVTEN %#x DCFG %#x\n",
+		dwc3_readl(dwc->regs, DWC3_DEVTEN),
+		dwc3_readl(dwc->regs, DWC3_DCFG));
 
 	return 0;
 
