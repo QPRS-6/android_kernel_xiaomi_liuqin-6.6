@@ -360,6 +360,26 @@ int dwc3_core_soft_reset(struct dwc3 *dwc)
 
 		dev_err(dwc->dev, "liuqin: usb2 phy reset done, GUSB2PHYCFG %#x\n",
 			dwc3_readl(dwc->regs, DWC3_GUSB2PHYCFG(0)));
+
+		/*
+		 * With the borrowed clocks the reset handshake may finally
+		 * complete. Try it once, and never leave CSftRst asserted: a core
+		 * stuck in soft reset ignores everything on the device side.
+		 */
+		reg = dwc3_readl(dwc->regs, DWC3_DCTL);
+		dwc3_writel(dwc->regs, DWC3_DCTL,
+			    (reg | DWC3_DCTL_CSFTRST) & ~DWC3_DCTL_RUN_STOP);
+		msleep(60);
+		reg = dwc3_readl(dwc->regs, DWC3_DCTL);
+		if (reg & DWC3_DCTL_CSFTRST) {
+			dev_err(dwc->dev, "liuqin: csfrst still stuck %#x, clearing\n", reg);
+			dwc3_writel(dwc->regs, DWC3_DCTL,
+				    reg & ~DWC3_DCTL_CSFTRST);
+			udelay(20);
+		} else {
+			dev_err(dwc->dev, "liuqin: csfrst completed, DCTL %#x\n", reg);
+		}
+
 		return 0;
 	}
 
@@ -2041,6 +2061,32 @@ static int dwc3_get_clocks(struct dwc3 *dwc)
 			return dev_err_probe(dev, PTR_ERR(dwc->susp_clk),
 					"could not get suspend clock\n");
 		}
+	}
+
+	/*
+	 * LIUQIN bring-up: the vendor devicetree has no clocks on the dwc3 node
+	 * because the glue owns all of them. The core still needs a reference
+	 * clock and the 32 kHz suspend clock: CSftRst only completes once "all
+	 * clocks are synchronised", and until it completes the device side is
+	 * never initialised - every endpoint command stays busy forever (-110).
+	 * Borrow the glue's clocks; clk enables are refcounted.
+	 */
+	if (dev->parent) {
+		if (dwc->ref_clk == NULL) {
+			dwc->ref_clk = devm_clk_get_optional(dev->parent, "core_clk");
+			if (IS_ERR(dwc->ref_clk))
+				dwc->ref_clk = NULL;
+		}
+
+		if (dwc->susp_clk == NULL) {
+			dwc->susp_clk = devm_clk_get_optional(dev->parent, "sleep_clk");
+			if (IS_ERR(dwc->susp_clk))
+				dwc->susp_clk = NULL;
+		}
+
+		dev_err(dev, "liuqin: borrowed clocks, ref %s susp %s\n",
+			dwc->ref_clk ? "yes" : "no",
+			dwc->susp_clk ? "yes" : "no");
 	}
 
 	return 0;
