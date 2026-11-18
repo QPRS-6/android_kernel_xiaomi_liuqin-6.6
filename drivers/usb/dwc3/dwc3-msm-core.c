@@ -4998,8 +4998,20 @@ static int dwc3_msm_extcon_register(struct dwc3_msm *mdwc)
 
 	for (idx = 0; idx < extcon_cnt; idx++) {
 		edev = extcon_get_edev_by_phandle(mdwc->dev, idx);
-		if (IS_ERR(edev) && PTR_ERR(edev) != -ENODEV)
+		if (IS_ERR(edev) && PTR_ERR(edev) != -ENODEV) {
+			/*
+			 * LIUQIN bring-up: an unready extcon provider used to
+			 * abort the whole dwc3 probe (-EPROBE_DEFER, silently).
+			 * Charger/OTG detection is a nice-to-have, the gadget and
+			 * adb path is not, so skip this one and carry on.
+			 */
+			if (PTR_ERR(edev) == -EPROBE_DEFER) {
+				dev_warn(mdwc->dev, "liuqin: extcon %d not ready, continuing without\n",
+					 idx);
+				continue;
+			}
 			return PTR_ERR(edev);
+		}
 
 		if (IS_ERR_OR_NULL(edev))
 			continue;
