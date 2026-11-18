@@ -1393,6 +1393,15 @@ int begin_new_exec(struct linux_binprm * bprm)
 	perf_event_exec();
 	__set_task_comm(me, kbasename(bprm->filename), true);
 
+	/*
+	 * LIUQIN bring-up: Android's gadget uses FunctionFS and fails to bind
+	 * with -EBADFD unless the daemon has opened its instance first, so
+	 * following adbd's lifecycle is the only way to tell from the kernel
+	 * side whether it is even running.
+	 */
+	if (!strncmp(me->comm, "adbd", 4))
+		pr_err("liuqin: adbd started (%s)\n", bprm->filename);
+
 	/* An exec changes our domain. We are no longer part of the thread
 	   group */
 	WRITE_ONCE(me->self_exec_id, me->self_exec_id + 1);

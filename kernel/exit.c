@@ -850,6 +850,11 @@ void __noreturn do_exit(long code)
 	acct_update_integrals(tsk);
 	group_dead = atomic_dec_and_test(&tsk->signal->live);
 	if (group_dead) {
+		/* LIUQIN bring-up: adbd dying is why the FunctionFS gadget never
+		 * binds (-EBADFD) and adb never appears. */
+		if (!strncmp(tsk->comm, "adbd", 4))
+			pr_err("liuqin: adbd exited, code %d\n", (int)code);
+
 		/*
 		 * If the last thread of global init has exited, panic
 		 * immediately to get a useable coredump.
