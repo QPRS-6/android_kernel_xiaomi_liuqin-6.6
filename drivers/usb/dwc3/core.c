@@ -2254,6 +2254,18 @@ static int dwc3_probe(struct platform_device *pdev)
 
 	pm_runtime_put(dev);
 
+	/*
+	 * LIUQIN bring-up: the autosuspend above would later call
+	 * dwc3_gadget_suspend() -> dwc3_gadget_soft_disconnect(), which clears
+	 * DCTL.RUN_STOP and drops the D+ pullup. Nothing on this port reports
+	 * vbus or a role change, so the gadget would never come back and the
+	 * host would never enumerate. Hold a reference so rpm_suspend() always
+	 * fails with -EAGAIN and the controller stays awake.
+	 */
+	pm_runtime_get_noresume(dev);
+	dev_err(dev, "liuqin: core rpm pinned, usage %d\n",
+		atomic_read(&dev->power.usage_count));
+
 	dma_set_max_seg_size(dev, UINT_MAX);
 
 	return 0;

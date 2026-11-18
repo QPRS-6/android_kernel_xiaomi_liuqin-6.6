@@ -69,6 +69,7 @@ static struct liuqin_board_slot liuqin_board[] = {
 	{ "liuqin: run_stop" },		/* what run_stop wrote and read back */
 	{ "liuqin: unbind" },		/* gadget driver teardown, the one that kills pullup */
 	{ "liuqin: connect control" },	/* who asks for connect/disconnect and why */
+	{ "liuqin: core rpm" },		/* runtime pm pin that keeps the pullup alive */
 	{ "liuqin: ep0out" },		/* endpoint command completion */
 	{ "liuqin: ffs" },		/* functionfs state, the adb gadget path */
 	{ "liuqin: dev event" },	/* host handshake: reset / connect / suspend */
