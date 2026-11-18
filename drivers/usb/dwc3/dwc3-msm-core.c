@@ -6652,6 +6652,20 @@ static int dwc3_msm_probe(struct platform_device *pdev)
 	ret = pm_runtime_get_sync(dev);
 	dev_err(dev, "liuqin: dwc3 glue pinned active (%d)\n", ret);
 
+	/*
+	 * LIUQIN bring-up: nothing on this port reports vbus, so the state
+	 * machine believes the cable is unplugged. It then runs its "Force
+	 * Pulldown" path and calls usb_gadget_disconnect() right after the
+	 * gadget came up, which clears DCTL.RUN_STOP - the pullup exists for a
+	 * few milliseconds and adb never enumerates. Tell the glue we are a
+	 * connected device; this sets vbus_active and kicks the state machine.
+	 */
+	if (mdwc->role_switch) {
+		ret = usb_role_switch_set_role(mdwc->role_switch, USB_ROLE_DEVICE);
+		dev_err(dev, "liuqin: role set device (%d), vbus_active %d\n",
+			ret, mdwc->vbus_active);
+	}
+
 	/* Add pm_qos with default mode intially */
 	if (mdwc->pm_qos_latency)
 		cpu_latency_qos_add_request(&mdwc->pm_qos_req_dma,
