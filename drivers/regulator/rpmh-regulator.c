@@ -2123,6 +2123,10 @@ static int rpmh_regulator_probe(struct platform_device *pdev)
 	 * defers forever. Show the name and the address. */
 	pr_err("liuqin: rpmh reg %s addr %#x\n", aggr_vreg->resource_name,
 	       aggr_vreg->addr);
+	/* Cross-check the command DB itself: if these known ids resolve, the DB
+	 * works and only this resource name is missing (DT/PMIC mismatch). */
+	pr_err("liuqin: cmd db probe ldob2 %#x ldoa1 %#x\n",
+	       cmd_db_read_addr("ldob2"), cmd_db_read_addr("ldoa1"));
 
 	if (!aggr_vreg->addr) {
 		aggr_vreg_err(aggr_vreg, "could not find RPMh address for resource\n");
