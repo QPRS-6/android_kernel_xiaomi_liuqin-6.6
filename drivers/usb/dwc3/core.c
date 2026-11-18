@@ -304,6 +304,11 @@ u32 dwc3_core_fifo_space(struct dwc3_ep *dep, u8 type)
 	return DWC3_GDBGFIFOSPACE_SPACE_AVAILABLE(reg);
 }
 
+/* LIUQIN bring-up: see the comment inside dwc3_core_soft_reset(). */
+static bool liuqin_soft_reset;
+module_param_named(liuqin_soft_reset, liuqin_soft_reset, bool, 0644);
+MODULE_PARM_DESC(liuqin_soft_reset, "issue the DWC3 core soft reset (off by default)");
+
 /**
  * dwc3_core_soft_reset - Issues core soft reset and PHY reset
  * @dwc: pointer to our context structure
@@ -320,6 +325,25 @@ int dwc3_core_soft_reset(struct dwc3 *dwc)
 	 */
 	if (dwc->current_dr_role == DWC3_GCTL_PRTCAP_HOST)
 		return 0;
+
+	/*
+	 * LIUQIN bring-up: this controller never completes the DCTL.CSftRst
+	 * handshake. The bit reads back as set even after an explicit clear,
+	 * because the reset depends on the USB3 PIPE clock and the QMP
+	 * superspeed PHY is only a stub here. A core left in "soft reset in
+	 * progress" holds the USB2 PHY in reset, so the gadget never sees the
+	 * SE0 the host uses to reset us: the host gives up enumeration, the bus
+	 * goes idle and we only log a suspend event.
+	 *
+	 * Leaving the core as the bootloader initialised it works better. Flip
+	 * this at runtime to compare:
+	 *   echo 1 > /sys/module/dwc3/parameters/liuqin_soft_reset
+	 */
+	if (!liuqin_soft_reset) {
+		dev_err(dwc->dev, "liuqin: core soft reset skipped, DCTL %#x\n",
+			dwc3_readl(dwc->regs, DWC3_DCTL));
+		return 0;
+	}
 
 	reg = dwc3_readl(dwc->regs, DWC3_DCTL);
 	/* LIUQIN bring-up: distinguish "write never landed" (clock/reset domain
