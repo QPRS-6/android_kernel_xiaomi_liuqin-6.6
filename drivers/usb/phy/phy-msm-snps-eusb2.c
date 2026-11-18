@@ -1015,15 +1015,22 @@ static int msm_eusb2_phy_probe(struct platform_device *pdev)
 
 	ur = devm_usb_get_repeater_by_phandle(dev, "usb-repeater", 0);
 	if (IS_ERR(ur)) {
+		long err = PTR_ERR(ur);
+
+		dev_err(dev, "liuqin: eusb2 step 2 (repeater err %ld)\n", err);
+
 		/*
-		 * LIUQIN bring-up: the eUSB2 repeater hangs off i2c
-		 * (nxp,eusb2-repeater at 0x4f) and will not be available unless
-		 * that bus and its LDOs came up. It is a redriver, so carry on
-		 * without it instead of deferring the whole USB stack; the
-		 * usb_repeater_* helpers are all NULL safe.
+		 * LIUQIN bring-up: the eUSB2 repeater converts the PHY's
+		 * low-voltage eUSB2 signalling into real USB levels. Without it
+		 * the connector stays silent: the controller reports a perfect
+		 * high-speed device while the host sees no SOF and no traffic at
+		 * all. Defer instead of continuing, so the i2c repeater can come
+		 * up first; only a genuinely missing node is tolerated.
 		 */
-		dev_warn(dev, "liuqin: no eusb2 repeater (%ld), continuing without\n",
-			 PTR_ERR(ur));
+		if (err == -EPROBE_DEFER)
+			return -EPROBE_DEFER;
+
+		dev_warn(dev, "liuqin: no eusb2 repeater, USB will not reach the connector\n");
 		ur = NULL;
 	}
 
