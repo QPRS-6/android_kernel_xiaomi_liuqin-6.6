@@ -1042,6 +1042,8 @@ static int msm_eusb2_phy_probe(struct platform_device *pdev)
 				(pd && pd->dev.bus) ? pd->dev.bus->name : "none",
 				(pd && pd->dev.driver) ? pd->dev.driver->name : "none");
 			dev_err(dev, "liuqin: i2c adapter compat %s\n", compat);
+			dev_err(dev, "liuqin: i2c adapter link %d\n",
+				pd ? (int)pd->dev.links.status : -1);
 			if (pd)
 				platform_device_put(pd);
 		}
