@@ -6635,6 +6635,16 @@ static int dwc3_msm_probe(struct platform_device *pdev)
 		dev_err(dev, "liuqin: dwc3 core pinned active (%d)\n", ret);
 	}
 
+	/*
+	 * LIUQIN bring-up: the glue state machine also suspends *itself* after a
+	 * disconnect ("Not in LPM after disconnect, forcing suspend..."), which
+	 * kills the clocks and the USB gdsc, so the PHY loses power and the
+	 * device falls off the bus. No vbus/typec notification exists on this
+	 * kernel yet, so keep the glue active as well.
+	 */
+	ret = pm_runtime_get_sync(dev);
+	dev_err(dev, "liuqin: dwc3 glue pinned active (%d)\n", ret);
+
 	/* Add pm_qos with default mode intially */
 	if (mdwc->pm_qos_latency)
 		cpu_latency_qos_add_request(&mdwc->pm_qos_req_dma,

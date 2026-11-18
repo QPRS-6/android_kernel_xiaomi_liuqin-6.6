@@ -2821,6 +2821,11 @@ static int dwc3_gadget_pullup(struct usb_gadget *g, int is_on)
 
 	is_on = !!is_on;
 
+	/* LIUQIN bring-up: the two early returns below made the pullup silently
+	 * do nothing. Log the decision inputs before them. */
+	dev_err(dwc->dev, "liuqin: pullup(%d) enter, connected %d suspended %d\n",
+		is_on, dwc->pullups_connected, pm_runtime_suspended(dwc->dev));
+
 	dwc->softconnect = is_on;
 
 	/*
@@ -2841,6 +2846,10 @@ static int dwc3_gadget_pullup(struct usb_gadget *g, int is_on)
 	 */
 	ret = pm_runtime_get_sync(dwc->dev);
 	if (!ret || ret < 0) {
+		/* LIUQIN bring-up: ret == 0 means "resumed", but nothing in this
+		 * kernel ever ran the run-stop sequence for us, so log it. */
+		dev_err(dwc->dev, "liuqin: pullup(%d) early out, get_sync %d\n",
+			is_on, ret);
 		pm_runtime_put(dwc->dev);
 		if (ret < 0)
 			pm_runtime_set_suspended(dwc->dev);
@@ -2848,6 +2857,8 @@ static int dwc3_gadget_pullup(struct usb_gadget *g, int is_on)
 	}
 
 	if (dwc->pullups_connected == is_on) {
+		dev_err(dwc->dev, "liuqin: pullup(%d) already in that state\n",
+			is_on);
 		pm_runtime_put(dwc->dev);
 		return 0;
 	}
