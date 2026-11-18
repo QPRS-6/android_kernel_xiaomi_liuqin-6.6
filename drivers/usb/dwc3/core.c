@@ -2119,6 +2119,10 @@ err_put_psy:
 	if (dwc->usb_psy)
 		power_supply_put(dwc->usb_psy);
 
+	/* LIUQIN bring-up: dev_err_probe() hides -EPROBE_DEFER, so a deferred
+	 * core probe used to be completely silent. */
+	dev_err(dev, "liuqin: dwc3 core probe failed: %d\n", ret);
+
 	return ret;
 }
 

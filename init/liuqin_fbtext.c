@@ -140,6 +140,14 @@ static bool liuqin_is_noise(const char *line)
 	    strstr(line, "screen_state_check"))
 		return true;
 
+	/* The OTG state machine retries "low power mode" every few ms while the
+	 * dwc3 core child is not bound yet, which floods the window. */
+	if (strstr(line, "DWC3 in low power mode") ||
+	    strstr(line, "DWC3 exited from low power mode"))
+		return true;
+	if (strstr(line, "msm_eusb2_phy_flags"))
+		return true;
+
 	return false;
 }
 

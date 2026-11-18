@@ -5939,9 +5939,15 @@ static int dwc3_msm_core_init(struct dwc3_msm *mdwc)
 
 	dwc = platform_get_drvdata(mdwc->dwc3);
 	if (!dwc) {
-		dev_err(mdwc->dev, "Failed to get dwc3 device\n");
+		/*
+		 * LIUQIN bring-up: the "snps,dwc3" child binds asynchronously and
+		 * may still be deferring (its own PHY/clock suppliers). Failing
+		 * with -ENODEV here made the whole glue probe die and left the
+		 * OTG state machine spinning; ask for a retry instead.
+		 */
+		dev_err(mdwc->dev, "liuqin: dwc3 core not bound yet, retrying\n");
 		mdwc->dwc3 = NULL;
-		ret = -ENODEV;
+		ret = -EPROBE_DEFER;
 		goto depopulate;
 	}
 
