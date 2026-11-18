@@ -62,6 +62,8 @@ struct liuqin_board_slot {
 static struct liuqin_board_slot liuqin_board[] = {
 	{ "liuqin: build" },		/* which image is actually running */
 	{ "liuqin: i2c adapter" },	/* did the i2c bus behind the repeater probe? */
+	{ "usbmod i2c-msm-geni" },	/* was this module even attempted? */
+	{ "usbfail i2c-msm-geni" },	/* why its load failed */
 	{ "liuqin: geni i2c" },		/* geni i2c driver probe result */
 	{ "liuqin: usbfail" },		/* module load failures by name */
 	{ "liuqin: usbmod" },		/* module load attempts by name */
