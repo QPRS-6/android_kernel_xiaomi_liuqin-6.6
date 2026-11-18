@@ -5052,8 +5052,15 @@ static int dwc3_msm_extcon_register(struct dwc3_msm *mdwc)
 	}
 
 	if (!phandle_found) {
-		dev_err(mdwc->dev, "no extcon device found\n");
-		return -ENODEV;
+		/*
+		 * LIUQIN bring-up: no extcon provider comes up on this kernel
+		 * (the typec/vbus driver stays deferred) and failing here killed
+		 * the whole dwc3 probe with -ENODEV. Role control already works
+		 * through the "usb-role-switch" registered a moment ago, which is
+		 * what the gadget needs; only charger detection is lost.
+		 */
+		dev_warn(mdwc->dev, "liuqin: no extcon device, continuing without it\n");
+		return 0;
 	}
 
 	return 0;
