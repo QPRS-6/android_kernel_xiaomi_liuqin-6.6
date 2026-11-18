@@ -3006,6 +3006,17 @@ static int __dwc3_gadget_start(struct dwc3 *dwc)
 		dwc3_readl(dwc->regs, DWC3_GUSB3PIPECTL(0)));
 
 	/*
+	 * LIUQIN bring-up: the glue owns the clocks that make the device command
+	 * engine tick. If it is runtime-suspended here, every endpoint command
+	 * stays busy forever (-110), so pull it back up before programming ep0.
+	 */
+	if (dwc->dev->parent) {
+		int pr = pm_runtime_get_sync(dwc->dev->parent);
+
+		dev_err(dwc->dev, "liuqin: parent resume %d\n", pr);
+	}
+
+	/*
 	 * Use IMOD if enabled via dwc->imod_interval. Otherwise, if
 	 * the core supports IMOD, disable it.
 	 */

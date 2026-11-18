@@ -62,6 +62,8 @@ struct liuqin_board_slot {
 static struct liuqin_board_slot liuqin_board[] = {
 	{ "liuqin: build" },		/* which image is actually running */
 	{ "liuqin: ref_clk" },		/* clock feeding the device command engine */
+	{ "liuqin: glue" },		/* glue runtime pm: it owns the core clocks */
+	{ "liuqin: parent resume" },	/* forced glue resume before ep0 setup */
 	{ "liuqin: gadget" },		/* udc bind/start result */
 	{ "liuqin: pullup" },		/* DCTL/DSTS after the D+ pullup attempt */
 	{ "liuqin: ep0out" },		/* endpoint command completion */

@@ -4190,6 +4190,9 @@ static int dwc3_msm_suspend(struct dwc3_msm *mdwc, bool force_power_collapse)
 		return 0;
 	}
 
+	/* LIUQIN bring-up: this switches the core clocks off. */
+	dev_err(mdwc->dev, "liuqin: glue suspend, force %d\n", force_power_collapse);
+
 	if (mdwc->dwc3)
 		dwc = platform_get_drvdata(mdwc->dwc3);
 
@@ -4320,6 +4323,10 @@ static int dwc3_msm_resume(struct dwc3_msm *mdwc)
 
 	if (mdwc->dwc3)
 		dwc = platform_get_drvdata(mdwc->dwc3);
+
+	/* LIUQIN bring-up: the core clocks are switched here, and without them
+	 * device commands never complete (DEPCMD stays busy). */
+	dev_err(mdwc->dev, "liuqin: glue resume\n");
 
 	dev_dbg(mdwc->dev, "%s: exiting lpm\n", __func__);
 
