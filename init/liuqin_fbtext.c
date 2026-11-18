@@ -65,6 +65,10 @@ static struct liuqin_board_slot liuqin_board[] = {
 	{ "usbfail i2c_msm_geni" },	/* why its load failed */
 	{ "usbmod rpmh" },		/* rpmh stack module loads */
 	{ "usbfail rpmh" },		/* rpmh stack module load failures */
+	{ "usbmod cmd" },		/* cmd-db module load */
+	{ "usbfail cmd" },		/* cmd-db module load failure */
+	{ "Command DB" },		/* cmd-db driver verdict */
+	{ "cmd-db" },			/* cmd-db driver errors */
 	{ "liuqin: rpmh reg" },		/* cmd-db lookup result per regulator */
 	{ "liuqin: usbfail" },		/* any module load failure */
 	{ "liuqin: i2c adapter compat" },	/* must match qcom,i2c-geni */
