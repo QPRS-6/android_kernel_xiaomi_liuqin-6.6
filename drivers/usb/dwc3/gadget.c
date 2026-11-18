@@ -2857,7 +2857,7 @@ static int dwc3_gadget_pullup(struct usb_gadget *g, int is_on)
 
 	/* LIUQIN bring-up: the two early returns below made the pullup silently
 	 * do nothing. Log the decision inputs before them. */
-	dev_err(dwc->dev, "liuqin: pullup(%d) enter, connected %d suspended %d\n",
+	dev_err(dwc->dev, "liuqin: pullup enter %d, connected %d suspended %d\n",
 		is_on, dwc->pullups_connected, pm_runtime_suspended(dwc->dev));
 
 	dwc->softconnect = is_on;
@@ -2905,11 +2905,9 @@ static int dwc3_gadget_pullup(struct usb_gadget *g, int is_on)
 		ret = dwc3_gadget_soft_connect(dwc);
 
 	/* LIUQIN bring-up: state after the pullup attempt decides adb or not. */
-	dev_err(dwc->dev, "liuqin: pullup %d -> %d, DCTL %#x DSTS %#x DCFG %#x GUSB2PHYCFG %#x\n",
+	dev_err(dwc->dev, "liuqin: pullup done %d -> %d, DCTL %#x DSTS %#x\n",
 		is_on, ret, dwc3_readl(dwc->regs, DWC3_DCTL),
-		dwc3_readl(dwc->regs, DWC3_DSTS),
-		dwc3_readl(dwc->regs, DWC3_DCFG),
-		dwc3_readl(dwc->regs, DWC3_GUSB2PHYCFG(0)));
+		dwc3_readl(dwc->regs, DWC3_DSTS));
 
 	pm_runtime_put(dwc->dev);
 

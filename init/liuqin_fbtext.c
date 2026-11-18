@@ -62,11 +62,10 @@ struct liuqin_board_slot {
 static struct liuqin_board_slot liuqin_board[] = {
 	{ "liuqin: build" },		/* which image is actually running */
 	{ "liuqin: ref_clk" },		/* clock feeding the device command engine */
-	{ "liuqin: borrowed" },		/* clocks borrowed from the glue */
-	{ "liuqin: csfrst" },		/* did the core soft reset handshake complete */
-	{ "liuqin: gctl reset" },	/* global core reset result */
+	{ "liuqin: gctl reset" },	/* global core reset, the one that worked */
 	{ "liuqin: gadget" },		/* udc bind/start result */
-	{ "liuqin: pullup" },		/* DCTL/DSTS after the D+ pullup attempt */
+	{ "liuqin: pullup enter" },	/* pullup call inputs */
+	{ "liuqin: pullup done" },	/* DCTL/DSTS after the pullup */
 	{ "liuqin: ep0out" },		/* endpoint command completion */
 	{ "liuqin: ffs" },		/* functionfs state, the adb gadget path */
 	{ "liuqin: dev event" },	/* host handshake: reset / connect / suspend */
