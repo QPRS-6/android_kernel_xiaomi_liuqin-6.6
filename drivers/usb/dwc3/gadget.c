@@ -318,7 +318,7 @@ int dwc3_send_gadget_ep_cmd(struct dwc3_ep *dep, unsigned int cmd,
 {
 	const struct usb_endpoint_descriptor *desc = dep->endpoint.desc;
 	struct dwc3		*dwc = dep->dwc;
-	u32			timeout = 5000;
+	u32			timeout = 20000;
 	u32			saved_config = 0;
 	u32			reg;
 
@@ -395,6 +395,15 @@ int dwc3_send_gadget_ep_cmd(struct dwc3_ep *dep, unsigned int cmd,
 	}
 
 	do {
+		/*
+		 * LIUQIN bring-up: this loop used to poll the command register
+		 * back-to-back with no delay, so it gave up after tens of
+		 * microseconds while the command was still in flight - DEPCMD
+		 * read back as "idle, status 0" right after the timeout, which
+		 * made every endpoint command look like -ETIMEDOUT and left ep0
+		 * unprogrammed. Give the core a microsecond per iteration.
+		 */
+		udelay(1);
 		reg = dwc3_readl(dep->regs, DWC3_DEPCMD);
 		if (!(reg & DWC3_DEPCMD_CMDACT)) {
 			cmd_status = DWC3_DEPCMD_STATUS(reg);
