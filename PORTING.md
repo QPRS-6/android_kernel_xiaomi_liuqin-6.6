@@ -382,6 +382,16 @@ display BCM 不再收到带宽投票（bootloader 留下的配置仍然有效）
 
 回收条件：等 display RSC 有驱动（或 DT 把 `bcm_voter` 挪到 `/soc` 下）后恢复严格检查。
 
+### USB：把控制器强制成 peripheral（`tools/liuqin/force_usb_peripheral.py`）
+
+厂商 DT 里 `dwc3@a600000` 是 `dr_mode = "otg"`，靠 extcon/role-switch 切到 device
+后才初始化 gadget。本内核上 extcon provider 一直 defer，没人切角色 →
+`dwc3_gadget_init()` 从不执行 → 没有 UDC → adb 无法绑定。
+
+`force_usb_peripheral.py` 在平台 DTB 里把 `dr_mode` 改成 `peripheral`，core 在 probe
+时就初始化 gadget；`usb-role-switch` 仍保留，之后 `echo host > .../role` 照样能切。
+回收条件：extcon（pmic typec / vbus）驱动在 6.6 上跑起来后，改回 `otg`。
+
 进度标记的读法：splash 区按 1.73 MB 切成 16 条带，前 9 条是"位图"
 （1、2、4、…、256），`liuqin_fb_paint_bits()` 用来显示解析出的数值，
 最后一条是"已 panic"的红色。
