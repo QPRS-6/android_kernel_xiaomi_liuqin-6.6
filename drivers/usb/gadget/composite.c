@@ -334,6 +334,8 @@ int usb_add_function(struct usb_configuration *config,
 	if (function->bind) {
 		value = function->bind(config, function);
 		if (value < 0) {
+			/* LIUQIN bring-up: say which function refused and why. */
+			pr_err("liuqin: %s bind failed %d\n", function->name, value);
 			list_del(&function->list);
 			function->config = NULL;
 		}

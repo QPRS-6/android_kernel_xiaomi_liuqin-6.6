@@ -1658,15 +1658,21 @@ static int gadget_bind_driver(struct device *dev)
 	mutex_unlock(&udc->connect_lock);
 
 	kobject_uevent(&udc->dev.kobj, KOBJ_CHANGE);
+	dev_err(&udc->dev, "liuqin: gadget %s started, speed %s\n",
+		driver->function, usb_speed_string(gadget->speed));
 	return 0;
 
  err_start:
 	driver->unbind(udc->gadget);
 
  err_bind:
-	if (ret != -EISNAM)
+	if (ret != -EISNAM) {
+		/* LIUQIN bring-up: the caller only sees -EBUSY, so log the truth. */
+		dev_err(&udc->dev, "liuqin: gadget %s bind/start failed %d\n",
+			driver->function, ret);
 		dev_err(&udc->dev, "failed to start %s: %d\n",
 			driver->function, ret);
+	}
 
 	mutex_lock(&udc_lock);
 	udc->driver = NULL;
