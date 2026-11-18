@@ -75,6 +75,7 @@ static struct liuqin_board_slot liuqin_board[] = {
 	{ "liuqin: pullup" },	/* DCTL/DSTS after the D+ pullup attempt */
 	{ "failed to enable ep" },	/* ep0 programming, the gate before enumeration */
 	{ "liuqin: ep0out" },	/* endpoint command timeouts */
+	{ "liuqin: gadget start" },	/* GCTL/DCTL/ref_clk when the gadget starts */
 	{ "liuqin: dwc3 glue" },	/* the glue's own runtime PM state */
 	{ "liuqin: core soft reset" },	/* whether the controller reset was attempted */
 	{ "liuqin: dev event" },	/* host handshake: reset / connect done / suspend */

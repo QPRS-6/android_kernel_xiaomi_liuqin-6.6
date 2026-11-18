@@ -9,6 +9,7 @@
  */
 
 #include <linux/kernel.h>
+#include <linux/clk.h>
 #include <linux/delay.h>
 #include <linux/slab.h>
 #include <linux/spinlock.h>
@@ -436,6 +437,11 @@ int dwc3_send_gadget_ep_cmd(struct dwc3_ep *dep, unsigned int cmd,
 		dev_err(dwc->dev, "liuqin: %s cmd %u timed out, DEPCMD %#x\n",
 			dep->name, DWC3_DEPCMD_CMD(cmd),
 			dwc3_readl(dep->regs, DWC3_DEPCMD));
+		dev_err(dwc->dev, "liuqin: GCTL %#x DCTL %#x DSTS %#x DEVTEN %#x\n",
+			dwc3_readl(dwc->regs, DWC3_GCTL),
+			dwc3_readl(dwc->regs, DWC3_DCTL),
+			dwc3_readl(dwc->regs, DWC3_DSTS),
+			dwc3_readl(dwc->regs, DWC3_DEVTEN));
 		ret = -ETIMEDOUT;
 		cmd_status = -ETIMEDOUT;
 	}
@@ -2966,6 +2972,17 @@ static int __dwc3_gadget_start(struct dwc3 *dwc)
 	struct dwc3_ep		*dep;
 	int			ret = 0;
 	u32			reg;
+
+	/*
+	 * LIUQIN bring-up: device commands time out with -110, which means the
+	 * core is not executing them. GCTL shows whether it is in device mode,
+	 * and the ref clock is what the core needs to run its command engine.
+	 */
+	dev_err(dwc->dev, "liuqin: gadget start, GCTL %#x DCTL %#x DSTS %#x ref_clk %ld\n",
+		dwc3_readl(dwc->regs, DWC3_GCTL),
+		dwc3_readl(dwc->regs, DWC3_DCTL),
+		dwc3_readl(dwc->regs, DWC3_DSTS),
+		dwc->ref_clk ? clk_get_rate(dwc->ref_clk) : -1L);
 
 	/*
 	 * Use IMOD if enabled via dwc->imod_interval. Otherwise, if
