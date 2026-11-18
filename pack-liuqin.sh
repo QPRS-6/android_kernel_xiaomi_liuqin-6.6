@@ -33,6 +33,14 @@ DO_VENDOR_DLKM=1
 # vendor_boot vendor ramdisk instead, so a vendor_dlkm image is opt-in.
 DO_VENDOR_DLKM="${VENDOR_DLKM:-1}"
 
+# fw_devlink refuses to call ->probe() at all while any devicetree supplier of
+# the node is still unbound, so every "missing resource" shows up as a silent
+# -EPROBE_DEFER and the driver's own error path never runs (this is what hid
+# the eUSB2 PHY problem for several rounds). Permissive mode lets the probe
+# run and report what it actually could not find. Drop the switch once the
+# devicetree is clean.
+BOOT_CMDLINE="${BOOT_CMDLINE:-fw_devlink=permissive}"
+
 msg() { printf '\033[1;32m==>\033[0m %s\n' "$*"; }
 die() { printf '\033[1;31m!!!\033[0m %s\n' "$*" >&2; exit 1; }
 
@@ -59,7 +67,7 @@ python3 "${TOOLS}/mkbootimg.py" \
 	--header_version 4 \
 	--os_version "${OS_VERSION:-12.0.0}" \
 	--os_patch_level "${OS_PATCH:-2025-09}" \
-	--cmdline "" \
+	--cmdline "${BOOT_CMDLINE}" \
 	--kernel "${IMAGE}" \
 	--ramdisk "${WORK_DIR}/boot/ramdisk" \
 	--output "${DIST_DIR}/boot.img"
@@ -166,6 +174,10 @@ if [ -f "${DIST_DIR}/vendor_ramdisk.lz4" ]; then
 	fi
 	# DIAG=1: rule out pointer auth / BTI / KASLR problems and keep every
 	# message, for the first bring-up boots.
+	# LIUQIN bring-up: fw_devlink also has to be permissive here, the
+	# vendor_boot cmdline is the one the bootloader actually merges (see the
+	# note further down for the boot.img header).
+	VB_CMDLINE="${VB_CMDLINE} fw_devlink=permissive"
 	if [ "${DIAG:-0}" = 1 ]; then
 		msg "diag: arm64.nopauth nokaslr ignore_loglevel"
 		VB_CMDLINE="${VB_CMDLINE} arm64.nopauth arm64.nobti nokaslr ignore_loglevel"
