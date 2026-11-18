@@ -61,6 +61,8 @@ struct liuqin_board_slot {
 
 static struct liuqin_board_slot liuqin_board[] = {
 	{ "liuqin: build" },		/* which image is actually running */
+	{ "Unable to handle" },		/* oops reason: bad memory access */
+	{ "Internal error" },		/* oops reason: BUG() */
 	{ "liuqin: geni i2c" },		/* geni i2c driver probe result */
 	{ "liuqin: repeater probe" },	/* is the i2c repeater probed? */
 	{ "liuqin: repeater supplies" },/* which ldo name is missing */
