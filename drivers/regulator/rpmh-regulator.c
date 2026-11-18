@@ -2117,6 +2117,13 @@ static int rpmh_regulator_probe(struct platform_device *pdev)
 	}
 
 	aggr_vreg->addr = cmd_db_read_addr(aggr_vreg->resource_name);
+
+	/* LIUQIN bring-up: a zero address here is a hard -ENODEV, so the device
+	 * never binds again and every consumer (geni i2c, USB PHYs, display)
+	 * defers forever. Show the name and the address. */
+	pr_err("liuqin: rpmh reg %s addr %#x\n", aggr_vreg->resource_name,
+	       aggr_vreg->addr);
+
 	if (!aggr_vreg->addr) {
 		aggr_vreg_err(aggr_vreg, "could not find RPMh address for resource\n");
 		return -ENODEV;
