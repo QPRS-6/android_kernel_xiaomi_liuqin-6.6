@@ -322,9 +322,15 @@ int dwc3_core_soft_reset(struct dwc3 *dwc)
 		return 0;
 
 	reg = dwc3_readl(dwc->regs, DWC3_DCTL);
+	/* LIUQIN bring-up: distinguish "write never landed" (clock/reset domain
+	 * problem) from "reset stuck" (pipe clock missing). */
+	dev_err(dwc->dev, "liuqin: DCTL before %#x\n", reg);
 	reg |= DWC3_DCTL_CSFTRST;
 	reg &= ~DWC3_DCTL_RUN_STOP;
 	dwc3_gadget_dctl_write_safe(dwc, reg);
+	udelay(20);
+	dev_err(dwc->dev, "liuqin: DCTL after %#x\n",
+		dwc3_readl(dwc->regs, DWC3_DCTL));
 
 	/*
 	 * For DWC_usb31 controller 1.90a and later, the DCTL.CSFRST bit
@@ -1294,8 +1300,17 @@ static int dwc3_core_init(struct dwc3 *dwc)
 		goto err_exit_ulpi;
 
 	ret = dwc3_core_soft_reset(dwc);
-	if (ret)
-		goto err_exit_phy;
+	if (ret) {
+		/*
+		 * LIUQIN bring-up: CSFTRST never clears on this board because the
+		 * USB3 pipe clock has no provider (the QMP PHY stays absent) and
+		 * the bootloader already left the core configured. Do not abort
+		 * the whole probe over it - USB2/gadget does not need the reset.
+		 */
+		dev_warn(dwc->dev, "liuqin: core soft reset failed (%d), continuing\n",
+			 ret);
+		ret = 0;
+	}
 
 	/*
 	 * Write Linux Version Code to our GUID register so it's easy to figure
