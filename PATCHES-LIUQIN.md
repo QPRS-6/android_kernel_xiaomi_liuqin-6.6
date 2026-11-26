@@ -145,3 +145,20 @@ The production defaults are:
 Remaining hardware/DT items (PMIC 1-05 SPMI timeout, `spmi-temp-alarm`,
 AOSS QMP mailbox, DP aux, DSI `devm_clk_put` error path, SELinux vendor
 policy) are listed in the audit with their evidence.
+
+## 10. Release packaging (2026-11-26)
+
+- `init/liuqin_fbtext.c` is gated by `CONFIG_LIUQIN_FBTEXT` (default `n`);
+  when disabled its hooks are inert and the on-screen syscall/fault/panic
+  banners are not linked. `pack-liuqin.sh` also strips `video=vfb` and keeps
+  `quiet loglevel=3`, no serial/framebuffer console and enforcing SELinux.
+- The functionfs bring-up wait/logs used to force adb gadget binding were
+  removed; stock functionfs behaviour is restored.
+- Test/debug-only modules are deleted from the release vendor ramdisk and from
+  the stock load/dep/alias lists. The preserve manifest is regenerated and
+  `liuqin_ramdisk_preserve.ko` is rebuilt against the exact release config.
+  `debug-regulator` and `qti-regmap-debugfs` remain because audio/display
+  drivers depend on them.
+- Release builds must seed the frozen config (`CONFIG_SEED=.../kernel.config`);
+  the default `gki_defconfig`+fragments path does not select QSEECOM, the
+  audio modules, the NVT touch driver or `TMPFS_XATTR`.

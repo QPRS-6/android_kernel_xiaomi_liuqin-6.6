@@ -10,12 +10,22 @@ display or with a mismatched module ABI.
 PACK=1 ./build-all.sh
 ```
 
-The three images must exist and their hashes must match the build report:
+Release kernels must use the frozen #176 config; a fresh
+`gki_defconfig`+fragments merge drops QSEECOM, the Qualcomm audio modules, the
+NVT touch driver and `TMPFS_XATTR`.  Seed the packaged config instead:
+
+```bash
+CONFIG_SEED=$PWD/dist/bringup-liuqin-release-20261126/kernel.config \
+  OUT_DIR=/tmp/liuqin-release-out ./build-liuqin.sh
+```
+
+The images must exist and their hashes must match the build report:
 
 ```
 dist/boot.img
 dist/vendor_boot.selfdt.img
 dist/dtbo.img
+dist/vbmeta.img
 ```
 
 ## Flash
@@ -26,6 +36,7 @@ fastboot getvar current-slot          # must be a
 fastboot flash boot_a        dist/boot.img
 fastboot flash vendor_boot_a dist/vendor_boot.selfdt.img
 fastboot flash dtbo_a        dist/dtbo.img
+fastboot flash vbmeta_a      dist/vbmeta.img
 fastboot reboot
 ```
 

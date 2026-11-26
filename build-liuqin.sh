@@ -14,6 +14,7 @@
 #   ./build-liuqin.sh              # config + Image + dtbs (+ dtbo.img when present)
 #   JOBS=8 ./build-liuqin.sh       # limit parallelism
 #   OUT_DIR=/ssd/out ./build-liuqin.sh
+#   CONFIG_SEED=dist/.../kernel.config ./build-liuqin.sh   # exact release config
 #   ./build-liuqin.sh config       # only (re)generate the config
 #   ./build-liuqin.sh dtbs         # only device trees
 #   ./build-liuqin.sh clean        # remove out/ and dist/
@@ -40,6 +41,11 @@ LOCAL_BIN="${TOOLCHAIN_ROOT}/local/bin"
 
 CONFIG_DIR="arch/arm64/configs"
 BASE_DEFCONFIG="gki_defconfig"
+# Release builds must reproduce the frozen #176 config (the stock config has
+# QSEECOM/audio/NVT touch enabled, which the fragments alone do not select).
+# Point CONFIG_SEED at the packaged kernel.config to feed it through
+# olddefconfig instead of regenerating from gki_defconfig.
+CONFIG_SEED="${CONFIG_SEED:-}"
 # Order matters: platform first, xiaomi common second, device last.
 FRAGMENTS=(
 	"${CONFIG_DIR}/vendor/waipio_perf.config"
@@ -85,18 +91,24 @@ check_tools() {
 }
 
 do_config() {
-	msg "generating .config (${BASE_DEFCONFIG} + ${FRAGMENTS[*]##*/})"
 	mkdir -p "${OUT_DIR}"
-	make "${MAKE_ARGS[@]}" "${BASE_DEFCONFIG}"
+	if [ -n "${CONFIG_SEED}" ]; then
+		[ -f "${CONFIG_SEED}" ] || die "CONFIG_SEED is not a file: ${CONFIG_SEED}"
+		msg "seeding .config from ${CONFIG_SEED}"
+		cp "${CONFIG_SEED}" "${OUT_DIR}/.config"
+	else
+		msg "generating .config (${BASE_DEFCONFIG} + ${FRAGMENTS[*]##*/})"
+		make "${MAKE_ARGS[@]}" "${BASE_DEFCONFIG}"
 
-	local frags=()
-	for f in "${FRAGMENTS[@]}"; do
-		[ -f "${f}" ] && frags+=("${f}")
-	done
-	if [ "${#frags[@]}" -gt 0 ]; then
-		# -m: merge only, -r: report redundant, -y: built-in wins over module
-		KCONFIG_CONFIG="${OUT_DIR}/.config" \
-			scripts/kconfig/merge_config.sh -m -r -y "${OUT_DIR}/.config" "${frags[@]}"
+		local frags=()
+		for f in "${FRAGMENTS[@]}"; do
+			[ -f "${f}" ] && frags+=("${f}")
+		done
+		if [ "${#frags[@]}" -gt 0 ]; then
+			# -m: merge only, -r: report redundant, -y: built-in wins over module
+			KCONFIG_CONFIG="${OUT_DIR}/.config" \
+				scripts/kconfig/merge_config.sh -m -r -y "${OUT_DIR}/.config" "${frags[@]}"
+		fi
 	fi
 	make "${MAKE_ARGS[@]}" olddefconfig
 
