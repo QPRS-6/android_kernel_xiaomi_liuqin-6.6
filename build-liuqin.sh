@@ -12,9 +12,11 @@
 #
 # Usage:
 #   ./build-liuqin.sh              # config + Image + dtbs (+ dtbo.img when present)
-#   JOBS=8 ./build-liuqin.sh       # limit parallelism
+#   JOBS=12 ./build-liuqin.sh      # limit parallelism
 #   OUT_DIR=/ssd/out ./build-liuqin.sh
-#   CONFIG_SEED=dist/.../kernel.config ./build-liuqin.sh   # exact release config
+#   CONFIG_SEED=arch/arm64/configs/liuqin_clean3_defconfig ./build-liuqin.sh
+#   LIUQIN_KERNELSU=1 ./build-liuqin.sh   # enable built-in KernelSU
+#   LIUQIN_DROIDSPACES=1 ./build-liuqin.sh # enable container support
 #   ./build-liuqin.sh config       # only (re)generate the config
 #   ./build-liuqin.sh dtbs         # only device trees
 #   ./build-liuqin.sh clean        # remove out/ and dist/
@@ -43,9 +45,11 @@ CONFIG_DIR="arch/arm64/configs"
 BASE_DEFCONFIG="gki_defconfig"
 # Release builds must reproduce the frozen #176 config (the stock config has
 # QSEECOM/audio/NVT touch enabled, which the fragments alone do not select).
-# Point CONFIG_SEED at the packaged kernel.config to feed it through
+# Point CONFIG_SEED at the checked-in clean3 config to feed it through
 # olddefconfig instead of regenerating from gki_defconfig.
 CONFIG_SEED="${CONFIG_SEED:-}"
+LIUQIN_KERNELSU="${LIUQIN_KERNELSU:-0}"
+LIUQIN_DROIDSPACES="${LIUQIN_DROIDSPACES:-0}"
 # The preserve module's first-stage guard checks the exact "#176" build id.
 KBUILD_BUILD_VERSION="${KBUILD_BUILD_VERSION:-176}"
 # Order matters: platform first, xiaomi common second, device last.
@@ -93,6 +97,11 @@ check_tools() {
 }
 
 do_config() {
+	local -a droidspaces_options=(SYSVIPC POSIX_MQUEUE IPC_NS PID_NS DEVTMPFS NETFILTER_XT_MATCH_ADDRTYPE USER_NS)
+	local option flag
+	for flag in LIUQIN_KERNELSU LIUQIN_DROIDSPACES; do
+		case "${!flag}" in 0|1) ;; *) die "${flag} must be 0 or 1" ;; esac
+	done
 	mkdir -p "${OUT_DIR}"
 	if [ -n "${CONFIG_SEED}" ]; then
 		[ -f "${CONFIG_SEED}" ] || die "CONFIG_SEED is not a file: ${CONFIG_SEED}"
@@ -112,7 +121,25 @@ do_config() {
 				scripts/kconfig/merge_config.sh -m -r -y "${OUT_DIR}/.config" "${frags[@]}"
 		fi
 	fi
+	if [[ "${LIUQIN_KERNELSU}" == 1 ]]; then
+		scripts/config --file "${OUT_DIR}/.config" -e KSU
+	fi
+	if [[ "${LIUQIN_DROIDSPACES}" == 1 ]]; then
+		local -a overrides=()
+		for option in "${droidspaces_options[@]}"; do overrides+=(-e "${option}"); done
+		scripts/config --file "${OUT_DIR}/.config" "${overrides[@]}"
+	fi
 	make "${MAKE_ARGS[@]}" olddefconfig
+	if [[ "${LIUQIN_DROIDSPACES}" == 1 ]]; then
+		for option in "${droidspaces_options[@]}"; do
+			grep -qx "CONFIG_${option}=y" "${OUT_DIR}/.config" ||
+				die "DroidSpaces requires CONFIG_${option}=y"
+		done
+	fi
+	if [[ "${LIUQIN_KERNELSU}" == 1 ]]; then
+		grep -qx 'CONFIG_KSU=y' "${OUT_DIR}/.config" ||
+			die "KernelSU dependencies are missing from the selected configuration"
+	fi
 
 	# Non fatal sanity checks: the device overlay cannot be built without cape.
 	grep -q '^CONFIG_ARCH_CAPE=y' "${OUT_DIR}/.config" ||

@@ -25,8 +25,8 @@
 当前 release 包的成品、哈希和逐项校验在：
 
 ```text
-dist/bringup-liuqin-release-20261126/RELEASE.md
-dist/bringup-liuqin-release-20261126/release-verification.json
+dist/bringup-liuqin-release-20261126-final/RELEASE-FINAL.md
+dist/bringup-liuqin-release-20261126-final/release-verification.json
 ```
 
 ---
@@ -105,10 +105,10 @@ python3 --version
 
 `build-liuqin.sh`、`build-vendor.sh` 都会把该目录加入 `PATH`，并以 `LLVM=1` 调用 Kbuild。
 
-下载安装（在仓库父目录执行）：
+下载安装（在内核仓库根目录执行）：
 
 ```bash
-cd /path/to/kernel
+cd /path/to/kernel/android_kernel_xiaomi_liuqin-6.6
 mkdir -p ../toolchains
 curl -L --fail -o /tmp/clang-r510928.tar.gz \
   'https://android.googlesource.com/platform/prebuilts/clang/host/linux-x86/+archive/refs/tags/android-15.0.0_r1/clang-r510928.tar.gz'
@@ -147,7 +147,14 @@ kernel/
     └── local/bin/
 ```
 
-`build-vendor.sh` 默认从 `../android_kernel_xiaomi_sm8450-modules-6.6` 读取 vendor 源码；如果目录不同：
+在上面的 `kernel/` 父目录克隆两棵树：
+
+```bash
+git clone -b liuqin-6.6 https://github.com/QPRS-6/android_kernel_xiaomi_liuqin-6.6.git
+git clone -b liuqin-24.0 https://github.com/QPRS-6/android_kernel_xiaomi_liuqin-modules.git android_kernel_xiaomi_sm8450-modules-6.6
+```
+
+配套模块提交为 `6cd7c64939b8`。`build-vendor.sh` 默认从 `../android_kernel_xiaomi_sm8450-modules-6.6` 读取；如果目录不同：
 
 ```bash
 export MODULES_DIR=/path/to/android_kernel_xiaomi_sm8450-modules-6.6
@@ -197,43 +204,39 @@ gki_defconfig
 
 ### 4.2 使用固定配置
 
-Release 包内带一份已验证的 `kernel.config`：
+源码内带 clean3 的完整 `#176` 配置（与正式包的 `kernel.config` 逐字节一致）：
 
 ```bash
-export CONFIG_SEED=$PWD/dist/bringup-liuqin-release-20261126/kernel.config
+export CONFIG_SEED=$PWD/arch/arm64/configs/liuqin_clean3_defconfig
+sha256sum "$CONFIG_SEED"
+# ed9f62aab90ada29c86573367c45a7379a57cadb37f39e18253108b3b9b4bbc5
 ```
 
-如果没有这个包，使用固定的 v63 配置：
-
-```bash
-export CONFIG_SEED=$PWD/dist/bringup-normal-qseecom-fs-release-v63-20261125-fingerprint-camera/kernel.config
-```
-
-注意：v63 配置没有 `CONFIG_MSM_EXT_DISPLAY=m`（该符号是后来加入的），需要额外启用：
-
-```bash
-./scripts/config --file "$CONFIG_SEED" -m MSM_EXT_DISPLAY
-```
-
-`build-liuqin.sh` 支持 `CONFIG_SEED`：存在时把该文件复制为 `.config`，只跑 `olddefconfig`，不再合并 fragments。
+`build-liuqin.sh` 将该文件复制到 `OUT_DIR/.config` 后运行 `olddefconfig`。可选功能的开关只对输出副本生效；不应编辑这个种子。
 
 ### 4.3 检查配置差异
 
 ```bash
-FIXED=dist/bringup-normal-qseecom-fs-release-v63-20261125-fingerprint-camera/kernel.config
-scripts/extract-ikconfig dist/Image > /tmp/ikconfig
-diff -u "$FIXED" /tmp/ikconfig | grep -E '^[+-](CONFIG|# CONFIG)'
+scripts/extract-ikconfig "$DIST_DIR/Image" > "$OUT_DIR/embedded.config"
+cmp "$DIST_DIR/kernel.config" "$OUT_DIR/embedded.config"
+scripts/diffconfig "$CONFIG_SEED" "$OUT_DIR/embedded.config"
 ```
 
-相对固定的 v63 #176 配置，release 只应出现：
+用相同 clang 和 pahole，从 clean3 种子、不启用可选功能构建，最后一条命令只应显示 `+KSU n`（新增了默认关闭的选项）。QSEECOM、音频、触摸、`TMPFS_XATTR` 与原版保持一致。
 
-```text
-# CONFIG_LIUQIN_FBTEXT is not set
-# CONFIG_MSM_CDSP_LOADER is not set
-CONFIG_MSM_EXT_DISPLAY=m
+### 4.4 可选：KernelSU 与 DroidSpaces
+
+两个开关可独立使用，设为 `0` 或不设置表示沿用种子。下面复现已实机运行的 KernelSU + DroidSpaces/userns 配置；在仓库根目录使用独立输出目录：
+
+```bash
+CONFIG_SEED=$PWD/arch/arm64/configs/liuqin_clean3_defconfig \
+OUT_DIR=/tmp/opencode/liuqin-userns-rebuild-out DIST_DIR=$PWD/dist/liuqin-userns-rebuild \
+LIUQIN_KERNELSU=1 LIUQIN_DROIDSPACES=1 LOCALVERSION=+ JOBS=12 ./build-liuqin.sh
 ```
 
-如果还出现 QSEECOM、SND_SOC、NT36532、TMPFS_XATTR 的差异，说明用错了配置，不要打包。
+- KernelSU 内建源码来自 [`tiann/KernelSU` v3.3.1](https://github.com/tiann/KernelSU/tree/0c0fdb960178fa12d80d6cbcfdcb6ad8be6a865d)，含配套 UAPI；无需运行安装脚本。保留上游 Manager 包名及签名校验。
+- DroidSpaces 开启 SysV IPC、POSIX 消息队列、IPC/PID/用户命名空间、devtmpfs 和 `xt_addrtype`。SysV IPC 的两个任务字段使用原有的 Android KABI 保留槽，避免移动 vendor 模块依赖的 `task_struct` 字段。
+- 两个开关全开、使用本教程工具版本时，输出 `kernel.config` 的 SHA-256 为 `c47af109f382fcfd7c61d976540187f2281c45f1f416b3161faaa8f9f3df10e4`。已验证的 userns `boot.img` 为 `29d1d58b0120cf55d29ad56ac2af063fbca2c3a6dd28063490678bcbbf770749`，配套的是 **clean3** 的 `vendor_boot.selfdt.img`（见 §13）。该 boot 哈希标识已有镜像，不是对新构建的逐字节承诺。
 
 ---
 
@@ -244,10 +247,10 @@ CONFIG_MSM_EXT_DISPLAY=m
 ```bash
 cd /path/to/android_kernel_xiaomi_liuqin-6.6
 
-export CONFIG_SEED=$PWD/dist/bringup-liuqin-release-20261126/kernel.config
+export CONFIG_SEED=$PWD/arch/arm64/configs/liuqin_clean3_defconfig
 export OUT_DIR=/tmp/opencode/liuqin-release-out
 export DIST_DIR=$PWD/dist/bringup-liuqin-release-rebuild
-export JOBS=12
+export JOBS=12 LOCALVERSION=+
 
 ./build-liuqin.sh
 ```
@@ -400,13 +403,13 @@ liuqin 的 `vendor_dlkm` 只有 27 MiB，模块实际放在 vendor_boot ramdisk 
 对应的 host 脚本是本次构建使用的：
 
 ```text
-dist/host-release-20261126-02/build-release-ramdisk.py
+dist/host-release-20261126-02/build-clean3-release-ramdisk.py
 ```
 
 它读取 `RELEASE_CONFIG`（release Image 的 `.config`）并输出 `vendor_ramdisk.lz4`。如果只是重新打包 `boot.img`，可以直接复用 release 包里的：
 
 ```text
-dist/bringup-liuqin-release-20261126/vendor_ramdisk.lz4
+dist/bringup-liuqin-release-20261126-final/vendor_ramdisk.lz4
 ```
 
 从源码重建完整 vendor 模块时，`build-vendor.sh ramdisk` 会生成完整模块集合，包含被 release 过滤掉的调试模块，因此不会与 release ramdisk 逐字节一致；这是预期的。
@@ -418,10 +421,10 @@ dist/bringup-liuqin-release-20261126/vendor_ramdisk.lz4
 确认 stock 输入和工具都就绪后：
 
 ```bash
-export CONFIG_SEED=$PWD/dist/bringup-liuqin-release-20261126/kernel.config
+export CONFIG_SEED=$PWD/arch/arm64/configs/liuqin_clean3_defconfig
 export OUT_DIR=/tmp/opencode/liuqin-full-out
 export MODULES_DIR=../android_kernel_xiaomi_sm8450-modules-6.6
-export JOBS=12
+export JOBS=12 LOCALVERSION=+
 
 PACK=1 ./build-all.sh
 ```
@@ -561,14 +564,14 @@ clang 路径不对。确认：
 
 ### 12.3 启动后没有 adb
 
-release 已移除强制 adb 等待 / 绑定逻辑。先确认：
+release 不强制开启 adb；仅在 Android 已选用 adb 接口而 adbd 描述符尚未就绪时，FunctionFS 才会短暂等待。先确认：
 
 ```bash
 adb devices
 adb shell getprop sys.usb.config
 ```
 
-不要在 release 里重新加 `persist.sys.usb.config=adb` 或 10 秒 functionfs 等待来“修复” adb；那属于调试手段。
+不要把 `persist.sys.usb.config=adb` 写入 release 或扩展等待范围到 MTP 等其他接口。
 
 ### 12.4 屏幕没有日志
 
@@ -587,13 +590,13 @@ liuqin 的 `vendor_dlkm` 只有 27 MiB；vendor_boot 也不能无限增大。不
 ## 13. 当前 release 参考值
 
 ```text
-Image                      c6fee235122916f23cd5c09a2943bcd983b624ae182f1e86bd90acbc13465203
-boot.img                   980ae43a0615f8d9c328f273c47956b6d9b2633fd29166650dd242a2856d322a
-vendor_boot.selfdt.img     8057df93937eec3ee9295c400ca52da0ff46d9dee50afeb620d597ca4f9a6270
+Image                      22e887993cc4db869a18cbb7d7448c080677f0f29a989807f7ce8903747ca464
+boot.img                   39bedfa4072fa4421384df16bb8efd34df240206a183ec9e10c8111504763404
+vendor_boot.selfdt.img     8369817a60e2a7f7d54d9cf38f77caa8a87d21cde391f169826ff2e8eecdbdae
 dtbo.img                   21376daf2630560a1b791b639703b4c9614b19ead265a3ab2e6866858dd5e2c0
 vbmeta.img                 fe1f4b55088fbc97040bc898d8b076f93c93e203c8ba7a15c8348080351f4ca2
-vendor_ramdisk.lz4         829aba2b659c17eb4148b09f510285273daba35dde9cda558240abba8400c193
+vendor_ramdisk.lz4         69e42b622a9b730d0598d7438dead869072b840d79a1f072d43821e4843fe954
 kernel.config              ed9f62aab90ada29c86573367c45a7379a57cadb37f39e18253108b3b9b4bbc5
 ```
 
-这些值和 `dist/bringup-liuqin-release-20261126/release-verification.json` 一致。刷写前重新计算并逐项比对，不要只看文件名。
+这些是实机确认可启动的 clean3 正式包（不含 KernelSU）的哈希，见 `dist/bringup-liuqin-release-20261126-final/release-verification.json`。该包有 416 个模块、403 项加载项、423 个 preserve 清单输入；镜像及 ramdisk 不随源码入库。

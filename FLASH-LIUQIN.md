@@ -6,20 +6,20 @@ display or with a mismatched module ABI.
 
 ## Build
 
-```bash
-PACK=1 ./build-all.sh
-```
-
 Release kernels must use the frozen #176 config; a fresh
 `gki_defconfig`+fragments merge drops QSEECOM, the Qualcomm audio modules, the
-NVT touch driver and `TMPFS_XATTR`.  Seed the packaged config instead:
+NVT touch driver and `TMPFS_XATTR`. Use the checked-in clean3 seed:
 
 ```bash
-CONFIG_SEED=$PWD/dist/bringup-liuqin-release-20261126/kernel.config \
-  OUT_DIR=/tmp/liuqin-release-out ./build-liuqin.sh
+export CONFIG_SEED=$PWD/arch/arm64/configs/liuqin_clean3_defconfig
+export JOBS=12 LOCALVERSION=+
+./build-all.sh
+./pack-liuqin.sh --no-vendor-dlkm
 ```
 
-The images must exist and their hashes must match the build report:
+The tested clean3 images and hashes are listed in §13 of `BUILD-LIUQIN.md`;
+§7.3 explains how its ramdisk differs from a fresh vendor build. For a local
+build, check the corresponding images against **its own** build report:
 
 ```
 dist/boot.img

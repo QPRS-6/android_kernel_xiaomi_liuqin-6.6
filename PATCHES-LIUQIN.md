@@ -152,13 +152,13 @@ policy) are listed in the audit with their evidence.
   when disabled its hooks are inert and the on-screen syscall/fault/panic
   banners are not linked. `pack-liuqin.sh` also strips `video=vfb` and keeps
   `quiet loglevel=3`, no serial/framebuffer console and enforcing SELinux.
-- The functionfs bring-up wait/logs used to force adb gadget binding were
-  removed; stock functionfs behaviour is restored.
+- FunctionFS waits silently only if the chosen adb interface is not ready
+  to bind; it does not enable adb or delay other USB functions.
 - Test/debug-only modules are deleted from the release vendor ramdisk and from
   the stock load/dep/alias lists. The preserve manifest is regenerated and
   `liuqin_ramdisk_preserve.ko` is rebuilt against the exact release config.
   `debug-regulator` and `qti-regmap-debugfs` remain because audio/display
   drivers depend on them.
-- Release builds must seed the frozen config (`CONFIG_SEED=.../kernel.config`);
+- Release builds must seed `arch/arm64/configs/liuqin_clean3_defconfig`;
   the default `gki_defconfig`+fragments path does not select QSEECOM, the
   audio modules, the NVT touch driver or `TMPFS_XATTR`.

@@ -4,10 +4,11 @@ This tree is a GKI 6.6 kernel plus the Qualcomm vendor modules needed to boot
 the **Xiaomi Pad 6 Pro** (`liuqin`, SM8475 / cape) with the stock HyperOS
 userspace.  The stock kernel is 5.10; this branch is the 6.6 replacement.
 
-The companion vendor-module tree is a separate git repository:
+The companion vendor-module tree is a separate git repository. From the
+parent directory, check out its **`liuqin-24.0`** branch:
 
 ```
-../android_kernel_xiaomi_sm8450-modules-6.6
+git clone -b liuqin-24.0 https://github.com/QPRS-6/android_kernel_xiaomi_liuqin-modules.git android_kernel_xiaomi_sm8450-modules-6.6
 ```
 
 The image built here is meant to be paired with the **stock** vendor
@@ -69,7 +70,8 @@ The complete host-tool list, directory layout and step-by-step commands are in
 **`BUILD-LIUQIN.md`**.  Release kernels must seed the frozen #176 config:
 
 ```bash
-export CONFIG_SEED=$PWD/dist/bringup-liuqin-release-20261126/kernel.config
+export CONFIG_SEED=$PWD/arch/arm64/configs/liuqin_clean3_defconfig
+export JOBS=12 LOCALVERSION=+
 
 # kernel Image + in-tree modules + device trees
 ./build-liuqin.sh
@@ -91,7 +93,9 @@ Useful environment variables:
 | `JOBS` | `nproc` | parallel build jobs |
 | `OUT_DIR` | `./out` | kernel build directory |
 | `DIST_DIR` | `./dist` | staged artifacts |
-| `CONFIG_SEED` | unset | exact `.config` to feed through `olddefconfig` (use the packaged release config) |
+| `CONFIG_SEED` | unset | exact `.config` to feed through `olddefconfig`; the clean3 release seed is tracked in this tree |
+| `LIUQIN_KERNELSU` | `0` | set `1` to build in KernelSU v3.3.1 |
+| `LIUQIN_DROIDSPACES` | `0` | set `1` to enable the tested container options, including user namespaces |
 | `KBUILD_BUILD_VERSION` | `176` | must stay `176` for the preserve module guard |
 | `MODULES_DIR` | `../android_kernel_xiaomi_sm8450-modules-6.6` | vendor modules |
 | `SELINUX_PERMISSIVE` | `0` | set to `1` only for policy bring-up |
@@ -103,6 +107,9 @@ Useful environment variables:
 and `enforcing=0` from the vendor cmdline/bootconfig.  A build with the defaults
 therefore has **no serial console**, **no framebuffer console** and **SELinux
 enforcing**.
+
+For the optional KernelSU + DroidSpaces profile and the exact matching
+`vendor_boot`, see [the build guide, §4.4](BUILD-LIUQIN.md#44-可选kernelsu-与-droidspaces).
 
 ## Flash
 
