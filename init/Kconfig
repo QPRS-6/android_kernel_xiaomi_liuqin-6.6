@@ -705,6 +705,15 @@ config PSI_DEFAULT_DISABLED
 
 	  Say N if unsure.
 
+config LIUQIN_FBTEXT
+	bool "Paint the kernel log onto the bootloader splash framebuffer"
+	default n
+	help
+	  Bring-up diagnostics: render the tail of the kernel log directly into
+	  the vendor splash framebuffer.  This is not a release feature; enable
+	  only when no other log channel is available.
+
+
 endmenu # "CPU/Task time and stats accounting"
 
 config CPU_ISOLATION

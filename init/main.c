@@ -1048,6 +1048,10 @@ unsigned int liuqin_fb_high;
 unsigned int liuqin_fb_stage;
 unsigned int liuqin_fb_fbdev;
 
+#if !IS_ENABLED(CONFIG_LIUQIN_FBTEXT)
+bool liuqin_calibrate;
+#endif
+
 void liuqin_fb_paint_fields(void)
 {
 	u32 *base;

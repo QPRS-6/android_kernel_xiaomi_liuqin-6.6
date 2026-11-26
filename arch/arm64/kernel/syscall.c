@@ -159,13 +159,10 @@ static void el0_svc_common(struct pt_regs *regs, int scno, int sc_nr,
 		/* Nonblocking first-stage uevent polls normally return -EAGAIN. */
 		if (ret < 0 && ret >= -MAX_ERRNO && !uevent_poll &&
 		    (ret != -ENOENT || exec_call || module_call)) {
-			extern void liuqin_fb_note_syscall(int scno, long ret);
-
-			pr_info("init: syscall %d failed (%ld)\n", scno, ret);
-			liuqin_fb_note_syscall(scno, ret);
+			pr_debug("init: syscall %d failed (%ld)\n", scno, ret);
 			if (exec_call)
-				pr_info("init: %s failed (%ld)\n",
-					scno == __NR_execve ? "execve" : "execveat", ret);
+				pr_debug("init: %s failed (%ld)\n",
+					 scno == __NR_execve ? "execve" : "execveat", ret);
 		}
 	}
 

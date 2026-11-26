@@ -160,6 +160,7 @@ if [ -f "${DIST_DIR}/vendor_ramdisk.lz4" ]; then
 	# the opt-in switches below can add them back for a debug build only.
 	VB_CMDLINE=$(printf '%s' "${VB_CMDLINE}" | sed -E \
 		-e 's/(^| )console=ttyMSM0[^ ]*//g' \
+		-e 's/(^| )video=vfb[^ ]*//g' \
 		-e 's/(^| )androidboot\.selinux=permissive//g' \
 		-e 's/(^| )enforcing=0//g' \
 		-e 's/  +/ /g' -e 's/^ //' -e 's/ $//')
@@ -249,7 +250,7 @@ fi
 # The partition is only 27 MiB, so it carries exactly the set that also goes
 # into the vendor_boot ramdisk (core modules + display/GPU): ~19 MiB.
 VD_SRC="${DIST_DIR}/vendor_ramdisk_stage"
-VD_KB=$(du -sk "${VD_SRC}" 2>/dev/null | awk '{print $1}')
+VD_KB=$(du -sk "${VD_SRC}" 2>/dev/null | awk '{print $1}' || true)
 if [ "${DO_VENDOR_DLKM}" = 1 ] && [ -d "${VD_SRC}/lib/modules" ]; then
 	if [ -n "${VD_KB}" ] && [ $((VD_KB * 1024)) -gt "${VENDOR_DLKM_SIZE}" ]; then
 		# ext4 cannot hold it and vendor_dlkm is not even needed: the same

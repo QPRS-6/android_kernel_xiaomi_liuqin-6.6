@@ -362,14 +362,6 @@ void panic(const char *fmt, ...)
 
 	pr_emerg("Kernel panic - not syncing: %s\n", buf);
 
-	/* LIUQIN bring-up: hand the reason straight to the splash renderer, so it
-	 * is always the first line on the panel no matter how much of the log the
-	 * per-CPU dump pushes around afterwards. */
-	{
-		extern void liuqin_fb_panic_banner(const char *msg);
-
-		liuqin_fb_panic_banner(buf);
-	}
 #ifdef CONFIG_DEBUG_BUGVERBOSE
 	/*
 	 * Avoid nested stack-dumping if a panic occurs during oops processing
