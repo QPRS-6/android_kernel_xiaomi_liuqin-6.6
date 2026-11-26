@@ -46,6 +46,8 @@ BASE_DEFCONFIG="gki_defconfig"
 # Point CONFIG_SEED at the packaged kernel.config to feed it through
 # olddefconfig instead of regenerating from gki_defconfig.
 CONFIG_SEED="${CONFIG_SEED:-}"
+# The preserve module's first-stage guard checks the exact "#176" build id.
+KBUILD_BUILD_VERSION="${KBUILD_BUILD_VERSION:-176}"
 # Order matters: platform first, xiaomi common second, device last.
 FRAGMENTS=(
 	"${CONFIG_DIR}/vendor/waipio_perf.config"
@@ -53,7 +55,7 @@ FRAGMENTS=(
 	"${CONFIG_DIR}/vendor/${DEVICE}_GKI.config"
 )
 
-MAKE_ARGS=(O="${OUT_DIR}" ARCH=arm64 LLVM=1)
+MAKE_ARGS=(O="${OUT_DIR}" ARCH=arm64 LLVM=1 KBUILD_BUILD_VERSION="${KBUILD_BUILD_VERSION}")
 
 # Base device trees of the SM8475 platform (dtbo overlays are applied on these).
 BASE_DTBS=(
