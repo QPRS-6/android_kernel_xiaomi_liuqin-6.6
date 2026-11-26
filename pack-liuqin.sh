@@ -41,6 +41,13 @@ DO_VENDOR_DLKM="${VENDOR_DLKM:-1}"
 # run and report what it actually could not find. Drop the switch once the
 # devicetree is clean.
 BOOT_CMDLINE="${BOOT_CMDLINE:-fw_devlink=permissive loglevel=3 quiet}"
+# The first-stage init only imports the vendor-module handoff wrapper when this
+# boot.img cmdline token is present.  Without it the stock init.rc path runs
+# with incompatible 5.10 vendor modules and the device stops at the logo.
+HANDOFF_INIT_RC="${HANDOFF_INIT_RC:-/dev/liuqin-module-handoff/init.rc}"
+if ! printf '%s' "${BOOT_CMDLINE}" | grep -q 'androidboot.init_rc='; then
+	BOOT_CMDLINE="${BOOT_CMDLINE} androidboot.init_rc=${HANDOFF_INIT_RC}"
+fi
 if [ "${FORCE_NORMAL_BOOT:-0}" = 1 ]; then
 	case "${BOOT_CMDLINE}" in
 		*androidboot.force_normal_boot=*) printf 'Conflicting BOOT_CMDLINE normal-boot flag\n' >&2; exit 1 ;;
