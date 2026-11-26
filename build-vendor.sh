@@ -83,10 +83,17 @@ build_cvp() {
 		KBUILD_EXTRA_SYMBOLS="${QCOM}/mmrm-driver/Module.symvers"
 }
 
+build_synx() {
+	msg "synx-kernel"
+	"${KMAKE[@]}" M="${QCOM}/synx-kernel" KBUILD_EXTRA_SYMBOLS=
+}
+
 build_eva() {
 	msg "eva-kernel"
 	"${KMAKE[@]}" M="${QCOM}/eva-kernel" \
-		KBUILD_EXTRA_SYMBOLS="${QCOM}/mmrm-driver/Module.symvers"
+		EVA_ROOT="${QCOM}/eva-kernel" \
+		SYNX_ROOT="${QCOM}/synx-kernel" \
+		KBUILD_EXTRA_SYMBOLS="${QCOM}/mmrm-driver/Module.symvers ${QCOM}/synx-kernel/Module.symvers"
 }
 
 collect() {
@@ -232,6 +239,8 @@ all)
 	build_audio
 	build_video
 	build_camera
+	build_synx
+	build_eva
 	collect
 	;;
 mmrm) build_mmrm ;;
@@ -240,6 +249,7 @@ audio) build_audio ;;
 video) build_video ;;
 camera) build_camera ;;
 cvp) build_cvp ;;
+synx) build_synx ;;
 eva) build_eva ;;
 collect) collect ;;
 ramdisk) build_vendor_ramdisk ;;
