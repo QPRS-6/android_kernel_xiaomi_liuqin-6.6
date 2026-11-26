@@ -22,6 +22,7 @@
 #include <linux/mm.h>
 #include <linux/module.h>
 #include <linux/scatterlist.h>
+#include <linux/delay.h>
 #include <linux/sched/signal.h>
 #include <linux/uio.h>
 #include <linux/vmalloc.h>
@@ -3035,6 +3036,22 @@ static inline struct f_fs_opts *ffs_do_functionfs_bind(struct usb_function *f,
 	func->ffs = ffs_data;
 	func->conf = c;
 	func->gadget = c->cdev->gadget;
+
+	/*
+	 * Android writes the UDC before adbd has pushed its descriptors into
+	 * ep0; functionfs_bind() then fails with -EBADFD and init does not
+	 * retry.  Wait only while the daemon has not reached FFS_ACTIVE.  This
+	 * does not enable adb or select a USB configuration; it just lets the
+	 * normal configfs bind complete once the daemon is ready.  Restrict the
+	 * wait to the adb instance so diag/MTP/ptp binding is never delayed.
+	 */
+	if (ffs_data->state != FFS_ACTIVE && ffs_data->dev_name &&
+	    !strcmp(ffs_data->dev_name, "adb")) {
+		int i;
+
+		for (i = 0; i < 100 && ffs_data->state != FFS_ACTIVE; i++)
+			msleep(100);
+	}
 
 	/*
 	 * in drivers/usb/gadget/configfs.c:configfs_composite_bind()
