@@ -48,6 +48,7 @@ build-liuqin.sh                     kernel Image + dtbs
 build-vendor.sh                     vendor_dlkm modules + vendor_boot ramdisk
 pack-liuqin.sh                      boot.img / vendor_boot.img packaging
 build-all.sh                        one-shot wrapper
+BUILD-LIUQIN.md                     full toolchain/build/pack/flash tutorial
 PATCHES-LIUQIN.md                   what each port does and how
 FLASH-LIUQIN.md                     concise flash checklist
 ```
@@ -64,7 +65,12 @@ FLASH-LIUQIN.md                     concise flash checklist
 
 ## Build
 
+The complete host-tool list, directory layout and step-by-step commands are in
+**`BUILD-LIUQIN.md`**.  Release kernels must seed the frozen #176 config:
+
 ```bash
+export CONFIG_SEED=$PWD/dist/bringup-liuqin-release-20261126/kernel.config
+
 # kernel Image + in-tree modules + device trees
 ./build-liuqin.sh
 
@@ -75,7 +81,7 @@ MODULES_DIR=../android_kernel_xiaomi_sm8450-modules-6.6 ./build-vendor.sh
 ./build-all.sh
 
 # repack boot.img / vendor_boot.img from the stock images
-./pack-liuqin.sh
+./pack-liuqin.sh --no-vendor-dlkm
 ```
 
 Useful environment variables:
@@ -85,6 +91,8 @@ Useful environment variables:
 | `JOBS` | `nproc` | parallel build jobs |
 | `OUT_DIR` | `./out` | kernel build directory |
 | `DIST_DIR` | `./dist` | staged artifacts |
+| `CONFIG_SEED` | unset | exact `.config` to feed through `olddefconfig` (use the packaged release config) |
+| `KBUILD_BUILD_VERSION` | `176` | must stay `176` for the preserve module guard |
 | `MODULES_DIR` | `../android_kernel_xiaomi_sm8450-modules-6.6` | vendor modules |
 | `SELINUX_PERMISSIVE` | `0` | set to `1` only for policy bring-up |
 | `CONSOLE_TTY0` | `0` | set to `1` to mirror the log to the panel |
