@@ -1306,4 +1306,12 @@ config SENSORS_SSC
 	  exercising sensor use-cases. This driver loads firmware files
 	  for SSC and also does time synchronization with DSP clock.
 
+config MSM_EXT_DISPLAY
+	tristate "MSM external display audio/display bridge"
+	depends on EXTCON
+	help
+	  Say Y or M here to enable the MSM external display bridge.  It
+	  provides the audio-codec registration used by the HDMI/DP codec
+	  module and the external-display cable notifications.
+
 endmenu
