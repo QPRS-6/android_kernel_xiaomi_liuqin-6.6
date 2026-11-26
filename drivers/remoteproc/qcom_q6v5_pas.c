@@ -2508,6 +2508,38 @@ static const struct adsp_data waipio_adsp_resource = {
 	.ssctl_id = 0x14,
 };
 
+/* Cape's shipped resource table uses the same ADSP/PAS1 wire identity.
+ * The old qmp_name maps to the common q6v5 load_state lifecycle in 6.6.
+ */
+static const struct adsp_data cape_adsp_resource = {
+	.crash_reason_smem = 423,
+	.firmware_name = "adsp.mdt",
+	.pas_id = 1,
+	.minidump_id = 5,
+	.uses_elf64 = true,
+	.auto_boot = false,
+	.load_state = "adsp",
+	.ssr_name = "lpass",
+	.sysmon_name = "adsp",
+	.ssctl_id = 0x14,
+};
+
+/* Cape CDSP keeps the same PAS18/firmware/minidump identity as waipio and
+ * the common q6v5 "cdsp" load-state lifecycle.
+ */
+static const struct adsp_data cape_cdsp_resource = {
+	.crash_reason_smem = 601,
+	.firmware_name = "cdsp.mdt",
+	.pas_id = 18,
+	.minidump_id = 7,
+	.uses_elf64 = true,
+	.auto_boot = false,
+	.load_state = "cdsp",
+	.ssr_name = "cdsp",
+	.sysmon_name = "cdsp",
+	.ssctl_id = 0x17,
+};
+
 static const struct adsp_data waipio_cdsp_resource = {
 	.crash_reason_smem = 601,
 	.firmware_name = "cdsp.mdt",
@@ -2633,6 +2665,8 @@ static const struct of_device_id adsp_of_match[] = {
 	{ .compatible = "qcom,tuna-wpss-pas", .data = &tuna_wpss_resource},
 	{ .compatible = "qcom,kera-wpss-pas", .data = &kera_wpss_resource},
 	{ .compatible = "qcom,waipio-adsp-pas", .data = &waipio_adsp_resource},
+	{ .compatible = "qcom,cape-adsp-pas", .data = &cape_adsp_resource},
+	{ .compatible = "qcom,cape-cdsp-pas", .data = &cape_cdsp_resource},
 	{ .compatible = "qcom,waipio-cdsp-pas", .data = &waipio_cdsp_resource},
 	{ .compatible = "qcom,waipio-slpi-pas", .data = &waipio_slpi_resource},
 	{ .compatible = "qcom,waipio-modem-pas", .data = &waipio_mpss_resource},

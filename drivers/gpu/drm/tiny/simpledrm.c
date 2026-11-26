@@ -1,9 +1,13 @@
 // SPDX-License-Identifier: GPL-2.0-only
 
 #include <linux/clk.h>
+#include <linux/io.h>
+#include <linux/libnvdimm.h>
+#include <linux/liuqin_fbtext.h>
 #include <linux/of_clk.h>
 #include <linux/minmax.h>
 #include <linux/of_address.h>
+#include <linux/overflow.h>
 #include <linux/platform_data/simplefb.h>
 #include <linux/platform_device.h>
 #include <linux/regulator/consumer.h>
@@ -16,6 +20,7 @@
 #include <drm/drm_damage_helper.h>
 #include <drm/drm_device.h>
 #include <drm/drm_drv.h>
+#include <drm/drm_fb_helper.h>
 #include <drm/drm_fbdev_generic.h>
 #include <drm/drm_format_helper.h>
 #include <drm/drm_gem_atomic_helper.h>
@@ -87,6 +92,20 @@ simplefb_get_validated_format(struct drm_device *dev, const char *format_name)
 		format_name);
 
 	return ERR_PTR(-EINVAL);
+}
+
+static int simplefb_get_validated_size(struct drm_device *dev, int width,
+				      int height, int stride,
+				      const struct drm_format_info *format,
+				      size_t *size)
+{
+	if (width <= 0 || height <= 0 || stride <= 0 ||
+	    stride < drm_format_info_min_pitch(format, 0, width) ||
+	    check_mul_overflow((size_t)stride, (size_t)height, size)) {
+		drm_err(dev, "invalid framebuffer stride or size\n");
+		return -EINVAL;
+	}
+	return 0;
 }
 
 static int
@@ -235,6 +254,8 @@ struct simpledrm_device {
 
 	/* memory management */
 	struct iosys_map screen_base;
+	size_t screen_size;
+	bool screen_cached;
 
 	/* modesetting */
 	uint32_t formats[8];
@@ -248,6 +269,109 @@ struct simpledrm_device {
 static struct simpledrm_device *simpledrm_device_of_dev(struct drm_device *dev)
 {
 	return container_of(dev, struct simpledrm_device, dev);
+}
+
+static size_t simpledrm_get_supported_formats(struct drm_device *dev, u32 native,
+					    u32 *formats, size_t capacity)
+{
+	size_t count, i;
+
+	count = drm_fb_build_fourcc_list(dev, &native, 1, formats, capacity);
+	/* Android recovery requests XBGR8888. Advertise it only for scanouts
+	 * for which drm_fb_blit() implements the inverse R/B conversion.
+	 */
+	if (native != DRM_FORMAT_XRGB8888 && native != DRM_FORMAT_ARGB8888)
+		return count;
+	for (i = 0; i < count; i++) {
+		if (formats[i] == DRM_FORMAT_XBGR8888)
+			return count;
+	}
+	if (count < capacity) {
+		formats[count++] = DRM_FORMAT_XBGR8888;
+		drm_info(dev, "liuqin: simpledrm formats: XBGR8888 emulated\n");
+	}
+	return count;
+}
+
+/* A firmware buffer in mapped RAM must share the linear map's WB attributes. */
+static int simpledrm_device_init_memory(struct simpledrm_device *sdev,
+				       struct resource *res, bool system_memory)
+{
+	struct drm_device *dev = &sdev->dev;
+	struct resource *mem;
+	void *screen_base;
+	void __iomem *screen_base_iomem;
+	int is_ram, ret;
+
+	if (!res || !sdev->screen_size || res->end < res->start ||
+	    resource_size(res) < sdev->screen_size || resource_size(res) > SIZE_MAX) {
+		drm_err(dev, "missing or undersized framebuffer memory resource\n");
+		return -EINVAL;
+	}
+
+	is_ram = region_intersects(res->start, resource_size(res),
+				   IORESOURCE_SYSTEM_RAM, IORES_DESC_NONE);
+	if (is_ram == REGION_MIXED)
+		return -EINVAL;
+	/* Never use a cached scanout without an available cache-writeback API. */
+	if (is_ram == REGION_INTERSECTS && !IS_ENABLED(CONFIG_ARCH_HAS_PMEM_API))
+		return -ENXIO;
+
+	ret = devm_aperture_acquire_from_firmware(dev, res->start, resource_size(res));
+	if (ret) {
+		drm_err(dev, "could not acquire memory range %pr: %d\n", res, ret);
+		return ret;
+	}
+
+	if (is_ram == REGION_INTERSECTS || system_memory) {
+		unsigned long flags = is_ram == REGION_INTERSECTS ? MEMREMAP_WB : MEMREMAP_WC;
+
+		screen_base = devm_memremap(dev->dev, res->start, resource_size(res), flags);
+		if (IS_ERR(screen_base))
+			return PTR_ERR(screen_base);
+		iosys_map_set_vaddr(&sdev->screen_base, screen_base);
+		sdev->screen_cached = is_ram == REGION_INTERSECTS;
+		drm_dbg(dev, "using %s memory framebuffer at %pr\n",
+			sdev->screen_cached ? "cached RAM" : "system", res);
+		return 0;
+	}
+
+	mem = devm_request_mem_region(dev->dev, res->start, resource_size(res),
+				      dev->driver->name);
+	if (!mem) {
+		/* Some firmware I/O ranges cannot be represented by resource handlers. */
+		drm_warn(dev, "could not acquire memory region %pr\n", res);
+		mem = res;
+	}
+
+	screen_base_iomem = devm_ioremap_wc(dev->dev, mem->start, resource_size(mem));
+	if (!screen_base_iomem)
+		return -ENOMEM;
+	iosys_map_set_vaddr_iomem(&sdev->screen_base, screen_base_iomem);
+	drm_dbg(dev, "using I/O memory framebuffer at %pr\n", mem);
+	return 0;
+}
+
+static void simpledrm_flush_screen(struct simpledrm_device *sdev,
+				   const struct drm_rect *clip)
+{
+	size_t offset = 0, size = sdev->screen_size;
+
+	if (!sdev->screen_cached)
+		return;
+	if (clip) {
+		if (clip->y1 < 0 || clip->y2 <= clip->y1 ||
+		    clip->y2 > sdev->mode.vdisplay)
+			return;
+		offset = (size_t)clip->y1 * sdev->pitch;
+		size = (size_t)(clip->y2 - clip->y1) * sdev->pitch;
+	}
+
+	/*
+	 * The exported architecture helper cleans to at least PoC (PoP on arm64).
+	 * No persistence device is involved; only the CPU cache is written back.
+	 */
+	arch_wb_cache_pmem(sdev->screen_base.vaddr + offset, size);
 }
 
 /*
@@ -506,8 +630,13 @@ static void simpledrm_primary_plane_helper_atomic_update(struct drm_plane *plane
 			continue;
 
 		iosys_map_incr(&dst, drm_fb_clip_offset(sdev->pitch, sdev->format, &dst_clip));
-		drm_fb_blit(&dst, &sdev->pitch, sdev->format->format, shadow_plane_state->data,
-			    fb, &damage);
+		ret = drm_fb_blit(&dst, &sdev->pitch, sdev->format->format,
+				  shadow_plane_state->data, fb, &dst_clip);
+		if (ret) {
+			drm_err_ratelimited(dev, "framebuffer blit failed: %d\n", ret);
+			continue;
+		}
+		simpledrm_flush_screen(sdev, &dst_clip);
 	}
 
 	drm_dev_exit(idx);
@@ -527,6 +656,7 @@ static void simpledrm_primary_plane_helper_atomic_disable(struct drm_plane *plan
 
 	/* Clear screen to black if disabled */
 	iosys_map_memset(&sdev->screen_base, 0, 0, sdev->pitch * sdev->mode.vdisplay);
+	simpledrm_flush_screen(sdev, NULL);
 
 	drm_dev_exit(idx);
 }
@@ -698,6 +828,10 @@ static struct simpledrm_device *simpledrm_device_create(struct drm_driver *drv,
 		if (drm_WARN_ON(dev, !stride))
 			return ERR_PTR(-EINVAL);
 	}
+	ret = simplefb_get_validated_size(dev, width, height, stride, format,
+					 &sdev->screen_size);
+	if (ret)
+		return ERR_PTR(ret);
 
 	/*
 	 * Assume a monitor resolution of 96 dpi if physical dimensions
@@ -720,55 +854,10 @@ static struct simpledrm_device *simpledrm_device_create(struct drm_driver *drv,
 	 * Memory management
 	 */
 
-	if (mem) {
-		void *screen_base;
-
-		ret = devm_aperture_acquire_from_firmware(dev, mem->start, resource_size(mem));
-		if (ret) {
-			drm_err(dev, "could not acquire memory range %pr: %d\n", mem, ret);
-			return ERR_PTR(ret);
-		}
-
-		drm_dbg(dev, "using system memory framebuffer at %pr\n", mem);
-
-		screen_base = devm_memremap(dev->dev, mem->start, resource_size(mem), MEMREMAP_WC);
-		if (IS_ERR(screen_base))
-			return screen_base;
-
-		iosys_map_set_vaddr(&sdev->screen_base, screen_base);
-	} else {
-		void __iomem *screen_base;
-
-		res = platform_get_resource(pdev, IORESOURCE_MEM, 0);
-		if (!res)
-			return ERR_PTR(-EINVAL);
-
-		ret = devm_aperture_acquire_from_firmware(dev, res->start, resource_size(res));
-		if (ret) {
-			drm_err(dev, "could not acquire memory range %pr: %d\n", res, ret);
-			return ERR_PTR(ret);
-		}
-
-		drm_dbg(dev, "using I/O memory framebuffer at %pr\n", res);
-
-		mem = devm_request_mem_region(&pdev->dev, res->start, resource_size(res),
-					      drv->name);
-		if (!mem) {
-			/*
-			 * We cannot make this fatal. Sometimes this comes from magic
-			 * spaces our resource handlers simply don't know about. Use
-			 * the I/O-memory resource as-is and try to map that instead.
-			 */
-			drm_warn(dev, "could not acquire memory region %pr\n", res);
-			mem = res;
-		}
-
-		screen_base = devm_ioremap_wc(&pdev->dev, mem->start, resource_size(mem));
-		if (!screen_base)
-			return ERR_PTR(-ENOMEM);
-
-		iosys_map_set_vaddr_iomem(&sdev->screen_base, screen_base);
-	}
+	res = mem ? mem : platform_get_resource(pdev, IORESOURCE_MEM, 0);
+	ret = simpledrm_device_init_memory(sdev, res, !!mem);
+	if (ret)
+		return ERR_PTR(ret);
 
 	/*
 	 * Modesetting
@@ -790,8 +879,8 @@ static struct simpledrm_device *simpledrm_device_create(struct drm_driver *drv,
 
 	/* Primary plane */
 
-	nformats = drm_fb_build_fourcc_list(dev, &format->format, 1,
-					    sdev->formats, ARRAY_SIZE(sdev->formats));
+	nformats = simpledrm_get_supported_formats(dev, format->format, sdev->formats,
+						  ARRAY_SIZE(sdev->formats));
 
 	primary_plane = &sdev->primary_plane;
 	ret = drm_universal_plane_init(dev, primary_plane, 0, &simpledrm_primary_plane_funcs,
@@ -869,8 +958,6 @@ static int simpledrm_probe(struct platform_device *pdev)
 	struct drm_device *dev;
 	unsigned int color_mode;
 	int ret;
-	/* LIUQIN bring-up: report this probe through the high band field. */
-	extern void liuqin_fb_set_fbdev(void);
 
 	sdev = simpledrm_device_create(&simpledrm_driver, pdev);
 	if (IS_ERR(sdev)) {
@@ -882,6 +969,8 @@ static int simpledrm_probe(struct platform_device *pdev)
 	if (ret) {
 		return ret;
 	}
+	/* DRM owns the scanout now, including when fbdev setup must be retried. */
+	liuqin_fb_set_fbdev();
 
 	color_mode = drm_format_info_bpp(sdev->format, 0);
 	if (color_mode == 16)
@@ -889,7 +978,10 @@ static int simpledrm_probe(struct platform_device *pdev)
 
 	drm_fbdev_generic_setup(dev, color_mode);
 
-	liuqin_fb_set_fbdev();	/* green lamp: framebuffer console is up */
+	drm_info(dev, "liuqin: simpledrm %ux%u stride %u %s fbdev %s\n",
+		 sdev->mode.hdisplay, sdev->mode.vdisplay, sdev->pitch,
+		 sdev->screen_cached ? "WB RAM" : "WC",
+		 dev->fb_helper && dev->fb_helper->info ? "ready" : "pending");
 	return 0;
 }
 

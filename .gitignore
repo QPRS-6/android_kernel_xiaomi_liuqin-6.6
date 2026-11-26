@@ -180,3 +180,9 @@ sphinx_*/
 /dist/
 /dt-dump/
 /dt-dump-vb/
+
+# liuqin local build outputs (never commit)
+/dist/
+/out/
+__pycache__/
+*.pyc

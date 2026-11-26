@@ -2518,6 +2518,7 @@ static int spi_geni_probe(struct platform_device *pdev)
 	bool slave_en;
 	struct device *dev = &pdev->dev;
 	struct geni_se *spi_rsc;
+	struct device *clock_dev;
 
 	slave_en  = of_property_read_bool(pdev->dev.of_node,
 			 "qcom,slv-ctrl");
@@ -2538,16 +2539,24 @@ static int spi_geni_probe(struct platform_device *pdev)
 	geni_mas = spi_master_get_devdata(spi);
 	geni_mas->dev = dev;
 	geni_mas->spi_rsc.dev = dev;
-	geni_mas->spi_rsc.wrapper = dev_get_drvdata(dev->parent);
+	geni_mas->wrapper_dev = geni_se_get_wrapper_dev(dev);
+	if (IS_ERR(geni_mas->wrapper_dev)) {
+		ret = PTR_ERR(geni_mas->wrapper_dev);
+		goto spi_geni_probe_err;
+	}
+	geni_mas->spi_rsc.wrapper = dev_get_drvdata(geni_mas->wrapper_dev);
 	spi->dev.of_node = pdev->dev.of_node;
 
 	if (!geni_mas->spi_rsc.wrapper) {
 		dev_err(&pdev->dev, "SE Wrapper is NULL, deferring probe\n");
-		return -EPROBE_DEFER;
+		ret = -EPROBE_DEFER;
+		goto spi_geni_probe_err;
 	}
 
 	spi_get_dt_property(pdev, geni_mas, spi);
-	geni_mas->wrapper_dev = dev->parent;
+	clock_dev = geni_mas->wrapper_dev;
+	if (of_property_match_string(dev->of_node, "clock-names", "m-ahb") >= 0)
+		clock_dev = dev;
 	/*
 	 * For LE, clocks, gpio and icb voting will be provided by
 	 * LA. The SPI operates in GSI mode only for LE usecase,
@@ -2619,14 +2628,14 @@ static int spi_geni_probe(struct platform_device *pdev)
 			goto spi_geni_probe_err;
 		}
 
-		geni_mas->m_ahb_clk = devm_clk_get(dev->parent, "m-ahb");
+		geni_mas->m_ahb_clk = devm_clk_get(clock_dev, "m-ahb");
 		if (IS_ERR(geni_mas->m_ahb_clk)) {
 			ret = PTR_ERR(geni_mas->m_ahb_clk);
 			dev_err(&pdev->dev, "Err getting M AHB clk %d\n", ret);
 			goto spi_geni_probe_err;
 		}
 
-		geni_mas->s_ahb_clk = devm_clk_get(dev->parent, "s-ahb");
+		geni_mas->s_ahb_clk = devm_clk_get(clock_dev, "s-ahb");
 		if (IS_ERR(geni_mas->s_ahb_clk)) {
 			ret = PTR_ERR(geni_mas->s_ahb_clk);
 			dev_err(&pdev->dev, "Err getting S AHB clk %d\n", ret);
@@ -2749,6 +2758,7 @@ static int spi_geni_probe(struct platform_device *pdev)
 
 	return ret;
 spi_geni_probe_err:
+	platform_set_drvdata(pdev, NULL);
 	dev_info(&pdev->dev, "%s: ret:%d\n", __func__, ret);
 	spi_master_put(spi);
 	return ret;
@@ -3119,4 +3129,3 @@ module_exit(spi_dev_exit);
 
 MODULE_LICENSE("GPL");
 MODULE_ALIAS("platform:spi_geni");
-

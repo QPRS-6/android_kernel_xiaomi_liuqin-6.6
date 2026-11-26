@@ -36,6 +36,7 @@ static const struct dm_default_key_cipher {
  * @sector_size: crypto sector size in bytes (usually 4096)
  * @sector_bits: log2(sector_size)
  * @key: the encryption key to use
+ * @key_started: whether blk_crypto_start_using_key() succeeded
  * @max_dun: the maximum DUN that may be used (computed from other params)
  */
 struct default_key_c {
@@ -47,6 +48,7 @@ struct default_key_c {
 	unsigned int sector_bits;
 	struct blk_crypto_key key;
 	enum blk_crypto_key_type key_type;
+	bool key_started;
 	u64 max_dun;
 };
 
@@ -67,7 +69,9 @@ static void default_key_dtr(struct dm_target *ti)
 	struct default_key_c *dkc = ti->private;
 
 	if (dkc->dev) {
-		blk_crypto_evict_key(dkc->dev->bdev, &dkc->key);
+		/* Failed construction can leave the key or fallback uninitialized. */
+		if (dkc->key_started)
+			blk_crypto_evict_key(dkc->dev->bdev, &dkc->key);
 		dm_put_device(ti, dkc->dev);
 	}
 	kfree_sensitive(dkc->cipher_string);
@@ -262,6 +266,7 @@ static int default_key_ctr(struct dm_target *ti, unsigned int argc, char **argv)
 		ti->error = "Error starting to use blk-crypto";
 		goto bad;
 	}
+	dkc->key_started = true;
 
 	ti->num_flush_bios = 1;
 

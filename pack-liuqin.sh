@@ -13,6 +13,7 @@
 #   ./pack-liuqin.sh                       # uses ../incoming/liuqin as stock dir
 #   STOCK_DIR=/path ./pack-liuqin.sh
 #   ./pack-liuqin.sh --no-vendor-dlkm
+#   BOOT_RAMDISK=/path/to/test-ramdisk FORCE_NORMAL_BOOT=1 ./pack-liuqin.sh --no-vendor-dlkm
 #
 set -euo pipefail
 
@@ -27,11 +28,11 @@ IMAGE="${DIST_DIR}/Image"
 
 # vendor_dlkm partition is 27 MiB on liuqin (fastboot getvar partition-size:vendor_dlkm)
 VENDOR_DLKM_SIZE="${VENDOR_DLKM_SIZE:-28311552}"
-DO_VENDOR_DLKM=1
-[ "${1:-}" = "--no-vendor-dlkm" ] && DO_VENDOR_DLKM=0
 # liuqin's vendor_dlkm is only 27 MiB: the modules are shipped in the
-# vendor_boot vendor ramdisk instead, so a vendor_dlkm image is opt-in.
+# vendor_boot vendor ramdisk instead. The command-line skip wins over the
+# environment, so --no-vendor-dlkm cannot accidentally produce a flash target.
 DO_VENDOR_DLKM="${VENDOR_DLKM:-1}"
+[ "${1:-}" = "--no-vendor-dlkm" ] && DO_VENDOR_DLKM=0
 
 # fw_devlink refuses to call ->probe() at all while any devicetree supplier of
 # the node is still unbound, so every "missing resource" shows up as a silent
@@ -39,7 +40,13 @@ DO_VENDOR_DLKM="${VENDOR_DLKM:-1}"
 # the eUSB2 PHY problem for several rounds). Permissive mode lets the probe
 # run and report what it actually could not find. Drop the switch once the
 # devicetree is clean.
-BOOT_CMDLINE="${BOOT_CMDLINE:-fw_devlink=permissive}"
+BOOT_CMDLINE="${BOOT_CMDLINE:-fw_devlink=permissive loglevel=3 quiet}"
+if [ "${FORCE_NORMAL_BOOT:-0}" = 1 ]; then
+	case "${BOOT_CMDLINE}" in
+		*androidboot.force_normal_boot=*) printf 'Conflicting BOOT_CMDLINE normal-boot flag\n' >&2; exit 1 ;;
+	esac
+	BOOT_CMDLINE="${BOOT_CMDLINE} androidboot.force_normal_boot=1"
+fi
 
 msg() { printf '\033[1;32m==>\033[0m %s\n' "$*"; }
 die() { printf '\033[1;31m!!!\033[0m %s\n' "$*" >&2; exit 1; }
@@ -56,6 +63,11 @@ BOOT_ARGS=$(python3 "${TOOLS}/unpack_bootimg.py" \
 	--boot_img "${STOCK_DIR}/boot.img" --out "${WORK_DIR}/boot" \
 	--format mkbootimg)
 [ -f "${WORK_DIR}/boot/ramdisk" ] || die "stock ramdisk not extracted"
+SELECTED_BOOT_RAMDISK="${BOOT_RAMDISK:-${WORK_DIR}/boot/ramdisk}"
+[ -f "${SELECTED_BOOT_RAMDISK}" ] || die "boot ramdisk override not found: ${SELECTED_BOOT_RAMDISK}"
+if [ -n "${BOOT_RAMDISK:-}" ]; then
+	msg "using explicit test boot ramdisk: ${SELECTED_BOOT_RAMDISK}"
+fi
 
 # unpack_bootimg prints the arguments needed to rebuild the image; reuse the
 # version fields and build the rest ourselves (the stock cmdline is empty and
@@ -69,7 +81,7 @@ python3 "${TOOLS}/mkbootimg.py" \
 	--os_patch_level "${OS_PATCH:-2025-09}" \
 	--cmdline "${BOOT_CMDLINE}" \
 	--kernel "${IMAGE}" \
-	--ramdisk "${WORK_DIR}/boot/ramdisk" \
+	--ramdisk "${SELECTED_BOOT_RAMDISK}" \
 	--output "${DIST_DIR}/boot.img"
 
 ################################################################################
@@ -144,17 +156,37 @@ if [ -f "${DIST_DIR}/vendor_ramdisk.lz4" ]; then
 	VB_DOFF=$(printf '%s' "${VB_ARGS}" | grep -o -- '--dtb_offset [^ ]*' | awk '{print $2}')
 	VB_CMDLINE=$(printf '%s' "${VB_ARGS}" | sed -n 's/.*--vendor_cmdline \(.*\) --board.*/\1/p' | tr -d "'")
 	VB_BOOTCONFIG="${WORK_DIR}/vendor_boot/bootconfig"
-	# SELinux permissive: the third party userspace ships a policy written for
-	# the 5.10 kernel, so let the 6.6 kernel boot before enforcing anything.
-	# Both the vendor cmdline and the bootconfig trailer carry the parameter,
-	# plus enforcing=0 so the LSM starts permissive as well.
-	if [ "${SELINUX_PERMISSIVE:-1}" = 1 ]; then
-		msg "selinux: permissive (androidboot.selinux=permissive, enforcing=0)"
+	# Strip the stock serial console and permissive tokens unconditionally;
+	# the opt-in switches below can add them back for a debug build only.
+	VB_CMDLINE=$(printf '%s' "${VB_CMDLINE}" | sed -E \
+		-e 's/(^| )console=ttyMSM0[^ ]*//g' \
+		-e 's/(^| )androidboot\.selinux=permissive//g' \
+		-e 's/(^| )enforcing=0//g' \
+		-e 's/  +/ /g' -e 's/^ //' -e 's/ $//')
+	grep -v '^androidboot\.selinux=permissive$' "${VB_BOOTCONFIG}" \
+		> "${WORK_DIR}/vendor_boot/bootconfig.enforcing" || true
+	VB_BOOTCONFIG="${WORK_DIR}/vendor_boot/bootconfig.enforcing"
+	# SELinux enforcing is the default.  The third party policy was written
+	# for the 5.10 kernel, so permissive remains an explicit debug switch.
+	if [ "${SELINUX_PERMISSIVE:-0}" = 1 ]; then
+		msg "selinux: permissive (debug switch)"
 		cp "${VB_BOOTCONFIG}" "${WORK_DIR}/vendor_boot/bootconfig.permissive"
 		printf 'androidboot.selinux=permissive\n' \
 			>> "${WORK_DIR}/vendor_boot/bootconfig.permissive"
 		VB_BOOTCONFIG="${WORK_DIR}/vendor_boot/bootconfig.permissive"
 		VB_CMDLINE="${VB_CMDLINE} androidboot.selinux=permissive enforcing=0"
+	else
+		msg "selinux: enforcing"
+	fi
+	if [ "${FORCE_NORMAL_BOOT:-0}" = 1 ]; then
+		msg "normal Android init requested (androidboot.force_normal_boot=1)"
+		case "${VB_CMDLINE}" in
+			*androidboot.force_normal_boot=*) die "conflicting vendor normal-boot cmdline flag" ;;
+		esac
+		python3 "${TOOLS}/normal_bootconfig.py" "${VB_BOOTCONFIG}" \
+			"${WORK_DIR}/vendor_boot/bootconfig.normal"
+		VB_BOOTCONFIG="${WORK_DIR}/vendor_boot/bootconfig.normal"
+		VB_CMDLINE="${VB_CMDLINE} androidboot.force_normal_boot=1"
 	fi
 	# PSTORE_BLK=1: pstore/blk "best effort" mode, writing panic/console output
 	# to the partition named by CONFIG_PSTORE_BLK_BLKDEV (dtbo_b here). The
@@ -168,8 +200,8 @@ if [ -f "${DIST_DIR}/vendor_ramdisk.lz4" ]; then
 	# CONSOLE_TTY0=1: also send the kernel log to the VT console. SimpleDRM
 	# binds it to the framebuffer the bootloader left running (see step 5 in
 	# liuqin_GKI.config), so panics can be read straight off the LCD.
-	if [ "${CONSOLE_TTY0:-1}" = 1 ]; then
-		msg "console: extra tty0 for the framebuffer console"
+	if [ "${CONSOLE_TTY0:-0}" = 1 ]; then
+		msg "console: extra tty0 for the framebuffer console (debug switch)"
 		VB_CMDLINE="${VB_CMDLINE} console=tty0"
 	fi
 	# DIAG=1: rule out pointer auth / BTI / KASLR problems and keep every
@@ -181,6 +213,15 @@ if [ -f "${DIST_DIR}/vendor_ramdisk.lz4" ]; then
 	if [ "${DIAG:-0}" = 1 ]; then
 		msg "diag: arm64.nopauth nokaslr ignore_loglevel"
 		VB_CMDLINE="${VB_CMDLINE} arm64.nopauth arm64.nobti nokaslr ignore_loglevel"
+	fi
+	# Isolated diagnostics only: g_serial owns the UDC, so Android configfs
+	# and ADB cannot bind it until the serial gadget is explicitly disabled.
+	# Keep this off in ordinary packages, and validate the matching config
+	# rather than assuming that a console= parameter enables the driver.
+	if [ "${USB_SERIAL_CONSOLE:-0}" = 1 ]; then
+		msg "temporary kernel USB console: ttyGS0 (UDC reserved for g_serial)"
+		VB_CMDLINE=$(python3 "${TOOLS}/usb_console_cmdline.py" \
+			"${DIST_DIR}/kernel.config" "${VB_CMDLINE}")
 	fi
 	python3 "${TOOLS}/mkbootimg.py" \
 		--header_version 4 \
@@ -228,23 +269,32 @@ fi
 
 ################################################################################
 msg "artifacts"
-( cd "${DIST_DIR}" && ls -lh boot.img dtbo.img vbmeta.img vendor_dlkm.img 2>/dev/null || true )
-( cd "${DIST_DIR}" && sha256sum boot.img dtbo.img vbmeta.img 2>/dev/null || true )
+ARTIFACTS=(boot.img vbmeta.img)
+[ ! -f "${DIST_DIR}/dtbo.img" ] || ARTIFACTS+=(dtbo.img)
+if [ -n "${VB_OUT:-}" ]; then
+	ARTIFACTS+=("${VB_OUT##*/}")
+fi
+if [ "${DO_VENDOR_DLKM}" = 1 ] && [ -f "${DIST_DIR}/vendor_dlkm.img" ]; then
+	ARTIFACTS+=(vendor_dlkm.img)
+fi
+( cd "${DIST_DIR}" && ls -lh "${ARTIFACTS[@]}" && sha256sum "${ARTIFACTS[@]}" )
 
 cat <<'EOF'
 
 Flash (bootloader unlocked, device in fastboot):
 
-  fastboot flash boot        dist/boot.img
-  fastboot flash vendor_boot dist/vendor_boot.selfdt.img   # modules (LZ4) + our platform dtb
-  fastboot flash dtbo        ../incoming/liuqin/dtbo.img   # must pair with that dtb
-  fastboot flash vbmeta      dist/vbmeta.img
 EOF
 
-if [ -f "${DIST_DIR}/vendor_dlkm.img" ]; then
-	echo "  fastboot flash vendor_dlkm dist/vendor_dlkm.img           # same modules, 27 MiB partition"
-else
-	echo "  (no vendor_dlkm.img: the modules are loaded from the vendor_boot ramdisk)"
+printf '  fastboot flash boot        %q\n' "${DIST_DIR}/boot.img"
+if [ -n "${VB_OUT:-}" ]; then
+	printf '  fastboot flash vendor_boot %q\n' "${VB_OUT}"
+fi
+if [ -f "${DIST_DIR}/dtbo.img" ]; then
+	printf '  fastboot flash dtbo        %q\n' "${DIST_DIR}/dtbo.img"
+fi
+printf '  fastboot flash vbmeta      %q\n' "${DIST_DIR}/vbmeta.img"
+if [ "${DO_VENDOR_DLKM}" = 1 ] && [ -f "${DIST_DIR}/vendor_dlkm.img" ]; then
+	printf '  fastboot flash vendor_dlkm %q\n' "${DIST_DIR}/vendor_dlkm.img"
 fi
 
 cat <<'EOF'

@@ -40,6 +40,7 @@ enum geni_se_protocol_type {
 
 struct geni_wrapper;
 struct clk;
+struct device;
 
 enum geni_icc_path_index {
 	GENI_TO_CORE,
@@ -492,6 +493,8 @@ void geni_se_config_packing(struct geni_se *se, int bpw, int pack_words,
 int geni_se_resources_off(struct geni_se *se);
 
 int geni_se_resources_on(struct geni_se *se);
+
+struct device *geni_se_get_wrapper_dev(struct device *dev);
 
 int geni_se_clk_tbl_get(struct geni_se *se, unsigned long **tbl);
 

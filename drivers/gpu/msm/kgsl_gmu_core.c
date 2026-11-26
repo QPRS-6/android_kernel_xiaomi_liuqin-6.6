@@ -19,21 +19,23 @@ static const struct of_device_id gmu_match_table[] = {
 	{},
 };
 
-void __init gmu_core_register(void)
+int __init gmu_core_register(void)
 {
 	const struct of_device_id *match;
 	struct device_node *node;
+	int ret;
 
 	node = of_find_matching_node_and_match(NULL, gmu_match_table,
 		&match);
 	if (!node)
-		return;
+		return 0;
 
-	platform_driver_register((struct platform_driver *) match->data);
+	ret = platform_driver_register((struct platform_driver *) match->data);
 	of_node_put(node);
+	return ret;
 }
 
-void __exit gmu_core_unregister(void)
+void gmu_core_unregister(void)
 {
 	const struct of_device_id *match;
 	struct device_node *node;

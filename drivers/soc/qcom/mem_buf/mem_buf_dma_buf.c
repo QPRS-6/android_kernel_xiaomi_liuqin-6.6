@@ -8,6 +8,7 @@
 
 #include <linux/highmem.h>
 #include <linux/mem-buf-exporter.h>
+#include <linux/module.h>
 #include "mem-buf-dev.h"
 #include "mem-buf-gh.h"
 #include "mem-buf-ids.h"
@@ -257,21 +258,85 @@ struct mem_buf_vmperm *to_mem_buf_vmperm(struct dma_buf *dmabuf)
 }
 EXPORT_SYMBOL_GPL(to_mem_buf_vmperm);
 
+static int mem_buf_set_destructor_once(struct mem_buf_vmperm *vmperm,
+				       mem_buf_dma_buf_destructor dtor,
+				       void *dtor_data)
+{
+	int ret = 0;
+
+	mutex_lock(&vmperm->lock);
+	if (vmperm->dtor) {
+		ret = -EBUSY;
+	} else {
+		vmperm->dtor = dtor;
+		vmperm->dtor_data = dtor_data;
+	}
+	mutex_unlock(&vmperm->lock);
+	return ret;
+}
+
 int mem_buf_dma_buf_set_destructor(struct dma_buf *buf,
 				   mem_buf_dma_buf_destructor dtor,
 				   void *dtor_data)
 {
-	struct mem_buf_vmperm *vmperm = to_mem_buf_vmperm(buf);
+	struct mem_buf_vmperm *vmperm;
 
-	if (IS_ERR(vmperm))
-		return PTR_ERR(vmperm);
+	if (!buf || !dtor)
+		return -EINVAL;
+	vmperm = to_mem_buf_vmperm(buf);
+	if (IS_ERR_OR_NULL(vmperm))
+		return vmperm ? PTR_ERR(vmperm) : -EINVAL;
 
-	vmperm->dtor = dtor;
-	vmperm->dtor_data = dtor_data;
-
-	return 0;
+	return mem_buf_set_destructor_once(vmperm, dtor, dtor_data);
 }
 EXPORT_SYMBOL_GPL(mem_buf_dma_buf_set_destructor);
+
+struct mem_buf_owned_destructor {
+	mem_buf_dma_buf_destructor function;
+	void *data;
+	struct module *owner;
+};
+
+static int mem_buf_call_owned_destructor(void *data)
+{
+	struct mem_buf_owned_destructor *destructor = data;
+	int ret;
+
+	/* Drop the owner's reference only after returning to this core wrapper. */
+	ret = destructor->function(destructor->data);
+	module_put(destructor->owner);
+	kfree(destructor);
+	return ret;
+}
+
+int mem_buf_dma_buf_set_destructor_owned(struct dma_buf *buf,
+					 mem_buf_dma_buf_destructor function,
+					 void *data, struct module *owner)
+{
+	struct mem_buf_owned_destructor *destructor;
+	int ret;
+
+	if (!buf || !function)
+		return -EINVAL;
+	destructor = kmalloc(sizeof(*destructor), GFP_KERNEL);
+	if (!destructor)
+		return -ENOMEM;
+	if (!try_module_get(owner)) {
+		kfree(destructor);
+		return -ENODEV;
+	}
+	destructor->function = function;
+	destructor->data = data;
+	destructor->owner = owner;
+	ret = mem_buf_dma_buf_set_destructor(buf, mem_buf_call_owned_destructor,
+					   destructor);
+	if (ret) {
+		module_put(owner);
+		kfree(destructor);
+	}
+	return ret;
+}
+EXPORT_SYMBOL_GPL(mem_buf_dma_buf_set_destructor_owned);
 
 /*
  * With CFI enabled, ops->attach must be set from *this* modules in order

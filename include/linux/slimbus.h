@@ -178,6 +178,11 @@ struct slim_device *slim_get_device(struct slim_controller *ctrl,
 				    struct slim_eaddr *e_addr);
 int slim_get_logical_addr(struct slim_device *sbdev);
 
+/* Opt in during probe when software binding must outlive slave power-off.
+ * This does not assign a logical address or make hardware transfers valid.
+ */
+int devm_slim_set_address_on_demand(struct slim_device *sbdev);
+
 /* Information Element management messages */
 #define SLIM_MSG_MC_REQUEST_INFORMATION          0x20
 #define SLIM_MSG_MC_REQUEST_CLEAR_INFORMATION    0x21

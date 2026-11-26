@@ -35,6 +35,8 @@
 #include <uapi/linux/msm_geni_serial.h>
 
 static bool con_enabled = IS_ENABLED(CONFIG_SERIAL_MSM_GENI_CONSOLE_DEFAULT_ENABLED);
+module_param(con_enabled, bool, 0444);
+MODULE_PARM_DESC(con_enabled, "Enable the optional console UART, not the Bluetooth HSUART");
 
 /* UART specific GENI registers */
 #define SE_UART_LOOPBACK_CFG		(0x22C)
@@ -427,6 +429,9 @@ struct msm_geni_serial_port {
 	bool m_cmd;
 	bool s_cmd;
 	bool wakeup_enabled;
+	bool irq_requested;
+	bool wakeup_irq_requested;
+	bool clocks_on;
 	struct completion m_cmd_timeout;
 	struct completion s_cmd_timeout;
 	spinlock_t rx_lock;
@@ -683,7 +688,7 @@ int msm_geni_serial_resources_on(struct msm_geni_serial_port *port)
 	if (ret) {
 		UART_LOG_DBG(port->ipc_log_misc, port->uport.dev,
 			     "%s: Error %d geni_icc_enable failed\n", __func__, ret);
-		return ret;
+		goto err_icc;
 	}
 
 	UART_LOG_DBG(port->ipc_log_misc, port->uport.dev, "%s: ICC BW voting\n", __func__);
@@ -691,7 +696,7 @@ int msm_geni_serial_resources_on(struct msm_geni_serial_port *port)
 	if (ret) {
 		UART_LOG_DBG(port->ipc_log_misc, port->uport.dev,
 			     "%s: Error %d ICC BW voting failed\n", __func__, ret);
-		return ret;
+		goto err_icc;
 	}
 
 	UART_LOG_DBG(port->ipc_log_misc, port->uport.dev, "%s: geni_se_common_clks_on\n", __func__);
@@ -699,8 +704,9 @@ int msm_geni_serial_resources_on(struct msm_geni_serial_port *port)
 	if (ret) {
 		UART_LOG_DBG(port->ipc_log_misc, port->uport.dev,
 			     "%s: Error %d geni_se_common_clks_on failed\n", __func__, ret);
-		return ret;
+		goto err_icc;
 	}
+	port->clocks_on = true;
 
 	UART_LOG_DBG(port->ipc_log_misc, port->uport.dev, "%s: GENI_OUTPUT_CTRL write\n", __func__);
 	/*
@@ -714,6 +720,12 @@ int msm_geni_serial_resources_on(struct msm_geni_serial_port *port)
 			       port->uart_kpi, start_time, 0, 0);
 
 	return ret;
+
+err_icc:
+	/* ICC enable can fail after enabling earlier paths. */
+	geni_icc_disable(&port->se);
+	pinctrl_select_state(rsc->geni_pinctrl, rsc->geni_gpio_sleep);
+	return ret;
 }
 
 int msm_geni_serial_resources_off(struct msm_geni_serial_port *port)
@@ -725,6 +737,7 @@ int msm_geni_serial_resources_off(struct msm_geni_serial_port *port)
 		return -EINVAL;
 
 	geni_se_common_clks_off(rsc->se_clk, rsc->m_ahb_clk, rsc->s_ahb_clk);
+	port->clocks_on = false;
 
 	/* Set BW for register access */
 	ret = geni_icc_disable(&port->se);
@@ -734,7 +747,8 @@ int msm_geni_serial_resources_off(struct msm_geni_serial_port *port)
 		return ret;
 	}
 
-	if (port->port_state == UART_PORT_CLOSED_SHUTDOWN) {
+	if (port->port_state == UART_PORT_CLOSED_SHUTDOWN &&
+	    !IS_ERR_OR_NULL(rsc->geni_gpio_shutdown)) {
 		ret = pinctrl_select_state(rsc->geni_pinctrl, rsc->geni_gpio_shutdown);
 		if (ret)
 			UART_LOG_DBG(port->ipc_log_misc, port->uport.dev,
@@ -1501,13 +1515,15 @@ static int msm_geni_serial_power_on(struct uart_port *uport)
 				UART_LOG_DBG(port->ipc_log_pwr, uport->dev,
 					     "%s:Manual RPM CB failed %d\n", __func__, ret);
 			} else {
-				pm_runtime_get_noresume(uport->dev);
 				pm_runtime_set_active(uport->dev);
 			}
 			pm_runtime_enable(uport->dev);
 			if (lock)
 				mutex_unlock(&tport->mutex);
+			if (ret)
+				return ret;
 		}
+		pm_runtime_get_noresume(uport->dev);
 	} else {
 		ret = pm_runtime_get_sync(uport->dev);
 		if (ret < 0) {
@@ -1534,6 +1550,8 @@ static void msm_geni_serial_power_off(struct uart_port *uport)
 	if (pm_runtime_enabled(uport->dev)) {
 		pm_runtime_mark_last_busy(uport->dev);
 		pm_runtime_put_autosuspend(uport->dev);
+	} else {
+		pm_runtime_put_noidle(uport->dev);
 	}
 }
 
@@ -3765,6 +3783,7 @@ static void msm_geni_serial_shutdown(struct uart_port *uport)
 	struct device *tx_dev = port->wrapper_dev;
 	int ret = 0, j = 0, i, timeout;
 	unsigned long long start_time;
+	bool power_vote = false;
 
 	UART_LOG_DBG(port->ipc_log_misc, uport->dev, "%s: %d\n", __func__, true);
 	port->port_state = UART_PORT_SHUTDOWN_IN_PROGRESS;
@@ -3777,8 +3796,15 @@ static void msm_geni_serial_shutdown(struct uart_port *uport)
 		console_stop(uport->cons);
 		disable_irq(uport->irq);
 	} else {
-		if (!port->ioctl_count)
-			msm_geni_serial_power_on(uport);
+		if (!port->ioctl_count) {
+			ret = msm_geni_serial_power_on(uport);
+			if (ret) {
+				UART_LOG_DBG(port->ipc_log_pwr, uport->dev,
+					     "%s: Failed to power on %d\n", __func__, ret);
+				goto exit_shutdown;
+			}
+		}
+		power_vote = true;
 
 		if (port->xfer_mode == GENI_GPI_DMA) {
 			/* From the framework every time the stop
@@ -3833,7 +3859,7 @@ static void msm_geni_serial_shutdown(struct uart_port *uport)
 			port->ioctl_count = 0;
 		}
 
-		if (pm_runtime_enabled(uport->dev)) {
+		if (power_vote && pm_runtime_enabled(uport->dev)) {
 			ret = pm_runtime_put_sync_suspend(uport->dev);
 			if (ret < 0)
 				UART_LOG_DBG(port->ipc_log_pwr, uport->dev,
@@ -3854,6 +3880,8 @@ static void msm_geni_serial_shutdown(struct uart_port *uport)
 					j++;
 				} while (j <= SUSPEND_RETRY_COUNT);
 			}
+		} else if (power_vote) {
+			msm_geni_serial_power_off(uport);
 		}
 
 		if (j == SUSPEND_RETRY_COUNT + 1) {
@@ -3881,6 +3909,7 @@ static void msm_geni_serial_shutdown(struct uart_port *uport)
 		port->current_termios = NULL;
 		port->count = 0;
 	}
+exit_shutdown:
 	port->port_state = UART_PORT_CLOSED_SHUTDOWN;
 	geni_capture_stop_time(&port->se, port->ipc_log_kpi, __func__,
 			       port->uart_kpi, start_time, 0, 0);
@@ -4599,6 +4628,7 @@ static void msm_geni_serial_hs_pm(struct uart_port *uport,
 		unsigned int new_state, unsigned int old_state)
 {
 	struct msm_geni_serial_port *port = GET_DEV_PORT(uport);
+	int ret;
 
 	/*
 	 * This will get call for system suspend/resume and
@@ -4614,13 +4644,20 @@ static void msm_geni_serial_hs_pm(struct uart_port *uport,
 	if (old_state == UART_PM_STATE_UNDEFINED)
 		old_state = UART_PM_STATE_OFF;
 	if (new_state == UART_PM_STATE_ON && old_state == UART_PM_STATE_OFF) {
-		msm_geni_serial_resources_on(port);
+		ret = msm_geni_serial_resources_on(port);
+		if (ret) {
+			msm_geni_update_uart_error_code(port, UART_ERROR_SE_RESOURCES_ON_FAIL);
+			return;
+		}
 		msm_geni_enable_disable_se_clk(uport, true);
 		atomic_set(&port->is_clock_off, 0);
-	} else if (new_state == UART_PM_STATE_OFF && old_state == UART_PM_STATE_ON) {
+	} else if (new_state == UART_PM_STATE_OFF && old_state == UART_PM_STATE_ON &&
+		   port->clocks_on) {
 		atomic_set(&port->is_clock_off, 1);
 		msm_geni_enable_disable_se_clk(uport, false);
-		msm_geni_serial_resources_off(port);
+		ret = msm_geni_serial_resources_off(port);
+		if (ret)
+			msm_geni_update_uart_error_code(port, UART_ERROR_SE_RESOURCES_OFF_FAIL);
 	}
 }
 
@@ -4673,7 +4710,7 @@ static const struct of_device_id msm_geni_device_tbl[] = {
 	{},
 };
 
-static void msm_geni_serial_init_gsi(struct uart_port *uport)
+static int msm_geni_serial_init_gsi(struct uart_port *uport)
 {
 	struct msm_geni_serial_port *port = GET_DEV_PORT(uport);
 	int ret;
@@ -4682,35 +4719,42 @@ static void msm_geni_serial_init_gsi(struct uart_port *uport)
 	if (ret) {
 		UART_LOG_DBG(port->ipc_log_misc, port->uport.dev,
 			     "%s: Error %d geni_icc_enable failed\n", __func__, ret);
-		return;
+		geni_icc_disable(&port->se);
+		return ret;
 	}
 
 	ret = geni_icc_set_bw(&port->se);
 	if (ret) {
 		UART_LOG_DBG(port->ipc_log_misc, port->uport.dev,
 			     "%s: Error %d ICC BW voting failed\n", __func__, ret);
-		return;
+		geni_icc_disable(&port->se);
+		return ret;
 	}
 	port->gsi_mode = geni_read_reg(uport->membase, GENI_IF_DISABLE_RO) & FIFO_IF_DISABLE;
 	ret = geni_icc_disable(&port->se);
 	if (ret) {
 		UART_LOG_DBG(port->ipc_log_misc, port->uport.dev,
 			     "%s: Error %d geni_icc_disable failed\n", __func__, ret);
-		return;
+		return ret;
 	}
 
 	dev_info(uport->dev, "gsi_mode:%d\n", port->gsi_mode);
 	if (port->gsi_mode) {
 		port->gsi = devm_kzalloc(uport->dev, sizeof(*port->gsi), GFP_KERNEL);
+		if (!port->gsi)
+			return -ENOMEM;
 		port->xfer_mode = GENI_GPI_DMA;
 		port->tx_wq = alloc_workqueue("%s", WQ_UNBOUND | WQ_HIGHPRI, 1,
 					      dev_name(uport->dev));
 		port->rx_wq = alloc_workqueue("%s", WQ_UNBOUND | WQ_HIGHPRI, 1,
 					      dev_name(uport->dev));
+		if (!port->tx_wq || !port->rx_wq)
+			return -ENOMEM;
 		INIT_WORK(&port->tx_xfer_work, msm_geni_uart_gsi_xfer_tx);
 		INIT_WORK(&port->rx_cancel_work, msm_geni_uart_gsi_cancel_rx);
 		INIT_WORK(&port->tx_cancel_work, msm_geni_uart_gsi_cancel_tx);
 	}
+	return 0;
 }
 
 static int msm_geni_se_clks_on_off(struct msm_geni_serial_port *port, bool clk_on)
@@ -4722,6 +4766,7 @@ static int msm_geni_se_clks_on_off(struct msm_geni_serial_port *port, bool clk_o
 		if (ret) {
 			UART_LOG_DBG(port->ipc_log_misc, port->uport.dev,
 				     "%s: Error %d geni_icc_enable failed\n", __func__, ret);
+			geni_icc_disable(&port->se);
 			return ret;
 		}
 
@@ -4729,16 +4774,24 @@ static int msm_geni_se_clks_on_off(struct msm_geni_serial_port *port, bool clk_o
 		if (ret) {
 			UART_LOG_DBG(port->ipc_log_misc, port->uport.dev,
 				     "%s: Error %d ICC BW voting failed\n", __func__, ret);
+			geni_icc_disable(&port->se);
 			return ret;
 		}
 
-		geni_se_common_clks_on(port->serial_rsc.se_clk, port->serial_rsc.m_ahb_clk,
-				       port->serial_rsc.s_ahb_clk);
+		ret = geni_se_common_clks_on(port->serial_rsc.se_clk,
+					   port->serial_rsc.m_ahb_clk,
+					   port->serial_rsc.s_ahb_clk);
+		if (ret) {
+			geni_icc_disable(&port->se);
+			return ret;
+		}
+		port->clocks_on = true;
 		msm_geni_enable_disable_se_clk(&port->uport, true);
 	} else {
 		msm_geni_enable_disable_se_clk(&port->uport, false);
 		geni_se_common_clks_off(port->serial_rsc.se_clk, port->serial_rsc.m_ahb_clk,
 					port->serial_rsc.s_ahb_clk);
+		port->clocks_on = false;
 
 		ret = geni_icc_disable(&port->se);
 		if (ret)
@@ -4761,7 +4814,9 @@ static int msm_geni_serial_get_ver_info(struct uart_port *uport)
 	if (!port->is_console) {
 		/* By default Enable clk divider value */
 		port->ser_clk_cfg = 0x21;
-		msm_geni_se_clks_on_off(port, true);
+		ret = msm_geni_se_clks_on_off(port, true);
+		if (ret)
+			return ret;
 	}
 
 	/* Basic HW and FW info */
@@ -4788,8 +4843,12 @@ static int msm_geni_serial_get_ver_info(struct uart_port *uport)
 	msm_geni_serial_enable_interrupts(uport);
 
 exit_ver_info:
-	if (!port->is_console)
-		msm_geni_se_clks_on_off(port, false);
+	if (!port->is_console) {
+		int off_ret = msm_geni_se_clks_on_off(port, false);
+
+		if (!ret)
+			ret = off_ret;
+	}
 
 	return ret;
 }
@@ -4801,9 +4860,14 @@ static int msm_geni_serial_get_irq_pinctrl(struct platform_device *pdev,
 	struct uart_port *uport = &port->uport;
 
 	/* Optional to use the Rx pin as wakeup irq */
-	port->wakeup_irq = platform_get_irq(pdev, 1);
-	if ((port->wakeup_irq < 0 && !port->is_console))
-		dev_info(&pdev->dev, "No wakeup IRQ configured\n");
+	port->wakeup_irq = platform_get_irq_optional(pdev, 1);
+	if (port->wakeup_irq == -EPROBE_DEFER)
+		return port->wakeup_irq;
+	if (port->wakeup_irq < 0) {
+		if (!port->is_console)
+			dev_info(&pdev->dev, "No wakeup IRQ configured\n");
+		port->wakeup_irq = 0;
+	}
 
 	port->serial_rsc.geni_pinctrl = devm_pinctrl_get(&pdev->dev);
 	if (IS_ERR_OR_NULL(port->serial_rsc.geni_pinctrl)) {
@@ -4812,12 +4876,14 @@ static int msm_geni_serial_get_irq_pinctrl(struct platform_device *pdev,
 	}
 
 	if (!port->is_console) {
-		if (IS_ERR_OR_NULL(pinctrl_lookup_state(port->serial_rsc.geni_pinctrl,
-							PINCTRL_SHUTDOWN))) {
-			dev_info(&pdev->dev, "No Shutdown config specified\n");
-		} else {
-			port->serial_rsc.geni_gpio_shutdown =
+		port->serial_rsc.geni_gpio_shutdown =
 			pinctrl_lookup_state(port->serial_rsc.geni_pinctrl, PINCTRL_SHUTDOWN);
+		if (IS_ERR_OR_NULL(port->serial_rsc.geni_gpio_shutdown)) {
+			ret = PTR_ERR(port->serial_rsc.geni_gpio_shutdown);
+			if (ret == -EPROBE_DEFER)
+				return ret;
+			dev_info(&pdev->dev, "No Shutdown config specified\n");
+			port->serial_rsc.geni_gpio_shutdown = NULL;
 		}
 	}
 
@@ -4825,6 +4891,8 @@ static int msm_geni_serial_get_irq_pinctrl(struct platform_device *pdev,
 		pinctrl_lookup_state(port->serial_rsc.geni_pinctrl, PINCTRL_ACTIVE);
 
 	if (IS_ERR_OR_NULL(port->serial_rsc.geni_gpio_active)) {
+		if (PTR_ERR(port->serial_rsc.geni_gpio_active) == -EPROBE_DEFER)
+			return -EPROBE_DEFER;
 		/*
 		 * Backward compatible : In case few chips doesn't have ACTIVE
 		 * state defined.
@@ -4844,14 +4912,16 @@ static int msm_geni_serial_get_irq_pinctrl(struct platform_device *pdev,
 		return PTR_ERR(port->serial_rsc.geni_gpio_sleep);
 	}
 
-	uport->irq = platform_get_irq(pdev, 0);
-	if (uport->irq < 0) {
-		ret = uport->irq;
+	ret = platform_get_irq(pdev, 0);
+	if (ret < 0) {
 		dev_err(&pdev->dev, "Failed to get IRQ %d\n", ret);
 		return ret;
 	}
+	uport->irq = ret;
 
 	port->name = devm_kasprintf(uport->dev, GFP_KERNEL, "msm_serial_geni%d", uport->line);
+	if (!port->name)
+		return -ENOMEM;
 	irq_set_status_flags(uport->irq, IRQ_NOAUTOEN);
 	ret = devm_request_irq(uport->dev, uport->irq, msm_geni_serial_isr,
 			       IRQF_TRIGGER_HIGH, port->name, uport);
@@ -4859,6 +4929,7 @@ static int msm_geni_serial_get_irq_pinctrl(struct platform_device *pdev,
 		dev_err(uport->dev, "%s: Failed to get IRQ ret %d\n", __func__, ret);
 		return ret;
 	}
+	port->irq_requested = true;
 
 	if (port->wakeup_irq > 0) {
 		port->wakeup_irq_wq = alloc_workqueue("%s", WQ_UNBOUND | WQ_HIGHPRI, 1,
@@ -4877,17 +4948,42 @@ static int msm_geni_serial_get_irq_pinctrl(struct platform_device *pdev,
 			dev_err(uport->dev, "%s:Failed to get WakeIRQ ret%d\n",
 					 __func__, ret);
 			destroy_workqueue(port->wakeup_irq_wq);
+			port->wakeup_irq_wq = NULL;
 			return ret;
 		}
+		port->wakeup_irq_requested = true;
 		port->wakeup_enabled = false;
 	}
-	return ret;
+	return 0;
+}
+
+static void msm_geni_serial_clk_put(void *data)
+{
+	clk_put(data);
+}
+
+/* The wrapper supplies AHB clocks, but their references belong to this UART. */
+static struct clk *msm_geni_serial_get_ahb_clk(struct device *dev,
+					    struct device *clock_dev,
+					    const char *name)
+{
+	struct clk *clk;
+	int ret;
+
+	clk = clk_get(clock_dev, name);
+	if (IS_ERR(clk))
+		return clk;
+	ret = devm_add_action_or_reset(dev, msm_geni_serial_clk_put, clk);
+	if (ret)
+		return ERR_PTR(ret);
+	return clk;
 }
 
 static int msm_geni_serial_get_clk(struct platform_device *pdev, struct msm_geni_serial_port *port)
 {
 	int ret = 0;
 	struct device *dev = &pdev->dev;
+	struct device *clock_dev = port->wrapper_dev;
 
 	port->serial_rsc.se_clk = devm_clk_get(&pdev->dev, "se-clk");
 	if (IS_ERR(port->serial_rsc.se_clk)) {
@@ -4897,7 +4993,9 @@ static int msm_geni_serial_get_clk(struct platform_device *pdev, struct msm_geni
 		return ret;
 	}
 
-	port->serial_rsc.m_ahb_clk = devm_clk_get(dev->parent, "m-ahb");
+	if (of_property_match_string(dev->of_node, "clock-names", "m-ahb") >= 0)
+		clock_dev = dev;
+	port->serial_rsc.m_ahb_clk = msm_geni_serial_get_ahb_clk(dev, clock_dev, "m-ahb");
 	if (IS_ERR(port->serial_rsc.m_ahb_clk)) {
 		ret = PTR_ERR(port->serial_rsc.m_ahb_clk);
 		dev_err(&pdev->dev, "Err getting M AHB clk %d\n", ret);
@@ -4905,7 +5003,7 @@ static int msm_geni_serial_get_clk(struct platform_device *pdev, struct msm_geni
 		return ret;
 	}
 
-	port->serial_rsc.s_ahb_clk = devm_clk_get(dev->parent, "s-ahb");
+	port->serial_rsc.s_ahb_clk = msm_geni_serial_get_ahb_clk(dev, clock_dev, "s-ahb");
 	if (IS_ERR(port->serial_rsc.s_ahb_clk)) {
 		ret = PTR_ERR(port->serial_rsc.s_ahb_clk);
 		dev_err(&pdev->dev, "Err getting S AHB clk %d\n", ret);
@@ -4925,12 +5023,14 @@ static int msm_geni_serial_read_dtsi(struct platform_device *pdev,
 	u32 wake_char = 0;
 	unsigned char __iomem *membase = uport->membase;
 
-	port->wrapper_dev = pdev->dev.parent;
-	port->serial_rsc.wrapper_dev = pdev->dev.parent;
+	port->wrapper_dev = geni_se_get_wrapper_dev(&pdev->dev);
+	if (IS_ERR(port->wrapper_dev))
+		return PTR_ERR(port->wrapper_dev);
+	port->serial_rsc.wrapper_dev = port->wrapper_dev;
 	port->serial_rsc.ctrl_dev = &pdev->dev;
 
 	port->se.dev = &pdev->dev;
-	port->se.wrapper = dev_get_drvdata(pdev->dev.parent);
+	port->se.wrapper = dev_get_drvdata(port->wrapper_dev);
 	if (!port->se.wrapper) {
 		dev_err(&pdev->dev, "SE Wrapper is NULL, deferring probe\n");
 		return -EPROBE_DEFER;
@@ -5141,16 +5241,110 @@ msm_geni_serial_port_init(struct platform_device *pdev, struct msm_geni_serial_p
 	return ret;
 }
 
+static void msm_geni_serial_remove_sysfs(struct msm_geni_serial_port *port)
+{
+	device_remove_file(port->uport.dev, &dev_attr_hs_uart_version);
+	device_remove_file(port->uport.dev, &dev_attr_hs_uart_operation);
+	device_remove_file(port->uport.dev, &dev_attr_loopback);
+	device_remove_file(port->uport.dev, &dev_attr_xfer_mode);
+	device_remove_file(port->uport.dev, &dev_attr_ver_info);
+	device_remove_file(port->uport.dev, &dev_attr_capture_kpi);
+}
+
+static void msm_geni_serial_free_irqs(struct msm_geni_serial_port *port)
+{
+	if (port->wakeup_irq_requested) {
+		if (port->wakeup_enabled) {
+			int ret = irq_set_irq_wake(port->wakeup_irq, 0);
+
+			if (ret)
+				dev_warn(port->uport.dev, "Failed to clear IRQ wake: %d\n", ret);
+			port->wakeup_enabled = false;
+		}
+		devm_free_irq(port->uport.dev, port->wakeup_irq, &port->uport);
+		port->wakeup_irq_requested = false;
+	}
+	if (port->irq_requested) {
+		devm_free_irq(port->uport.dev, port->uport.irq, &port->uport);
+		port->irq_requested = false;
+	}
+}
+
+/* devm releases clocks and mappings after a failed probe or remove. Clear
+ * cached resource references and the line reservation so a genuine
+ * -EPROBE_DEFER can retry instead of conflicting with our own private_data.
+ */
+static void msm_geni_serial_probe_cleanup(struct msm_geni_serial_port *port)
+{
+	msm_geni_serial_remove_sysfs(port);
+	/* Stop IRQ producers before draining work or clearing their dev_id. */
+	msm_geni_serial_free_irqs(port);
+	if (port->tx_wq) {
+		destroy_workqueue(port->tx_wq);
+		port->tx_wq = NULL;
+	}
+	if (port->rx_wq) {
+		destroy_workqueue(port->rx_wq);
+		port->rx_wq = NULL;
+	}
+	if (port->wakeup_irq_wq) {
+		cancel_delayed_work_sync(&port->wakeup_irq_dwork);
+		destroy_workqueue(port->wakeup_irq_wq);
+		port->wakeup_irq_wq = NULL;
+	}
+	if (port->geni_wake) {
+		wakeup_source_unregister(port->geni_wake);
+		port->geni_wake = NULL;
+	}
+	if (port->clocks_on) {
+		int ret;
+
+		msm_geni_enable_disable_se_clk(&port->uport, false);
+		ret = msm_geni_serial_resources_off(port);
+		if (ret)
+			dev_warn(port->uport.dev, "Failed to turn resources off: %d\n", ret);
+	}
+	if (port->rx_dma)
+		geni_se_common_iommu_free_buf(port->wrapper_dev, &port->rx_dma,
+					     port->rx_buf, DMA_RX_BUF_SIZE);
+	debugfs_remove(port->dbg);
+	port->dbg = NULL;
+	port->uport.private_data = NULL;
+	port->uport.membase = NULL;
+	port->uport.mapbase = 0;
+	port->uport.irq = 0;
+	port->uport.state = NULL;
+	port->uport.dev = NULL;
+	port->name = NULL;
+	port->wrapper_dev = NULL;
+	port->rx_fifo = NULL;
+	port->rx_buf = NULL;
+	port->rx_dma = 0;
+	port->current_termios = NULL;
+	port->handle_rx = NULL;
+	port->gsi = NULL;
+	port->gsi_mode = false;
+	port->port_setup = false;
+	port->pm_auto_suspend_disable = false;
+	port->wakeup_irq = 0;
+	port->wakeup_byte = 0;
+	port->ioctl_count = 0;
+	port->port_state = UART_PORT_CLOSED_SHUTDOWN;
+	memset(&port->se, 0, sizeof(port->se));
+	memset(&port->serial_rsc, 0, sizeof(port->serial_rsc));
+}
+
 static int msm_geni_serial_probe(struct platform_device *pdev)
 {
 	int ret = 0;
 	int line, i = 0;
-	struct msm_geni_serial_port *port;
+	struct msm_geni_serial_port *port = NULL;
 	struct uart_port *uport;
 	struct uart_driver *drv;
 	const struct of_device_id *id;
 	bool is_console = false;
-	unsigned char prev_line_id;
+	bool owns_port = false;
+	bool line_reserved = false;
 
 	id = of_match_device(msm_geni_device_tbl, &pdev->dev);
 	if (!id) {
@@ -5160,7 +5354,6 @@ static int msm_geni_serial_probe(struct platform_device *pdev)
 	dev_dbg(&pdev->dev, "%s: %s\n", __func__, id->compatible);
 	drv = (struct uart_driver *)id->data;
 
-	prev_line_id = uart_line_id;
 	if (pdev->dev.of_node) {
 		if (drv->cons) {
 			line = of_alias_get_id(pdev->dev.of_node, "serial");
@@ -5182,13 +5375,12 @@ static int msm_geni_serial_probe(struct platform_device *pdev)
 				}
 			}
 
+			if (line < 0 || line >= GENI_UART_NR_PORTS)
+				return -EINVAL;
 			if (uart_line_id & (1 << line)) {
 				dev_err(&pdev->dev, "Already used line %d\n", line);
 				return -ENODEV;
 			}
-
-			if (line >= 0 && line < GENI_UART_NR_PORTS)
-				uart_line_id |= (1 << line) & 0xFF;
 		}
 	} else {
 		line = pdev->id;
@@ -5202,11 +5394,18 @@ static int msm_geni_serial_probe(struct platform_device *pdev)
 	is_console = (drv->cons ? true : false);
 	port = get_port_from_line(line, is_console);
 	if (IS_ERR_OR_NULL(port)) {
-		ret = PTR_ERR(port);
+		ret = port ? PTR_ERR(port) : -ENXIO;
 		dev_err(&pdev->dev, "Invalid line %d(%d)\n", line, ret);
+		port = NULL;
 		goto exit_geni_serial_probe;
 	}
 
+	uport = &port->uport;
+	/* Reject a duplicate before changing any state of the existing owner. */
+	if (uport->private_data) {
+		ret = -ENODEV;
+		goto exit_geni_serial_probe;
+	}
 	port->port_state = UART_PORT_CLOSED_SHUTDOWN;
 	port->is_console = is_console;
 	if (drv->cons && !con_enabled) {
@@ -5218,16 +5417,27 @@ static int msm_geni_serial_probe(struct platform_device *pdev)
 		return 0;
 	}
 
-	uport = &port->uport;
-
-	/* Don't allow 2 drivers to access the same port */
-	if (uport->private_data) {
-		ret = -ENODEV;
-		goto exit_geni_serial_probe;
+	if (!is_console) {
+		if (uart_line_id & BIT(line)) {
+			ret = -ENODEV;
+			goto exit_geni_serial_probe;
+		}
+		uart_line_id |= BIT(line);
+		line_reserved = true;
 	}
 
 	uport->dev = &pdev->dev;
 	uport->private_data = (void *)drv;
+	owns_port = true;
+	platform_set_drvdata(pdev, port);
+	/* Request_irq is initially disabled, but firmware checks may enable
+	 * hardware status. Initialize the completions before either stage.
+	 */
+	init_completion(&port->m_cmd_timeout);
+	init_completion(&port->s_cmd_timeout);
+	init_completion(&port->xfer);
+	init_completion(&port->tx_xfer);
+	init_completion(&port->wakeup_comp);
 
 	ret = msm_geni_serial_read_dtsi(pdev, port);
 	if (ret)
@@ -5245,7 +5455,9 @@ static int msm_geni_serial_probe(struct platform_device *pdev)
 
 	port->uart_error = UART_ERROR_DEFAULT;
 	/* Initialize the GSI mode */
-	msm_geni_serial_init_gsi(uport);
+	ret = msm_geni_serial_init_gsi(uport);
+	if (ret)
+		goto exit_geni_serial_probe;
 
 	/*
 	 * In abrupt kill scenarios, previous state of the uart causing runtime
@@ -5255,15 +5467,23 @@ static int msm_geni_serial_probe(struct platform_device *pdev)
 	if (!port->is_console)
 		spin_lock_init(&port->rx_lock);
 
+	if (!port->is_console) {
+		ret = msm_geni_se_clks_on_off(port, true);
+		if (ret)
+			goto exit_geni_serial_probe;
+		msm_geni_check_stop_engine(uport);
+		ret = msm_geni_se_clks_on_off(port, false);
+		if (ret)
+			goto exit_geni_serial_probe;
+	}
+
 	ret = uart_add_one_port(drv, uport);
-	if (ret)
+	if (ret) {
 		dev_err(&pdev->dev, "Failed to register uart_port: %d\n", ret);
+		goto exit_geni_serial_probe;
+	}
 
 	if (!port->is_console) {
-		msm_geni_se_clks_on_off(port, true);
-		msm_geni_check_stop_engine(uport);
-		msm_geni_se_clks_on_off(port, false);
-
 		if (port->pm_auto_suspend_disable) {
 			pm_runtime_set_active(&pdev->dev);
 			pm_runtime_forbid(&pdev->dev);
@@ -5285,47 +5505,76 @@ static int msm_geni_serial_probe(struct platform_device *pdev)
 		pr_info("boot_kpi: M - DRIVER GENI_HS_UART_%d Ready\n", line);
 
 exit_geni_serial_probe:
-	if (ret)
-		uart_line_id = prev_line_id;
-	UART_LOG_DBG(port->ipc_log_misc, &pdev->dev, "%s: ret:%d\n", __func__, ret);
+	if (ret) {
+		if (owns_port) {
+			msm_geni_serial_probe_cleanup(port);
+			platform_set_drvdata(pdev, NULL);
+		}
+		/* Another UART may have completed probe while this one deferred. */
+		if (line_reserved)
+			uart_line_id &= ~BIT(line);
+		return dev_err_probe(&pdev->dev, ret, "HSUART probe failed\n");
+	}
+	if (port)
+		UART_LOG_DBG(port->ipc_log_misc, &pdev->dev, "%s: ret:%d\n", __func__, ret);
 	return ret;
 }
 
 static int msm_geni_serial_remove(struct platform_device *pdev)
 {
 	struct msm_geni_serial_port *port = platform_get_drvdata(pdev);
-	struct uart_driver *drv = (struct uart_driver *)port->uport.private_data;
+	struct uart_driver *drv;
+	bool pm_enabled;
+
+	if (!port)
+		return 0;
+	drv = (struct uart_driver *)port->uport.private_data;
 
 	/* Platform driver is registered for console and when console
 	 * is disabled from cmdline simply return success.
 	 */
-	if (port->is_console && !con_enabled)
+	if ((port->is_console && !con_enabled) || !drv) {
+		platform_set_drvdata(pdev, NULL);
 		return 0;
-	if (port->wakeup_irq > 0)
-		destroy_workqueue(port->wakeup_irq_wq);
-	if (!uart_console(&port->uport)) {
-		wakeup_source_unregister(port->geni_wake);
-		port->geni_wake = NULL;
 	}
-	if (port->pm_auto_suspend_disable)
-		pm_runtime_allow(&pdev->dev);
+	msm_geni_serial_remove_sysfs(port);
+	pm_enabled = !port->is_console && pm_runtime_enabled(&pdev->dev);
+	if (pm_enabled) {
+		/* Hold off autosuspend until serial-core shutdown has finished. */
+		pm_runtime_get_noresume(&pdev->dev);
+		pm_runtime_barrier(&pdev->dev);
+	}
+	port->port_state = UART_PORT_SHUTDOWN_IN_PROGRESS;
+	if (port->wakeup_enabled) {
+		int ret = irq_set_irq_wake(port->wakeup_irq, 0);
+
+		if (ret)
+			dev_warn(&pdev->dev, "Failed to clear IRQ wake: %d\n", ret);
+		disable_irq(port->wakeup_irq);
+		port->wakeup_enabled = false;
+	}
+	if (port->wakeup_irq_wq)
+		cancel_delayed_work_sync(&port->wakeup_irq_dwork);
+	/* Shutdown and PM callbacks still need the IRQs, workqueues and wake source. */
 	uart_remove_one_port(drv, &port->uport);
-	if (port->gsi_mode) {
-		destroy_workqueue(port->tx_wq);
-		destroy_workqueue(port->rx_wq);
+	if (pm_enabled) {
+		int ret;
+
+		/* Drop our temporary vote while RX, IRQ and wake resources still exist. */
+		ret = pm_runtime_put_sync_suspend(&pdev->dev);
+		if (ret < 0)
+			dev_warn(&pdev->dev, "Failed to suspend on remove: %d\n", ret);
+		pm_runtime_disable(&pdev->dev);
 	}
-	if (port->rx_dma) {
-		geni_se_common_iommu_free_buf(port->wrapper_dev, &port->rx_dma,
-					      port->rx_buf, DMA_RX_BUF_SIZE);
-		port->rx_dma = (dma_addr_t)NULL;
+	if (!port->is_console && port->pm_auto_suspend_disable)
+		pm_runtime_allow(&pdev->dev);
+	msm_geni_serial_probe_cleanup(port);
+	if (!port->is_console) {
+		pm_runtime_set_suspended(&pdev->dev);
+		pm_runtime_dont_use_autosuspend(&pdev->dev);
+		uart_line_id &= ~BIT(port->uport.line);
 	}
-	device_remove_file(port->uport.dev, &dev_attr_hs_uart_version);
-	device_remove_file(port->uport.dev, &dev_attr_hs_uart_operation);
-	device_remove_file(port->uport.dev, &dev_attr_loopback);
-	device_remove_file(port->uport.dev, &dev_attr_xfer_mode);
-	device_remove_file(port->uport.dev, &dev_attr_ver_info);
-	device_remove_file(port->uport.dev, &dev_attr_capture_kpi);
-	debugfs_remove(port->dbg);
+	platform_set_drvdata(pdev, NULL);
 
 	dev_info(&pdev->dev, "%s driver removed %d\n", __func__, true);
 	return 0;
@@ -5457,7 +5706,7 @@ static int msm_geni_serial_runtime_suspend(struct device *dev)
 	if (ret) {
 		dev_err(dev, "%s: Error ret %d\n", __func__, ret);
 		msm_geni_update_uart_error_code(port, UART_ERROR_SE_RESOURCES_OFF_FAIL);
-		goto exit_runtime_suspend;
+		goto restore_runtime_suspend;
 	}
 
 	/*
@@ -5465,13 +5714,15 @@ static int msm_geni_serial_runtime_suspend(struct device *dev)
 	 * is in open state before enabling wakeup_irq
 	 */
 	if (port->port_state == UART_PORT_OPEN &&
-	    port->wakeup_irq > 0  && port->uport.state->port.tty) {
+	    port->wakeup_irq > 0 && port->uport.state && port->uport.state->port.tty) {
 		atomic_set(&port->check_wakeup_byte, 0);
+		ret = irq_set_irq_wake(port->wakeup_irq, 1);
+		if (unlikely(ret)) {
+			dev_err(dev, "%s:Failed to set IRQ wake:%d\n", __func__, ret);
+			goto restore_runtime_suspend;
+		}
 		enable_irq(port->wakeup_irq);
 		port->wakeup_enabled = true;
-		ret = irq_set_irq_wake(port->wakeup_irq, 1);
-		if (unlikely(ret))
-			dev_err(dev, "%s:Failed to set IRQ wake:%d\n", __func__, ret);
 	}
 
 	geni_capture_stop_time(&port->se, port->ipc_log_kpi, __func__,
@@ -5479,6 +5730,23 @@ static int msm_geni_serial_runtime_suspend(struct device *dev)
 
 	UART_LOG_DBG(port->ipc_log_pwr, dev, "%s: End %d\n", __func__, ret);
 	__pm_relax(port->geni_wake);
+	goto exit_runtime_suspend;
+
+restore_runtime_suspend:
+	/* A failed suspend leaves runtime PM active: restore clocked RX/IRQ. */
+	{
+		int on_ret = msm_geni_serial_resources_on(port);
+
+		if (on_ret) {
+			dev_err(dev, "%s: resource rollback failed %d\n", __func__, on_ret);
+			goto exit_runtime_suspend;
+		}
+	}
+	msm_geni_enable_disable_se_clk(&port->uport, true);
+	if (port->port_state == UART_PORT_OPEN)
+		start_rx_sequencer(&port->uport);
+	mb();
+	enable_irq(port->uport.irq);
 exit_runtime_suspend:
 	return ret;
 }
@@ -5500,19 +5768,6 @@ static int msm_geni_serial_runtime_resume(struct device *dev)
 	 */
 	__pm_relax(port->geni_wake);
 	__pm_stay_awake(port->geni_wake);
-	/*
-	 * check for wakeup_enabled before disabling the wakeup_irq as
-	 * this might be disabled from shutdown as well.
-	 */
-	if (port->wakeup_irq > 0 && port->wakeup_enabled &&
-	    port->uport.state->port.tty) {
-		ret = irq_set_irq_wake(port->wakeup_irq, 0);
-		if (unlikely(ret))
-			dev_err(dev, "%s:Failed to unset IRQ wake:%d\n", __func__, ret);
-		disable_irq(port->wakeup_irq);
-		port->wakeup_enabled = false;
-	}
-
 	UART_LOG_DBG(port->ipc_log_pwr, dev, "%s: Enabling Resources\n", __func__);
 	/*
 	 * Resources On.
@@ -5526,6 +5781,23 @@ static int msm_geni_serial_runtime_resume(struct device *dev)
 		msm_geni_update_uart_error_code(port, UART_ERROR_SE_RESOURCES_ON_FAIL);
 		__pm_relax(port->geni_wake);
 		goto exit_runtime_resume;
+	}
+	/* Keep wakeup armed until resource acquisition succeeds. */
+	if (port->wakeup_irq > 0 && port->wakeup_enabled) {
+		ret = irq_set_irq_wake(port->wakeup_irq, 0);
+		if (unlikely(ret)) {
+			int off_ret;
+
+			dev_err(dev, "%s:Failed to unset IRQ wake:%d\n", __func__, ret);
+			msm_geni_enable_disable_se_clk(&port->uport, false);
+			off_ret = msm_geni_serial_resources_off(port);
+			if (off_ret)
+				dev_err(dev, "%s: resource rollback failed %d\n", __func__, off_ret);
+			__pm_relax(port->geni_wake);
+			goto exit_runtime_resume;
+		}
+		disable_irq(port->wakeup_irq);
+		port->wakeup_enabled = false;
 	}
 	msm_geni_enable_disable_se_clk(&port->uport, true);
 
@@ -5786,4 +6058,3 @@ module_exit(msm_geni_serial_exit);
 MODULE_DESCRIPTION("Serial driver for GENI based QTI serial cores");
 MODULE_LICENSE("GPL");
 MODULE_ALIAS("tty:msm_geni_geni_serial");
-

@@ -12,6 +12,10 @@
 /* devfreq governor call window in usec */
 #define KGSL_GOVERNOR_CALL_INTERVAL 10000
 
+/* The resident KGSL profiles are not the standalone 6.6 governor ABI. */
+#define KGSL_ADRENO_GOVERNOR_NAME "kgsl-adreno-tz"
+#define KGSL_BUS_GOVERNOR_NAME "kgsl-gpubw-mon"
+
 struct kgsl_power_stats {
 	u64 busy_time;
 	u64 ram_time;

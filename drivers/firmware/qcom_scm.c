@@ -1725,14 +1725,30 @@ EXPORT_SYMBOL_GPL(qcom_scm_ocmem_unlock);
  * qcom_scm_ice_available() - Is the ICE key programming interface available?
  *
  * Return: true iff the SCM calls wrapped by qcom_scm_ice_invalidate_key() and
- *	   qcom_scm_ice_set_key() are available.
+ *	   qcom_scm_ice_set_key() are available, and, if the downstream QTI
+ *	   crypto profile is enabled, its V2 program/clear/derive calls too.
  */
 bool qcom_scm_ice_available(void)
 {
-	return __qcom_scm_is_call_available(__scm->dev, QCOM_SCM_SVC_ES,
-					    QCOM_SCM_ES_INVALIDATE_ICE_KEY) &&
-		__qcom_scm_is_call_available(__scm->dev, QCOM_SCM_SVC_ES,
-					     QCOM_SCM_ES_CONFIG_SET_ICE_KEY);
+	if (!__qcom_scm_is_call_available(__scm->dev, QCOM_SCM_SVC_ES,
+					QCOM_SCM_ES_INVALIDATE_ICE_KEY) ||
+	    !__qcom_scm_is_call_available(__scm->dev, QCOM_SCM_SVC_ES,
+					QCOM_SCM_ES_CONFIG_SET_ICE_KEY))
+		return false;
+
+	/*
+	 * The QTI profile's requests are not covered by the legacy 0x03/0x04
+	 * query. Never advertise that profile based on a different SCM family.
+	 */
+	if (IS_ENABLED(CONFIG_SCSI_UFS_CRYPTO_QTI) || IS_ENABLED(CONFIG_MMC_CRYPTO_QTI))
+		return __qcom_scm_is_call_available(__scm->dev, QCOM_SCM_SVC_ES,
+						 QCOM_SCM_ES_CONFIG_SET_ICE_KEY_V2) &&
+			__qcom_scm_is_call_available(__scm->dev, QCOM_SCM_SVC_ES,
+						   QCOM_SCM_ES_CLEAR_ICE_KEY) &&
+			__qcom_scm_is_call_available(__scm->dev, QCOM_SCM_SVC_ES,
+						   QCOM_SCM_ES_DERIVE_RAW_SECRET);
+
+	return true;
 }
 EXPORT_SYMBOL_GPL(qcom_scm_ice_available);
 
@@ -2420,28 +2436,29 @@ int qcom_scm_qseecom_call(u32 cmd_id, struct qseecom_scm_desc *desc, bool retry)
 		.svc = (cmd_id & 0xff00) >> 8,
 		.cmd = (cmd_id & 0xff),
 		.owner = (cmd_id & 0x3f000000) >> 24,
-		.args[0] = desc->args[0],
-		.args[1] = desc->args[1],
-		.args[2] = desc->args[2],
-		.args[3] = desc->args[3],
-		.args[4] = desc->args[4],
-		.args[5] = desc->args[5],
-		.args[6] = desc->args[6],
-		.args[7] = desc->args[7],
-		.args[8] = desc->args[8],
-		.args[9] = desc->args[9],
-		.arginfo = desc->arginfo,
 	};
-	struct qcom_scm_res res;
+	struct qcom_scm_res res = { 0 };
+
+	if (!desc)
+		return -EINVAL;
+	memset(desc->ret, 0, sizeof(desc->ret));
+	if (!dev)
+		return -EPROBE_DEFER;
+	if ((desc->arginfo & 0xf) > MAX_QCOM_SCM_ARGS)
+		return -EINVAL;
+	memcpy(_desc.args, desc->args, sizeof(_desc.args));
+	_desc.arginfo = desc->arginfo;
 
 	if (retry)
 		ret = qcom_scm_call(dev, &_desc, &res);
 	else
 		ret = qcom_scm_call_noretry(dev, &_desc, &res);
 
-	desc->ret[0] = res.result[0];
-	desc->ret[1] = res.result[1];
-	desc->ret[2] = res.result[2];
+	if (!ret) {
+		desc->ret[0] = res.result[0];
+		desc->ret[1] = res.result[1];
+		desc->ret[2] = res.result[2];
+	}
 
 	return ret;
 }

@@ -143,7 +143,14 @@ int gpr_send_pkt(struct apr_device *gdev, struct gpr_pkt *pkt)
 {
 	return pkt_router_send_svc_pkt(&gdev->svc, pkt);
 }
-EXPORT_SYMBOL_GPL(gpr_send_pkt);
+/*
+ * LIUQIN: the vendor audio stack (gpr_dlkm.ko) already exports the same
+ * gpr_send_pkt name with its own ABI.  Exporting it here as well makes one
+ * of the two modules fail to load (duplicate exported symbol), so keep the
+ * helper private to this in-tree APR bus and let the vendor GPR stack own
+ * the exported name.
+ */
+/* EXPORT_SYMBOL_GPL(gpr_send_pkt); */
 
 int gpr_send_port_pkt(gpr_port_t *port, struct gpr_pkt *pkt)
 {

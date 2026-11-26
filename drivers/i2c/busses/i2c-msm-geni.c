@@ -2902,6 +2902,7 @@ static int get_geni_se_i2c_hub(struct geni_i2c_dev *gi2c)
 static int geni_i2c_resources_init(struct platform_device *pdev, struct geni_i2c_dev *gi2c)
 {
 	int ret;
+	struct device *clock_dev = gi2c->wrapper_dev;
 
 	/*
 	 * For LE, clocks, gpio and icb voting will be provided by
@@ -2920,14 +2921,16 @@ static int geni_i2c_resources_init(struct platform_device *pdev, struct geni_i2c
 		return ret;
 	}
 
-	gi2c->m_ahb_clk = devm_clk_get(gi2c->dev->parent, "m-ahb");
+	if (of_property_match_string(pdev->dev.of_node, "clock-names", "m-ahb") >= 0)
+		clock_dev = &pdev->dev;
+	gi2c->m_ahb_clk = devm_clk_get(clock_dev, "m-ahb");
 	if (IS_ERR(gi2c->m_ahb_clk)) {
 		ret = PTR_ERR(gi2c->m_ahb_clk);
 		dev_err(&pdev->dev, "Err getting M AHB clk %d\n", ret);
 		return ret;
 	}
 
-	gi2c->s_ahb_clk = devm_clk_get(gi2c->dev->parent, "s-ahb");
+	gi2c->s_ahb_clk = devm_clk_get(clock_dev, "s-ahb");
 	if (IS_ERR(gi2c->s_ahb_clk)) {
 		ret = PTR_ERR(gi2c->s_ahb_clk);
 		dev_err(&pdev->dev, "Err getting S AHB clk %d\n", ret);
@@ -3063,9 +3066,11 @@ static int geni_i2c_probe_real(struct platform_device *pdev)
 	}
 
 	gi2c->i2c_rsc.dev = dev;
-	gi2c->i2c_rsc.wrapper = dev_get_drvdata(dev->parent);
+	gi2c->wrapper_dev = geni_se_get_wrapper_dev(dev);
+	if (IS_ERR(gi2c->wrapper_dev))
+		return PTR_ERR(gi2c->wrapper_dev);
+	gi2c->i2c_rsc.wrapper = dev_get_drvdata(gi2c->wrapper_dev);
 	gi2c->i2c_rsc.base = gi2c->base;
-	gi2c->wrapper_dev = dev->parent;
 
 	if (!gi2c->i2c_rsc.wrapper) {
 		dev_err(&pdev->dev, "SE Wrapper is NULL, deferring probe\n");

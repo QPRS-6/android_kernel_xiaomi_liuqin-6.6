@@ -20,6 +20,7 @@
 #include <linux/delay.h>
 #include <linux/interrupt.h>
 #include <linux/module.h>
+#include <linux/liuqin_probe_trace.h>
 #include <linux/regulator/consumer.h>
 #include <linux/sched/clock.h>
 #include <linux/iopoll.h>
@@ -4807,6 +4808,7 @@ static int ufshcd_hba_execute_hce(struct ufs_hba *hba)
 {
 	int retry_outer = 3;
 	int retry_inner;
+	int ret;
 
 start:
 	if (ufshcd_is_hba_active(hba))
@@ -4816,7 +4818,11 @@ start:
 	/* UniPro link is disabled at this point */
 	ufshcd_set_link_off(hba);
 
-	ufshcd_vops_hce_enable_notify(hba, PRE_CHANGE);
+	liuqin_probe_enter(hba->dev, "hce-pre-change");
+	ret = ufshcd_vops_hce_enable_notify(hba, PRE_CHANGE);
+	liuqin_probe_return(hba->dev, "hce-pre-change", ret);
+	if (ret)
+		return ret;
 
 	/* start controller initialization sequence */
 	ufshcd_hba_start(hba);
@@ -4853,9 +4859,10 @@ start:
 	/* enable UIC related interrupts */
 	ufshcd_enable_intr(hba, UFSHCD_UIC_MASK);
 
-	ufshcd_vops_hce_enable_notify(hba, POST_CHANGE);
-
-	return 0;
+	liuqin_probe_enter(hba->dev, "hce-post-change");
+	ret = ufshcd_vops_hce_enable_notify(hba, POST_CHANGE);
+	liuqin_probe_return(hba->dev, "hce-post-change", ret);
+	return ret;
 }
 
 int ufshcd_hba_enable(struct ufs_hba *hba)
@@ -4864,7 +4871,11 @@ int ufshcd_hba_enable(struct ufs_hba *hba)
 
 	if (hba->quirks & UFSHCI_QUIRK_BROKEN_HCE) {
 		ufshcd_set_link_off(hba);
-		ufshcd_vops_hce_enable_notify(hba, PRE_CHANGE);
+		liuqin_probe_enter(hba->dev, "hce-pre-change");
+		ret = ufshcd_vops_hce_enable_notify(hba, PRE_CHANGE);
+		liuqin_probe_return(hba->dev, "hce-pre-change", ret);
+		if (ret)
+			return ret;
 
 		/* enable UIC related interrupts */
 		ufshcd_enable_intr(hba, UFSHCD_UIC_MASK);
@@ -4880,7 +4891,9 @@ int ufshcd_hba_enable(struct ufs_hba *hba)
 			return ret;
 		}
 
-		ufshcd_vops_hce_enable_notify(hba, POST_CHANGE);
+		liuqin_probe_enter(hba->dev, "hce-post-change");
+		ret = ufshcd_vops_hce_enable_notify(hba, POST_CHANGE);
+		liuqin_probe_return(hba->dev, "hce-post-change", ret);
 	} else {
 		ret = ufshcd_hba_execute_hce(hba);
 	}
@@ -9446,6 +9459,7 @@ static void ufshcd_variant_hba_exit(struct ufs_hba *hba)
 static int ufshcd_hba_init(struct ufs_hba *hba)
 {
 	int err;
+	const char *stage = "hba-regulator";
 
 	/*
 	 * Handle host controller power separately from the UFS device power
@@ -9454,34 +9468,54 @@ static int ufshcd_hba_init(struct ufs_hba *hba)
 	 * Also, enable the host controller power before we go ahead with rest
 	 * of the initialization here.
 	 */
+	liuqin_probe_enter(hba->dev, stage);
 	err = ufshcd_init_hba_vreg(hba);
+	liuqin_probe_return(hba->dev, stage, err);
 	if (err)
 		goto out;
 
+	stage = "hba-power";
+	liuqin_probe_enter(hba->dev, stage);
 	err = ufshcd_setup_hba_vreg(hba, true);
+	liuqin_probe_return(hba->dev, stage, err);
 	if (err)
 		goto out;
 
+	stage = "get-clocks";
+	liuqin_probe_enter(hba->dev, stage);
 	err = ufshcd_init_clocks(hba);
+	liuqin_probe_return(hba->dev, stage, err);
 	if (err)
 		goto out_disable_hba_vreg;
 
 	if (hba->dev_ref_clk_freq == REF_CLK_FREQ_INVAL)
 		hba->dev_ref_clk_freq = ufshcd_parse_ref_clk_property(hba);
 
+	stage = "enable-clocks";
+	liuqin_probe_enter(hba->dev, stage);
 	err = ufshcd_setup_clocks(hba, true);
+	liuqin_probe_return(hba->dev, stage, err);
 	if (err)
 		goto out_disable_hba_vreg;
 
+	stage = "device-regulators";
+	liuqin_probe_enter(hba->dev, stage);
 	err = ufshcd_init_vreg(hba);
+	liuqin_probe_return(hba->dev, stage, err);
 	if (err)
 		goto out_disable_clks;
 
+	stage = "device-power";
+	liuqin_probe_enter(hba->dev, stage);
 	err = ufshcd_setup_vreg(hba, true);
+	liuqin_probe_return(hba->dev, stage, err);
 	if (err)
 		goto out_disable_clks;
 
+	stage = "variant";
+	liuqin_probe_enter(hba->dev, stage);
 	err = ufshcd_variant_hba_init(hba);
+	liuqin_probe_return(hba->dev, stage, err);
 	if (err)
 		goto out_disable_vreg;
 
@@ -9497,6 +9531,10 @@ out_disable_clks:
 out_disable_hba_vreg:
 	ufshcd_setup_hba_vreg(hba, false);
 out:
+	if (err)
+		dev_err(hba->dev, "liuqin: ufs hba %s err %d\n", stage, err);
+	else
+		dev_info(hba->dev, "liuqin: ufs hba ready\n");
 	return err;
 }
 
@@ -10675,12 +10713,18 @@ int ufshcd_init(struct ufs_hba *hba, void __iomem *mmio_base, unsigned int irq)
 	}
 
 	/* Reset the attached device */
+	liuqin_probe_enter(dev, "initial-device-reset");
 	ufshcd_device_reset(hba);
+	liuqin_probe_return_void(dev, "initial-device-reset");
 
+	liuqin_probe_enter(dev, "initial-crypto-clear");
 	ufshcd_init_crypto(hba);
+	liuqin_probe_return_void(dev, "initial-crypto-clear");
 
 	/* Host controller enable */
+	liuqin_probe_enter(dev, "hba-enable");
 	err = ufshcd_hba_enable(hba);
+	liuqin_probe_return(dev, "hba-enable", err);
 	if (err) {
 		dev_err(hba->dev, "Host controller enable failed\n");
 		ufshcd_print_evt_hist(hba);

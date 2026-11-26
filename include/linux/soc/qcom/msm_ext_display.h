@@ -170,6 +170,8 @@ struct msm_ext_disp_data {
  */
 int msm_ext_disp_register_audio_codec(struct platform_device *pdev,
 		struct msm_ext_disp_audio_codec_ops *ops);
+int msm_ext_disp_unregister_audio_codec(struct platform_device *pdev,
+		struct msm_ext_disp_audio_codec_ops *ops);
 
 /**
  *  msm_ext_disp_select_audio_codec() - select audio codec

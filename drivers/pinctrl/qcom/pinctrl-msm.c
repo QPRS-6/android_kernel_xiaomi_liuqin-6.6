@@ -1548,9 +1548,13 @@ static int msm_gpio_init(struct msm_pinctrl *pctrl)
 	if (np) {
 		chip->irq.parent_domain = irq_find_matching_host(np,
 						 DOMAIN_BUS_WAKEUP);
-		of_node_put(np);
-		if (!chip->irq.parent_domain)
+		if (!chip->irq.parent_domain) {
+			dev_err(pctrl->dev, "liuqin: tlmm resource wake-parent err %d %pOF\n",
+				-EPROBE_DEFER, np);
+			of_node_put(np);
 			return -EPROBE_DEFER;
+		}
+		of_node_put(np);
 		chip->irq.child_to_parent_hwirq = msm_gpio_wakeirq;
 		/*
 		 * Let's skip handling the GPIOs, if the parent irqchip
@@ -1580,6 +1584,7 @@ static int msm_gpio_init(struct msm_pinctrl *pctrl)
 	ret = gpiochip_add_data(&pctrl->chip, pctrl);
 	if (ret) {
 		dev_err(pctrl->dev, "Failed register gpiochip\n");
+		dev_err(pctrl->dev, "liuqin: tlmm resource gpiochip err %d\n", ret);
 		return ret;
 	}
 

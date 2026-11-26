@@ -32,6 +32,7 @@
 #endif
 #include <linux/reset.h>
 #include <linux/bitfield.h>
+#include <linux/liuqin_probe_trace.h>
 
 #include <linux/usb/ch9.h>
 #include <linux/usb/gadget.h>
@@ -2138,15 +2139,19 @@ static int dwc3_probe(struct platform_device *pdev)
 	struct dwc3		*dwc;
 	int			ret;
 
+	liuqin_probe_enter(dev, "dwc3-core-probe");
 	dwc = devm_kzalloc(dev, sizeof(*dwc), GFP_KERNEL);
-	if (!dwc)
+	if (!dwc) {
+		liuqin_probe_return(dev, "dwc3-core-probe", -ENOMEM);
 		return -ENOMEM;
+	}
 
 	dwc->dev = dev;
 
 	res = platform_get_resource(pdev, IORESOURCE_MEM, 0);
 	if (!res) {
 		dev_err(dev, "missing memory resource\n");
+		liuqin_probe_return(dev, "dwc3-core-probe", -ENODEV);
 		return -ENODEV;
 	}
 
@@ -2174,45 +2179,68 @@ static int dwc3_probe(struct platform_device *pdev)
 		of_node_put(parent);
 	}
 
+	liuqin_probe_enter(dev, "dwc3-core-mmio");
 	regs = devm_ioremap_resource(dev, &dwc_res);
-	if (IS_ERR(regs))
+	liuqin_probe_return(dev, "dwc3-core-mmio", PTR_ERR_OR_ZERO(regs));
+	if (IS_ERR(regs)) {
+		liuqin_probe_return(dev, "dwc3-core-probe", PTR_ERR(regs));
 		return PTR_ERR(regs);
+	}
 
 	dwc->regs	= regs;
 	dwc->regs_size	= resource_size(&dwc_res);
 
+	liuqin_probe_enter(dev, "dwc3-core-properties");
 	dwc3_get_properties(dwc);
+	liuqin_probe_return_void(dev, "dwc3-core-properties");
 
+	liuqin_probe_enter(dev, "dwc3-core-supply");
 	dwc->usb_psy = dwc3_get_usb_power_supply(dwc);
-	if (IS_ERR(dwc->usb_psy))
+	liuqin_probe_return(dev, "dwc3-core-supply", PTR_ERR_OR_ZERO(dwc->usb_psy));
+	if (IS_ERR(dwc->usb_psy)) {
+		liuqin_probe_return(dev, "dwc3-core-probe", PTR_ERR(dwc->usb_psy));
 		return dev_err_probe(dev, PTR_ERR(dwc->usb_psy), "couldn't get usb power supply\n");
+	}
 
+	liuqin_probe_enter(dev, "dwc3-core-get-reset");
 	dwc->reset = devm_reset_control_array_get_optional_shared(dev);
+	liuqin_probe_return(dev, "dwc3-core-get-reset", PTR_ERR_OR_ZERO(dwc->reset));
 	if (IS_ERR(dwc->reset)) {
 		ret = PTR_ERR(dwc->reset);
 		goto err_put_psy;
 	}
 
+	liuqin_probe_enter(dev, "dwc3-core-get-clocks");
 	ret = dwc3_get_clocks(dwc);
+	liuqin_probe_return(dev, "dwc3-core-get-clocks", ret);
 	if (ret)
 		goto err_put_psy;
 
+	liuqin_probe_enter(dev, "dwc3-core-reset-deassert");
 	ret = reset_control_deassert(dwc->reset);
+	liuqin_probe_return(dev, "dwc3-core-reset-deassert", ret);
 	if (ret)
 		goto err_put_psy;
 
+	liuqin_probe_enter(dev, "dwc3-core-enable-clocks");
 	ret = dwc3_clk_enable(dwc);
+	liuqin_probe_return(dev, "dwc3-core-enable-clocks", ret);
 	if (ret)
 		goto err_assert_reset;
 
+	liuqin_probe_enter(dev, "dwc3-core-id");
 	if (!dwc3_core_is_valid(dwc)) {
+		liuqin_probe_return_bool(dev, "dwc3-core-id", false);
 		dev_err(dwc->dev, "this is not a DesignWare USB3 DRD Core\n");
 		ret = -ENODEV;
 		goto err_disable_clks;
 	}
+	liuqin_probe_return_bool(dev, "dwc3-core-id", true);
 
 	platform_set_drvdata(pdev, dwc);
+	liuqin_probe_enter(dev, "dwc3-core-hwparams");
 	dwc3_cache_hwparams(dwc);
+	liuqin_probe_return_void(dev, "dwc3-core-hwparams");
 
 	if (!dev_is_pci(dwc->sysdev) &&
 	    DWC3_GHWPARAMS0_AWIDTH(dwc->hwparams.hwparams0) == 64) {
@@ -2232,24 +2260,32 @@ static int dwc3_probe(struct platform_device *pdev)
 
 	pm_runtime_forbid(dev);
 
+	liuqin_probe_enter(dev, "dwc3-core-events");
 	ret = dwc3_alloc_event_buffers(dwc, DWC3_EVENT_BUFFERS_SIZE);
+	liuqin_probe_return(dev, "dwc3-core-events", ret);
 	if (ret) {
 		dev_err(dwc->dev, "failed to allocate event buffers\n");
 		ret = -ENOMEM;
 		goto err_allow_rpm;
 	}
 
+	liuqin_probe_enter(dev, "dwc3-core-extcon");
 	dwc->edev = dwc3_get_extcon(dwc);
+	liuqin_probe_return(dev, "dwc3-core-extcon", PTR_ERR_OR_ZERO(dwc->edev));
 	if (IS_ERR(dwc->edev)) {
 		ret = dev_err_probe(dwc->dev, PTR_ERR(dwc->edev), "failed to get extcon\n");
 		goto err_free_event_buffers;
 	}
 
+	liuqin_probe_enter(dev, "dwc3-core-dr-mode");
 	ret = dwc3_get_dr_mode(dwc);
+	liuqin_probe_return(dev, "dwc3-core-dr-mode", ret);
 	if (ret)
 		goto err_free_event_buffers;
 
+	liuqin_probe_enter(dev, "dwc3-core-init");
 	ret = dwc3_core_init(dwc);
+	liuqin_probe_return(dev, "dwc3-core-init", ret);
 	if (ret) {
 		dev_err_probe(dev, ret, "failed to initialize core\n");
 		goto err_free_event_buffers;
@@ -2258,7 +2294,9 @@ static int dwc3_probe(struct platform_device *pdev)
 	dwc3_check_params(dwc);
 	dwc3_debugfs_init(dwc);
 
+	liuqin_probe_enter(dev, "dwc3-core-init-mode");
 	ret = dwc3_core_init_mode(dwc);
+	liuqin_probe_return(dev, "dwc3-core-init-mode", ret);
 	if (ret)
 		goto err_exit_debugfs;
 
@@ -2278,6 +2316,7 @@ static int dwc3_probe(struct platform_device *pdev)
 
 	dma_set_max_seg_size(dev, UINT_MAX);
 
+	liuqin_probe_return(dev, "dwc3-core-probe", 0);
 	return 0;
 
 err_exit_debugfs:
@@ -2305,6 +2344,7 @@ err_put_psy:
 	/* LIUQIN bring-up: dev_err_probe() hides -EPROBE_DEFER, so a deferred
 	 * core probe used to be completely silent. */
 	dev_err(dev, "liuqin: dwc3 core probe failed: %d\n", ret);
+	liuqin_probe_return(dev, "dwc3-core-probe", ret);
 
 	return ret;
 }

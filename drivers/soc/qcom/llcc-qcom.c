@@ -372,6 +372,33 @@ static const struct llcc_slice_config sm8450_data[] =  {
 	{LLCC_AENPU,     8, 2048, 1, 1, 0xFFFF, 0x0,   0, 0, 0, 0, 0, 0, 0 },
 };
 
+/* SM8475 uses the downstream cape configuration, not the waipio alias. */
+static const struct llcc_slice_config cape_data[] = {
+	{LLCC_CPUSS,     1, 3072, 1, 0, 0xFFFF, 0x0,   0, 0, 0, 1, 1, 0, 0 },
+	{LLCC_VIDSC0,    2,  512, 3, 1, 0xFFFF, 0x0,   0, 0, 0, 1, 0, 0, 0 },
+	{LLCC_AUDIO,     6, 1024, 1, 1, 0xFFFF, 0x0,   0, 0, 0, 0, 0, 0, 0 },
+	{LLCC_MDMHPGRW,  7, 1024, 3, 0, 0xFFFF, 0x0,   0, 0, 0, 1, 0, 0, 0 },
+	{LLCC_MODHW,     9, 1024, 1, 1, 0xFFFF, 0x0,   0, 0, 0, 1, 0, 0, 0 },
+	{LLCC_CMPT,     10, 4096, 1, 1, 0xFFFF, 0x0,   0, 0, 0, 1, 0, 0, 0 },
+	{LLCC_GPUHTW,   11,  512, 1, 1, 0xFFFF, 0x0,   0, 0, 0, 1, 0, 0, 0 },
+	{LLCC_GPU,      12, 2048, 1, 1, 0xFFFF, 0x0,   0, 0, 0, 1, 0, 1, 0 },
+	{LLCC_MMUHWT,   13,  768, 1, 1, 0xFFFF, 0x0,   0, 0, 0, 0, 1, 0, 0 },
+	{LLCC_DISP,     16, 4096, 2, 1, 0xFFFF, 0x0,   0, 0, 0, 1, 0, 0, 0 },
+	{LLCC_MDMPNG,   21, 1024, 0, 1, 0xF000, 0x0,   0, 0, 0, 1, 0, 0, 0 },
+	{LLCC_AUDHW,    22, 1024, 1, 1, 0xFFFF, 0x0,   0, 0, 0, 0, 0, 0, 0 },
+	{LLCC_CVP,      28,  256, 3, 1, 0xFFFF, 0x0,   0, 0, 0, 1, 0, 0, 0 },
+	{LLCC_MODPE,    29,   64, 1, 1, 0xF000, 0x0,   0, 0, 0, 1, 0, 0, 0 },
+	{LLCC_APTCM,    30, 1024, 3, 1, 0x0,    0xF0,  1, 0, 0, 1, 0, 0, 0 },
+	{LLCC_WRCACHE,  31,  512, 1, 1, 0xFFFF, 0x0,   0, 0, 0, 0, 1, 0, 0 },
+	{LLCC_CVPFW,    17,  512, 1, 1, 0xFFFF, 0x0,   0, 0, 0, 1, 0, 0, 0 },
+	{LLCC_CPUSS1,    3, 1024, 1, 1, 0xFFFF, 0x0,   0, 0, 0, 1, 0, 0, 0 },
+	{LLCC_CAMEXP0,   4,  256, 3, 1, 0xFFFF, 0x0,   0, 0, 0, 1, 0, 0, 0 },
+	{LLCC_CPUMTE,   23,  256, 1, 1, 0x0FFF, 0x0,   0, 0, 0, 0, 1, 0, 0 },
+	{LLCC_CPUHWT,    5,  512, 1, 1, 0xFFFF, 0x0,   0, 0, 0, 1, 1, 0, 0 },
+	{LLCC_CAMEXP1,  27,  256, 3, 1, 0xFFFF, 0x0,   0, 0, 0, 1, 0, 0, 0 },
+	{LLCC_AENPU,     8, 2048, 1, 1, 0xFFFF, 0x0,   0, 0, 0, 0, 0, 0, 0 },
+};
+
 static const struct llcc_slice_config sm8550_data[] =  {
 	{LLCC_CPUSS,     1, 5120, 1, 0, 0xFFFFFF, 0x0,   0, 0, 0, 0, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, },
 	{LLCC_VIDSC0,    2,  512, 4, 1, 0xFFFFFF, 0x0,   0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, },
@@ -883,6 +910,14 @@ static const struct qcom_llcc_config sm8350_cfg = {
 static const struct qcom_llcc_config sm8450_cfg = {
 	.sct_data       = sm8450_data,
 	.size           = ARRAY_SIZE(sm8450_data),
+	.need_llcc_cfg	= true,
+	.reg_offset	= llcc_v2_1_reg_offset,
+	.edac_reg_offset = &llcc_v2_1_edac_reg_offset,
+};
+
+static const struct qcom_llcc_config cape_cfg = {
+	.sct_data	= cape_data,
+	.size		= ARRAY_SIZE(cape_data),
 	.need_llcc_cfg	= true,
 	.reg_offset	= llcc_v2_1_reg_offset,
 	.edac_reg_offset = &llcc_v2_1_edac_reg_offset,
@@ -1680,6 +1715,74 @@ static struct regmap *qcom_llcc_init_mmio(struct platform_device *pdev, u8 index
 	return devm_regmap_init_mmio(&pdev->dev, base, &llcc_regmap_config);
 }
 
+/* Downstream v2.1 DTs contain all four banks in one named resource. */
+static const u32 cape_llcc_bank_offsets[] = {
+	0, SZ_4M, SZ_1M, SZ_4M + SZ_1M,
+};
+
+static int qcom_llcc_init_cape_mmio(struct platform_device *pdev)
+{
+	struct device *dev = &pdev->dev;
+	const char * const bank_names[] = {
+		"llcc0_base", "llcc1_base", "llcc2_base", "llcc3_base",
+	};
+	struct resource *banks, *broadcast;
+	void __iomem *base, *bcast;
+	struct regmap_config config = {
+		.reg_bits = 32,
+		.reg_stride = 4,
+		.val_bits = 32,
+		.fast_io = true,
+		.max_register = SZ_512K - sizeof(u32),
+	};
+	int i;
+
+	if (!of_device_is_compatible(dev->of_node, "qcom,llcc-v21"))
+		return -EINVAL;
+
+	banks = platform_get_resource_byname(pdev, IORESOURCE_MEM, "llcc_base");
+	broadcast = platform_get_resource_byname(pdev, IORESOURCE_MEM,
+						"llcc_broadcast_base");
+	if (!banks || !broadcast || resource_size(broadcast) < SZ_512K)
+		return -EINVAL;
+
+	for (i = 0; i < ARRAY_SIZE(cape_llcc_bank_offsets); i++) {
+		if (resource_size(banks) < cape_llcc_bank_offsets[i] + SZ_512K)
+			return -EINVAL;
+	}
+
+	base = devm_platform_ioremap_resource_byname(pdev, "llcc_base");
+	if (IS_ERR(base))
+		return PTR_ERR(base);
+	bcast = devm_platform_ioremap_resource_byname(pdev, "llcc_broadcast_base");
+	if (IS_ERR(bcast))
+		return PTR_ERR(bcast);
+
+	drv_data->num_banks = ARRAY_SIZE(cape_llcc_bank_offsets);
+	drv_data->regmaps = devm_kcalloc(dev, drv_data->num_banks,
+					 sizeof(*drv_data->regmaps), GFP_KERNEL);
+	if (!drv_data->regmaps)
+		return -ENOMEM;
+
+	for (i = 0; i < drv_data->num_banks; i++) {
+		config.name = bank_names[i];
+		drv_data->regmaps[i] = devm_regmap_init_mmio(dev,
+					base + cape_llcc_bank_offsets[i], &config);
+		if (IS_ERR(drv_data->regmaps[i]))
+			return PTR_ERR(drv_data->regmaps[i]);
+	}
+
+	config.name = "llcc_broadcast_base";
+	drv_data->bcast_regmap = devm_regmap_init_mmio(dev, bcast, &config);
+	if (IS_ERR(drv_data->bcast_regmap))
+		return PTR_ERR(drv_data->bcast_regmap);
+
+	/* The original cape driver selects v2.1 from DT, without an HW_INFO read. */
+	drv_data->version = LLCC_VERSION_2_1_0_0;
+	dev_info(dev, "cape LLCC v2.1: four banks in llcc_base, named broadcast mapped\n");
+	return 0;
+}
+
 static int qcom_llcc_probe(struct platform_device *pdev)
 {
 	u32 num_banks;
@@ -1701,16 +1804,23 @@ static int qcom_llcc_probe(struct platform_device *pdev)
 		goto err;
 	}
 
+	cfg = of_device_get_match_data(&pdev->dev);
+	if (!cfg) {
+		ret = -EINVAL;
+		goto err;
+	}
+
+	if (of_device_is_compatible(dev->of_node, "qcom,cape-llcc")) {
+		ret = qcom_llcc_init_cape_mmio(pdev);
+		if (ret)
+			goto err;
+		goto init_slices;
+	}
+
 	/* Initialize the first LLCC bank regmap */
 	regmap = qcom_llcc_init_mmio(pdev, 0, "llcc0_base");
 	if (IS_ERR(regmap)) {
 		ret = PTR_ERR(regmap);
-		goto err;
-	}
-
-	cfg = of_device_get_match_data(&pdev->dev);
-	if (!cfg) {
-		ret = -EINVAL;
 		goto err;
 	}
 
@@ -1771,6 +1881,7 @@ static int qcom_llcc_probe(struct platform_device *pdev)
 
 	drv_data->version = version;
 
+init_slices:
 	llcc_cfg = cfg->sct_data;
 	sz = cfg->size;
 
@@ -1784,7 +1895,7 @@ static int qcom_llcc_probe(struct platform_device *pdev)
 		if (llcc_cfg[i].slice_id > drv_data->max_slices)
 			drv_data->max_slices = llcc_cfg[i].slice_id;
 
-	drv_data->bitmap = devm_bitmap_zalloc(dev, drv_data->max_slices,
+	drv_data->bitmap = devm_bitmap_zalloc(dev, drv_data->max_slices + 1,
 					      GFP_KERNEL);
 	if (!drv_data->bitmap) {
 		ret = -ENOMEM;
@@ -1800,6 +1911,9 @@ static int qcom_llcc_probe(struct platform_device *pdev)
 	ret = qcom_llcc_cfg_program(pdev, cfg);
 	if (ret)
 		goto err;
+
+	if (of_device_is_compatible(dev->of_node, "qcom,cape-llcc"))
+		dev_info(dev, "cape LLCC slices configured: GPU=12 GPUHTW=11 DISP=16\n");
 
 	drv_data->ecc_irq = platform_get_irq_optional(pdev, 0);
 
@@ -1823,7 +1937,7 @@ static int qcom_llcc_probe(struct platform_device *pdev)
 	return 0;
 err:
 	drv_data = ERR_PTR(-ENODEV);
-	return ret;
+	return dev_err_probe(dev, ret, "LLCC initialization failed\n");
 }
 
 static const struct of_device_id qcom_llcc_of_match[] = {
@@ -1838,6 +1952,7 @@ static const struct of_device_id qcom_llcc_of_match[] = {
 	{ .compatible = "qcom,sm8250-llcc", .data = &sm8250_cfg },
 	{ .compatible = "qcom,sm8350-llcc", .data = &sm8350_cfg },
 	{ .compatible = "qcom,sm8450-llcc", .data = &sm8450_cfg },
+	{ .compatible = "qcom,cape-llcc", .data = &cape_cfg },
 	{ .compatible = "qcom,sm8550-llcc", .data = &sm8550_cfg },
 	{ .compatible = "qcom,pineapple-llcc", .data = &pineapple_cfg },
 	{ .compatible = "qcom,sun-llcc", .data = &sun_cfg },

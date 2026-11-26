@@ -1408,3 +1408,5 @@ source "drivers/input/touchscreen/xiaomi/Kconfig"
 source "drivers/input/touchscreen/synaptics_s3907/Kconfig"
 
 endif
+
+source "drivers/input/touchscreen/nt36532/Kconfig"

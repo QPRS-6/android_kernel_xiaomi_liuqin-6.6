@@ -18,6 +18,7 @@
 #include <linux/proc_fs.h>
 #include <linux/binfmts.h>
 #include <linux/kernel.h>
+#include <linux/liuqin_fbtext.h>
 #include <linux/syscalls.h>
 #include <linux/stackprotector.h>
 #include <linux/string.h>
@@ -1028,7 +1029,7 @@ early_param("android_arch_task_struct_size", task_struct_vendor_size_setup);
  * The last chunk turns red once panic() is reached.
  */
 #define LIUQIN_FB_PHYS		0xb8000000UL
-/* Visible part of the splash buffer: 2880 x 1800 x 4 bytes. The reserved
+/* Visible part of the splash buffer: 1800 x 2880 x 4 bytes. The reserved
  * region is 0x2b00000 (45 MiB) but only the first 20.7 MiB is scanned out,
  * which is why fourteen 3.2 MiB chunks all came out white. */
 #define LIUQIN_FB_BYTES		0x13c6800UL
@@ -1049,9 +1050,12 @@ unsigned int liuqin_fb_fbdev;
 
 void liuqin_fb_paint_fields(void)
 {
-	u32 *base = (u32 *)phys_to_virt(LIUQIN_FB_PHYS);
+	u32 *base;
 	unsigned int chunk, i;
 
+	if (!LIUQIN_FB_BOOT_BARS || READ_ONCE(liuqin_fb_fbdev))
+		return;
+	base = (u32 *)phys_to_virt(LIUQIN_FB_PHYS);
 	if (!base)
 		return;
 
@@ -1092,11 +1096,10 @@ void liuqin_fb_paint_exit(unsigned int value)
 	liuqin_fb_paint_fields();
 }
 
-/* Green lamp: simpledrm bound and the framebuffer console is up. */
+/* Once DRM is registered, progress painting must not overwrite its scanout. */
 void liuqin_fb_set_fbdev(void)
 {
-	liuqin_fb_fbdev = 1;
-	liuqin_fb_paint_fields();
+	WRITE_ONCE(liuqin_fb_fbdev, 1);
 }
 
 /* Panic: only touch the last chunk, so any bit field painted earlier survives. */

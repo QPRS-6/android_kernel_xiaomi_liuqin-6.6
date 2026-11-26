@@ -4,6 +4,15 @@
 #
 menu "Qualcomm SoC drivers"
 
+config MSM_CDSP_LOADER
+	tristate "Qualcomm CDSP vendor boot interface"
+	depends on REMOTEPROC && OF
+	help
+	  Provide the /sys/kernel/boot_cdsp/boot interface used by Qualcomm
+	  vendor startup scripts. The remote processor is selected by the
+	  qcom,rproc-handle phandle and booted through the remoteproc core.
+	  The driver does not automatically boot or alter firmware policy.
+
 config SPS
 	tristate "SPS support"
 	select GENERIC_ALLOCATOR

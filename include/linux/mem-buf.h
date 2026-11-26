@@ -48,6 +48,12 @@ int mem_buf_dma_buf_set_destructor(struct dma_buf *dmabuf,
 				   mem_buf_dma_buf_destructor dtor,
 				   void *dtor_data);
 
+struct module;
+/* Install only once and keep the callback's module alive through invocation. */
+int mem_buf_dma_buf_set_destructor_owned(struct dma_buf *dmabuf,
+					 mem_buf_dma_buf_destructor dtor,
+					 void *dtor_data, struct module *owner);
+
 /**
  * struct mem_buf_allocation_data - Data structure that contains information
  * about a memory buffer allocation request.

@@ -639,7 +639,7 @@ static const enum power_supply_property sc8280xp_bat_props[] = {
 };
 
 static const struct power_supply_desc sc8280xp_bat_psy_desc = {
-	.name = "qcom-battmgr-bat",
+	.name = "battery",
 	.type = POWER_SUPPLY_TYPE_BATTERY,
 	.properties = sc8280xp_bat_props,
 	.num_properties = ARRAY_SIZE(sc8280xp_bat_props),
@@ -669,7 +669,7 @@ static const enum power_supply_property sm8350_bat_props[] = {
 };
 
 static const struct power_supply_desc sm8350_bat_psy_desc = {
-	.name = "qcom-battmgr-bat",
+	.name = "battery",
 	.type = POWER_SUPPLY_TYPE_BATTERY,
 	.properties = sm8350_bat_props,
 	.num_properties = ARRAY_SIZE(sm8350_bat_props),
@@ -706,7 +706,7 @@ static const enum power_supply_property sc8280xp_ac_props[] = {
 };
 
 static const struct power_supply_desc sc8280xp_ac_psy_desc = {
-	.name = "qcom-battmgr-ac",
+	.name = "ac",
 	.type = POWER_SUPPLY_TYPE_MAINS,
 	.properties = sc8280xp_ac_props,
 	.num_properties = ARRAY_SIZE(sc8280xp_ac_props),
@@ -805,7 +805,7 @@ static const enum power_supply_property sc8280xp_usb_props[] = {
 };
 
 static const struct power_supply_desc sc8280xp_usb_psy_desc = {
-	.name = "qcom-battmgr-usb",
+	.name = "usb",
 	.type = POWER_SUPPLY_TYPE_USB,
 	.properties = sc8280xp_usb_props,
 	.num_properties = ARRAY_SIZE(sc8280xp_usb_props),
@@ -825,7 +825,7 @@ static const enum power_supply_property sm8350_usb_props[] = {
 };
 
 static const struct power_supply_desc sm8350_usb_psy_desc = {
-	.name = "qcom-battmgr-usb",
+	.name = "usb",
 	.type = POWER_SUPPLY_TYPE_USB,
 	.properties = sm8350_usb_props,
 	.num_properties = ARRAY_SIZE(sm8350_usb_props),
@@ -905,7 +905,7 @@ static const enum power_supply_property sc8280xp_wls_props[] = {
 };
 
 static const struct power_supply_desc sc8280xp_wls_psy_desc = {
-	.name = "qcom-battmgr-wls",
+	.name = "wireless",
 	.type = POWER_SUPPLY_TYPE_WIRELESS,
 	.properties = sc8280xp_wls_props,
 	.num_properties = ARRAY_SIZE(sc8280xp_wls_props),
@@ -921,7 +921,7 @@ static const enum power_supply_property sm8350_wls_props[] = {
 };
 
 static const struct power_supply_desc sm8350_wls_psy_desc = {
-	.name = "qcom-battmgr-wls",
+	.name = "wireless",
 	.type = POWER_SUPPLY_TYPE_WIRELESS,
 	.properties = sm8350_wls_props,
 	.num_properties = ARRAY_SIZE(sm8350_wls_props),

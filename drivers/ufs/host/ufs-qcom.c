@@ -39,6 +39,7 @@
 #include <linux/nvmem-consumer.h>
 
 #include <soc/qcom/ice.h>
+#include <linux/liuqin_probe_trace.h>
 
 #include <ufs/ufshcd.h>
 #include "ufshcd-pltfrm.h"
@@ -592,7 +593,7 @@ static int ufs_qcom_get_connected_rx_lanes(struct ufs_hba *hba, u32 *rx_lanes)
 
 #ifdef CONFIG_SCSI_UFS_CRYPTO
 
-static inline void ufs_qcom_ice_enable(struct ufs_qcom_host *host)
+static inline int ufs_qcom_ice_enable(struct ufs_qcom_host *host)
 {
 	int err;
 
@@ -600,13 +601,14 @@ static inline void ufs_qcom_ice_enable(struct ufs_qcom_host *host)
 		err = qcom_ice_enable(host->ice);
 
 		if (err) {
-			dev_warn(
+			dev_err(
 				host->hba->dev,
-				"ICE could not be enabled err=%d. Disabling inline encryption support.\n",
+				"ICE could not be enabled err=%d\n",
 				err);
-			host->hba->caps &= ~UFSHCD_CAP_CRYPTO;
+			return err;
 		}
 	}
+	return 0;
 }
 
 static int ufs_qcom_ice_init(struct ufs_qcom_host *host)
@@ -638,11 +640,10 @@ static inline int ufs_qcom_ice_resume(struct ufs_qcom_host *host)
 		err = qcom_ice_resume(host->ice);
 
 		if (err) {
-			dev_warn(
+			dev_err(
 				host->hba->dev,
-				"ICE could not be resumed err=%d. Disabling inline encryption support.\n",
+				"ICE could not be resumed err=%d\n",
 				err);
-			host->hba->caps &= ~UFSHCD_CAP_CRYPTO;
 		}
 		return err;
 	}
@@ -684,8 +685,9 @@ static int ufs_qcom_ice_program_key(struct ufs_hba *hba,
 
 #define ufs_qcom_ice_program_key NULL
 
-static inline void ufs_qcom_ice_enable(struct ufs_qcom_host *host)
+static inline int ufs_qcom_ice_enable(struct ufs_qcom_host *host)
 {
+	return 0;
 }
 
 static int ufs_qcom_ice_init(struct ufs_qcom_host *host)
@@ -725,6 +727,7 @@ static int ufs_qcom_host_clk_get(struct device *dev,
 
 	if (err != -EPROBE_DEFER)
 		dev_err(dev, "failed to get %s err %d\n", name, err);
+	dev_err(dev, "liuqin: ufs resource clk %s err %d\n", name, err);
 
 	return err;
 }
@@ -1226,23 +1229,35 @@ static int ufs_qcom_hce_enable_notify(struct ufs_hba *hba,
 
 	switch (status) {
 	case PRE_CHANGE:
+		liuqin_probe_enter(hba->dev, "qcom-hce-mem-config");
 		ufs_qcom_force_mem_config(hba);
-		ufs_qcom_power_up_sequence(hba);
+		liuqin_probe_return_void(hba->dev, "qcom-hce-mem-config");
+		liuqin_probe_enter(hba->dev, "qcom-hce-power-up");
+		err = ufs_qcom_power_up_sequence(hba);
+		liuqin_probe_return(hba->dev, "qcom-hce-power-up", err);
+		if (err)
+			break;
 		/*
 		 * The PHY PLL output is the source of tx/rx lane symbol
 		 * clocks, hence, enable the lane clocks only after PHY
 		 * is initialized.
 		 */
+		liuqin_probe_enter(hba->dev, "qcom-hce-lane-clocks");
 		err = ufs_qcom_enable_lane_clks(host);
-		if (err)
+		liuqin_probe_return(hba->dev, "qcom-hce-lane-clocks", err);
+		if (err) {
 			dev_err(hba->dev, "%s: enable lane clks failed,	ret=%d\n",
 				__func__, err);
+			break;
+		}
 		/*
 		 * ICE enable needs to be called before ufshcd_crypto_enable
 		 * during resume as it is needed before reprogramming all
 		 * keys. So moving it to PRE_CHANGE.
 		 */
-		ufs_qcom_ice_enable(host);
+		liuqin_probe_enter(hba->dev, "qcom-hce-ice-enable");
+		err = ufs_qcom_ice_enable(host);
+		liuqin_probe_return(hba->dev, "qcom-hce-ice-enable", err);
 		break;
 	case POST_CHANGE:
 		err = ufs_qcom_config_shared_ice(host);
@@ -1461,14 +1476,22 @@ static int ufs_qcom_set_dme_vs_core_clk_ctrl_max_freq_mode(struct ufs_hba *hba)
 		err = ufs_qcom_set_dme_vs_core_clk_ctrl_clear_div(hba, 100, 4, true);
 		break;
 	default:
-		err = -EINVAL;
-		break;
+		/*
+		 * The 6.6 clock driver can report a maximum unipro frequency
+		 * that this DME workaround table does not cover (liuqin reports
+		 * 850 MHz).  The DME max-frequency setting is an optimization,
+		 * not a prerequisite for clock scaling.  Do not fail every
+		 * devfreq update and do not dump a stack for it.
+		 */
+		dev_info_once(hba->dev,
+			"unipro max_freq=%u has no DME VS core clk entry; skipping\n",
+			max_freq);
+		return 0;
 	}
 
-	if (err) {
-		dev_err(hba->dev, "unipro max_freq=%u entry missing\n", max_freq);
-		dump_stack();
-	}
+	if (err)
+		dev_err(hba->dev, "unipro DME VS core clk set failed: %d\n",
+			err);
 	return err;
 }
 
@@ -2108,7 +2131,9 @@ static int ufs_qcom_resume(struct ufs_hba *hba, enum ufs_pm_op pm_op)
 	if (host->parent_vreg)
 		ufs_qcom_enable_vreg(hba->dev, host->parent_vreg);
 
-	ufs_qcom_ice_resume(host);
+	err = ufs_qcom_ice_resume(host);
+	if (err)
+		return err;
 	err = ufs_qcom_enable_lane_clks(host);
 	if (err)
 		return err;
@@ -2564,14 +2589,20 @@ static int ufs_qcom_icc_init(struct ufs_qcom_host *host)
 	int ret;
 
 	host->icc_ddr = devm_of_icc_get(dev, "ufs-ddr");
-	if (IS_ERR(host->icc_ddr))
+	if (IS_ERR(host->icc_ddr)) {
+		dev_err(dev, "liuqin: ufs resource icc ufs-ddr err %ld\n",
+			PTR_ERR(host->icc_ddr));
 		return dev_err_probe(dev, PTR_ERR(host->icc_ddr),
 				    "failed to acquire interconnect path\n");
+	}
 
 	host->icc_cpu = devm_of_icc_get(dev, "cpu-ufs");
-	if (IS_ERR(host->icc_cpu))
+	if (IS_ERR(host->icc_cpu)) {
+		dev_err(dev, "liuqin: ufs resource icc cpu-ufs err %ld\n",
+			PTR_ERR(host->icc_cpu));
 		return dev_err_probe(dev, PTR_ERR(host->icc_cpu),
 				    "failed to acquire interconnect path\n");
+	}
 
 	/*
 	 * Set Maximum bandwidth vote before initializing the UFS controller and
@@ -2580,8 +2611,10 @@ static int ufs_qcom_icc_init(struct ufs_qcom_host *host)
 	 */
 	ret = ufs_qcom_icc_set_bw(host, ufs_qcom_bw_table[MODE_MAX][0][0].mem_bw,
 				  ufs_qcom_bw_table[MODE_MAX][0][0].cfg_bw);
-	if (ret < 0)
+	if (ret < 0) {
+		dev_err(dev, "liuqin: ufs resource bandwidth err %d\n", ret);
 		return dev_err_probe(dev, ret, "failed to set bandwidth request\n");
+	}
 
 	return 0;
 }
@@ -4023,7 +4056,9 @@ static struct ufs_vreg *ufs_qcom_setup_vreg_to_enable(struct ufs_qcom_host *host
 static int ufs_qcom_init(struct ufs_hba *hba)
 {
 	int err;
+	int trace_ret;
 	struct device *dev = hba->dev;
+	const char *stage = "core-reset";
 	struct ufs_qcom_host *host;
 	struct ufs_qcom_thermal *ut;
 	struct ufs_clk_info *clki;
@@ -4062,6 +4097,7 @@ static int ufs_qcom_init(struct ufs_hba *hba)
 		dev_warn(dev, "Failed to register reset controller\n");
 
 	if (!has_acpi_companion(dev)) {
+		stage = "get-phy";
 		host->generic_phy = devm_phy_get(dev, "ufsphy");
 		if (IS_ERR(host->generic_phy)) {
 			err = dev_err_probe(dev, PTR_ERR(host->generic_phy), "Failed to get PHY\n");
@@ -4069,10 +4105,14 @@ static int ufs_qcom_init(struct ufs_hba *hba)
 		}
 	}
 
+	stage = "interconnect";
+	liuqin_probe_enter(dev, stage);
 	err = ufs_qcom_icc_init(host);
+	liuqin_probe_return(dev, stage, err);
 	if (err)
 		goto out_variant_clear;
 
+	stage = "device-reset-gpio";
 	host->device_reset = devm_gpiod_get_optional(dev, "reset",
 						     GPIOD_OUT_HIGH);
 	if (IS_ERR(host->device_reset)) {
@@ -4102,7 +4142,10 @@ static int ufs_qcom_init(struct ufs_hba *hba)
 	err = ufs_qcom_parse_reg_info(host, "qcom,vddp-ref-clk",
 				      &host->vddp_ref_clk);
 
+	stage = "init-phy";
+	liuqin_probe_enter(dev, stage);
 	err = phy_init(host->generic_phy);
+	liuqin_probe_return(dev, stage, err);
 	if (err) {
 		dev_err(hba->dev, "%s: phy init failed, err %d\n",
 				__func__, err);
@@ -4111,6 +4154,7 @@ static int ufs_qcom_init(struct ufs_hba *hba)
 	mutex_init(&host->phy_mutex);
 
 	if (host->vddp_ref_clk) {
+		stage = "ref-clock-supply";
 		err = ufs_qcom_enable_vreg(dev, host->vddp_ref_clk);
 		if (err) {
 			dev_err(dev, "%s: failed enabling ref clk supply: %d\n",
@@ -4122,6 +4166,7 @@ static int ufs_qcom_init(struct ufs_hba *hba)
 	ufs_qcom_parse_limits(host);
 	host->parent_vreg = ufs_qcom_setup_vreg_to_enable(host);
 	if (host->parent_vreg) {
+		stage = "parent-supply";
 		err = ufs_qcom_enable_vreg(dev, host->parent_vreg);
 		if (err) {
 			dev_err(dev, "%s: failed to enable %s err=%d\n",
@@ -4138,7 +4183,10 @@ static int ufs_qcom_init(struct ufs_hba *hba)
 			host->ref_clki = clki;
 	}
 
+	stage = "lane-clocks";
+	liuqin_probe_enter(dev, stage);
 	err = ufs_qcom_init_lane_clks(host);
+	liuqin_probe_return(dev, stage, err);
 	if (err)
 		goto out_disable_parent_vreg;
 
@@ -4160,7 +4208,10 @@ static int ufs_qcom_init(struct ufs_hba *hba)
 	if (err)
 		dev_err(hba->dev, "Shared ICE Init failed, ret=%d\n", err);
 
+	stage = "ice";
+	liuqin_probe_enter(dev, stage);
 	err = ufs_qcom_ice_init(host);
+	liuqin_probe_return(dev, stage, err);
 	if (err)
 		goto out_variant_clear;
 
@@ -4170,65 +4221,113 @@ static int ufs_qcom_init(struct ufs_hba *hba)
 	 * If this is not defined, this API would return zero and
 	 * non-wrapped crypto capabilities will be instantiated.
 	 */
-	ufshcd_qti_hba_init_crypto_capabilities(hba);
+	liuqin_probe_enter(dev, "crypto-capabilities");
+	err = ufshcd_qti_hba_init_crypto_capabilities(hba);
+	liuqin_probe_return(dev, "crypto-capabilities", err);
+	if (err)
+		goto out_variant_clear;
+#ifdef CONFIG_SCSI_UFS_CRYPTO
+	if (liuqin_probe_trace)
+		dev_info(dev, "liuqin-init-trace: crypto-state cap=%u slots=%u key_types=%u\n",
+			 hba->caps & UFSHCD_CAP_CRYPTO ? 1U : 0U,
+			 hba->crypto_profile.num_slots,
+			 hba->crypto_profile.key_types_supported);
+#endif
 
 	/* enable the device ref clock for HS mode*/
-	if (ufshcd_is_hs_mode(&hba->pwr_info))
+	if (ufshcd_is_hs_mode(&hba->pwr_info)) {
+		liuqin_probe_enter(dev, "variant-ref-clock");
 		ufs_qcom_dev_ref_clk_ctrl(host, true);
+		liuqin_probe_return_void(dev, "variant-ref-clock");
+	}
 
+	liuqin_probe_enter(dev, "variant-host-index");
 	if (hba->dev->id < MAX_UFS_QCOM_HOSTS)
 		ufs_qcom_hosts[hba->dev->id] = host;
+	liuqin_probe_return_void(dev, "variant-host-index");
 
+	liuqin_probe_enter(dev, "variant-testbus");
 	ufs_qcom_get_default_testbus_cfg(host);
 	err = ufs_qcom_testbus_config(host);
+	liuqin_probe_return(dev, "variant-testbus", err);
 	if (err)
 		/* Failure is non-fatal */
 		dev_warn(dev, "%s: failed to configure the testbus %d\n",
 				__func__, err);
 
-	ufs_qcom_init_sysfs(hba);
-	ufs_qcom_init_bus_vote_sysfs(host);
+	liuqin_probe_enter(dev, "variant-sysfs");
+	trace_ret = ufs_qcom_init_sysfs(hba);
+	liuqin_probe_return(dev, "variant-sysfs", trace_ret);
+	liuqin_probe_enter(dev, "variant-bus-sysfs");
+	trace_ret = ufs_qcom_init_bus_vote_sysfs(host);
+	liuqin_probe_return(dev, "variant-bus-sysfs", trace_ret);
 
+	liuqin_probe_enter(dev, "variant-cooling");
 	ut->tcd = devm_thermal_of_cooling_device_register(dev,
 							  dev->of_node,
 							  "ufs",
 							  dev,
 							  &ufs_thermal_ops);
+	liuqin_probe_return(dev, "variant-cooling",
+			    IS_ERR(ut->tcd) ? PTR_ERR(ut->tcd) : 0);
 	if (IS_ERR(ut->tcd))
 		dev_warn(dev, "Thermal mitigation registration failed.\n");
 	else
 		host->uqt.curr_state = UFS_QCOM_LVL_NO_THERM;
 
+	liuqin_probe_enter(dev, "variant-host-alias");
 	ufs_qcom_save_host_ptr(hba);
+	liuqin_probe_return_void(dev, "variant-host-alias");
 
+	liuqin_probe_enter(dev, "variant-clusters");
 	ufs_qcom_populate_cluster_info(hba);
+	liuqin_probe_return_void(dev, "variant-clusters");
+	if (liuqin_probe_trace)
+		dev_info(dev, "liuqin-init-trace: cluster-state groups=%d info=%u qultivate=%u\n",
+			 host->num_cpus, host->cpu_info ? 1U : 0U,
+			 host->is_qultivate_support ? 1U : 0U);
+	liuqin_probe_enter(dev, "variant-qos");
 	ufs_qcom_qos_init(hba);
+	liuqin_probe_return_void(dev, "variant-qos");
+	liuqin_probe_enter(dev, "variant-irq-affinity");
 	ufs_qcom_parse_irq_affinity(hba);
+	liuqin_probe_return_void(dev, "variant-irq-affinity");
+	liuqin_probe_enter(dev, "variant-ber");
 	ufs_qcom_ber_mon_init(hba);
+	liuqin_probe_return_void(dev, "variant-ber");
+	liuqin_probe_enter(dev, "variant-storage-boost");
 	ufs_qcom_storage_boost_param_init(hba);
+	liuqin_probe_return_void(dev, "variant-storage-boost");
+	liuqin_probe_enter(dev, "variant-ipc-log");
 	host->ufs_ipc_log_ctx = ipc_log_context_create(UFS_QCOM_MAX_LOG_SZ,
 							"ufs-qcom", 0);
+	liuqin_probe_return_void(dev, "variant-ipc-log");
 	if (!host->ufs_ipc_log_ctx)
 		dev_warn(dev, "IPC Log init - failed\n");
 
 	/* register minidump */
 	if (msm_minidump_enabled()) {
+		liuqin_probe_enter(dev, "variant-minidump");
 		ufs_qcom_register_minidump((uintptr_t)host,
 					sizeof(struct ufs_qcom_host), "UFS_QHOST", 0);
 		ufs_qcom_register_minidump((uintptr_t)hba,
 					sizeof(struct ufs_hba), "UFS_HBA", 0);
 		ufs_qcom_register_minidump((uintptr_t)hba->host,
 					sizeof(struct Scsi_Host), "UFS_SHOST", 0);
+		liuqin_probe_return_void(dev, "variant-minidump");
 
 		/* Register Panic handler to dump more information in case of kernel panic */
 		host->ufs_qcom_panic_nb.notifier_call = ufs_qcom_panic_handler;
 		host->ufs_qcom_panic_nb.priority = INT_MAX - 1;
+		liuqin_probe_enter(dev, "variant-panic-notifier");
 		err = atomic_notifier_chain_register(&panic_notifier_list,
 				&host->ufs_qcom_panic_nb);
+		liuqin_probe_return(dev, "variant-panic-notifier", err);
 		if (err)
 			dev_err(host->hba->dev, "Fail to register UFS panic notifier\n");
 	}
 
+	dev_info(dev, "liuqin: ufs variant ready\n");
 	return 0;
 
 out_disable_parent_vreg:
@@ -4241,6 +4340,7 @@ out_phy_exit:
 	phy_exit(host->generic_phy);
 out_variant_clear:
 	ufshcd_set_variant(hba, NULL);
+	dev_err(dev, "liuqin: ufs variant %s err %d\n", stage, err);
 
 	return err;
 }
@@ -6346,14 +6446,20 @@ static int ufs_qcom_probe(struct platform_device *pdev)
 	struct device *dev = &pdev->dev;
 	struct device_node *np = dev->of_node;
 
+	dev_info(dev, "liuqin: ufs probe start\n");
+
 	if (!ufs_qcom_read_boot_config(pdev)) {
 		dev_err(dev, "UFS is not boot dev.\n");
+		dev_err(dev, "liuqin: ufs probe not-boot-device\n");
 		return err;
 	}
 
 #if IS_ENABLED(CONFIG_QTI_CRYPTO_FDE)
-	if (ufs_crypto_probe_check(dev))
+	err = ufs_crypto_probe_check(dev);
+	if (err) {
+		dev_err(dev, "liuqin: ufs probe crypto-dependency err %d\n", err);
 		return -EPROBE_DEFER;
+	}
 #endif
 
 	/**
@@ -6364,8 +6470,10 @@ static int ufs_qcom_probe(struct platform_device *pdev)
 	 * impacted adversly.
 	 */
 	err = ufs_cpufreq_status();
-	if (err)
+	if (err) {
+		dev_err(dev, "liuqin: ufs probe cpufreq err %d\n", err);
 		return err;
+	}
 
 	/*
 	 * Defer secondary UFS device probe if all the LUNS of
@@ -6374,15 +6482,19 @@ static int ufs_qcom_probe(struct platform_device *pdev)
 	if ((of_property_read_bool(np, "secondary-storage")) && (!ufs_qcom_hosts[0]
 		|| !(ufs_qcom_hosts[0]->hba->luns_avail == 1))) {
 		err = -EPROBE_DEFER;
+		dev_err(dev, "liuqin: ufs probe secondary-storage err %d\n", err);
 		return err;
 	}
 
 	/* Perform generic probe */
 	err = ufshcd_pltfrm_init(pdev, &ufs_hba_qcom_vops);
-	if (err)
+	if (err) {
+		dev_err(dev, "liuqin: ufs probe platform-init err %d\n", err);
 		return dev_err_probe(dev, err, "ufshcd_pltfrm_init() failed\n");
+	}
 
 	ufs_qcom_register_hooks();
+	dev_info(dev, "liuqin: ufs probe ready\n");
 	return err;
 }
 

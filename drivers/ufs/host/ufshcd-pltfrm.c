@@ -12,6 +12,7 @@
 #include <linux/platform_device.h>
 #include <linux/pm_runtime.h>
 #include <linux/of.h>
+#include <linux/liuqin_probe_trace.h>
 
 #include <ufs/ufshcd.h>
 #include "ufshcd-pltfrm.h"
@@ -175,19 +176,27 @@ static int ufshcd_parse_regulator_info(struct ufs_hba *hba)
 	struct device *dev = hba->dev;
 	struct ufs_vreg_info *info = &hba->vreg_info;
 
+	liuqin_probe_enter(dev, "parse-vdd-hba");
 	err = ufshcd_populate_vreg(dev, "vdd-hba", &info->vdd_hba);
+	liuqin_probe_return(dev, "parse-vdd-hba", err);
 	if (err)
 		goto out;
 
+	liuqin_probe_enter(dev, "parse-vcc");
 	err = ufshcd_populate_vreg(dev, "vcc", &info->vcc);
+	liuqin_probe_return(dev, "parse-vcc", err);
 	if (err)
 		goto out;
 
+	liuqin_probe_enter(dev, "parse-vccq");
 	err = ufshcd_populate_vreg(dev, "vccq", &info->vccq);
+	liuqin_probe_return(dev, "parse-vccq", err);
 	if (err)
 		goto out;
 
+	liuqin_probe_enter(dev, "parse-vccq2");
 	err = ufshcd_populate_vreg(dev, "vccq2", &info->vccq2);
+	liuqin_probe_return(dev, "parse-vccq2", err);
 out:
 	return err;
 }
@@ -337,6 +346,7 @@ int ufshcd_pltfrm_init(struct platform_device *pdev,
 	void __iomem *mmio_base;
 	int irq, err;
 	struct device *dev = &pdev->dev;
+	const char *stage = "mmio";
 
 	mmio_base = devm_platform_ioremap_resource(pdev, 0);
 	if (IS_ERR(mmio_base)) {
@@ -344,12 +354,14 @@ int ufshcd_pltfrm_init(struct platform_device *pdev,
 		goto out;
 	}
 
+	stage = "irq";
 	irq = platform_get_irq(pdev, 0);
 	if (irq < 0) {
 		err = irq;
 		goto out;
 	}
 
+	stage = "alloc-host";
 	err = ufshcd_alloc_host(dev, &hba);
 	if (err) {
 		dev_err(dev, "Allocation failed\n");
@@ -358,13 +370,19 @@ int ufshcd_pltfrm_init(struct platform_device *pdev,
 
 	hba->vops = vops;
 
+	stage = "parse-clocks";
+	liuqin_probe_enter(dev, stage);
 	err = ufshcd_parse_clock_info(hba);
+	liuqin_probe_return(dev, stage, err);
 	if (err) {
 		dev_err(dev, "%s: clock parse failed %d\n",
 				__func__, err);
 		goto dealloc_host;
 	}
+	stage = "parse-regulators";
+	liuqin_probe_enter(dev, stage);
 	err = ufshcd_parse_regulator_info(hba);
+	liuqin_probe_return(dev, stage, err);
 	if (err) {
 		dev_err(dev, "%s: regulator init failed %d\n",
 				__func__, err);
@@ -373,7 +391,10 @@ int ufshcd_pltfrm_init(struct platform_device *pdev,
 
 	ufshcd_init_lanes_per_dir(hba);
 
+	stage = "init-hba";
+	liuqin_probe_enter(dev, stage);
 	err = ufshcd_init(hba, mmio_base, irq);
+	liuqin_probe_return(dev, stage, err);
 	if (err) {
 		dev_err_probe(dev, err, "Initialization failed with error %d\n",
 			      err);
@@ -382,12 +403,14 @@ int ufshcd_pltfrm_init(struct platform_device *pdev,
 
 	pm_runtime_set_active(dev);
 	pm_runtime_enable(dev);
+	dev_info(dev, "liuqin: ufs platform ready\n");
 
 	return 0;
 
 dealloc_host:
 	ufshcd_dealloc_host(hba);
 out:
+	dev_err(dev, "liuqin: ufs platform %s err %d\n", stage, err);
 	return err;
 }
 EXPORT_SYMBOL_GPL(ufshcd_pltfrm_init);

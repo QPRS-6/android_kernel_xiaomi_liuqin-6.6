@@ -13,6 +13,8 @@
 #include <linux/arm-smccc.h>
 #include <linux/dma-mapping.h>
 #include <linux/qtee_shmbridge.h>
+#include <linux/atomic.h>
+#include <linux/moduleparam.h>
 
 #include "qcom_scm.h"
 
@@ -25,6 +27,26 @@ struct arm_smccc_args {
 };
 
 static DEFINE_MUTEX(qcom_scm_lock);
+
+static bool qseecom_listener_trace;
+module_param(qseecom_listener_trace, bool, 0400);
+MODULE_PARM_DESC(qseecom_listener_trace,
+	"Bounded register-listener SMC metadata/raw-status trace, no buffer contents");
+
+#define QSEECOM_LISTENER_TRACE_MAX_CALLS 32
+static atomic_t qseecom_listener_trace_calls = ATOMIC_INIT(0);
+
+static bool qseecom_listener_trace_take(const struct qcom_scm_desc *desc)
+{
+	/* Do not decode TA commands, key operations or indirect buffers as metadata. */
+	if (!READ_ONCE(qseecom_listener_trace) ||
+	    desc->owner != ARM_SMCCC_OWNER_TRUSTED_OS || desc->svc != 2 ||
+	    (desc->cmd != 1 && desc->cmd != 6) ||
+	    desc->arginfo != QCOM_SCM_ARGS(3, QCOM_SCM_VAL, QCOM_SCM_RW, QCOM_SCM_VAL))
+		return false;
+	return atomic_add_unless(&qseecom_listener_trace_calls, 1,
+				 QSEECOM_LISTENER_TRACE_MAX_CALLS);
+}
 
 #define QCOM_SCM_EBUSY_WAIT_MS 30
 #define QCOM_SCM_EBUSY_MAX_RETRY 20
@@ -219,8 +241,10 @@ int __scm_smc_call(struct device *dev, const struct qcom_scm_desc *desc,
 	u32 smccc_call_type = atomic ? ARM_SMCCC_FAST_CALL : ARM_SMCCC_STD_CALL;
 	u32 qcom_smccc_convention = (qcom_convention == SMC_CONVENTION_ARM_32) ?
 				    ARM_SMCCC_SMC_32 : ARM_SMCCC_SMC_64;
-	struct arm_smccc_res smc_res;
+	struct arm_smccc_res smc_res = { 0 };
 	struct arm_smccc_args smc = {0};
+	bool trace;
+	u32 trace_fnid;
 
 	smc.args[0] = ARM_SMCCC_CALL_VAL(
 		smccc_call_type,
@@ -230,6 +254,8 @@ int __scm_smc_call(struct device *dev, const struct qcom_scm_desc *desc,
 	smc.args[1] = desc->arginfo;
 	for (i = 0; i < SCM_SMC_N_REG_ARGS; i++)
 		smc.args[i + SCM_SMC_FIRST_REG_IDX] = desc->args[i];
+	trace = qseecom_listener_trace_take(desc);
+	trace_fnid = smc.args[0];
 
 	if (unlikely(arglen > SCM_SMC_N_REG_ARGS)) {
 		if (!dev)
@@ -276,6 +302,12 @@ int __scm_smc_call(struct device *dev, const struct qcom_scm_desc *desc,
 		smc.args[SCM_SMC_LAST_REG_IDX] = shm.paddr;
 	}
 
+	if (trace)
+		pr_info("qseecom-listener-scm: enter fnid=0x%x arginfo=0x%x listener=%llu pa=0x%llx bytes=%llu call_type=%u\n",
+			trace_fnid, desc->arginfo,
+			(unsigned long long)desc->args[0],
+			(unsigned long long)desc->args[1],
+			(unsigned long long)desc->args[2], (unsigned int)call_type);
 	/* ret error check follows after shm cleanup*/
 	ret = __scm_smc_do(dev, &smc, &smc_res, call_type, desc->multicall_allowed);
 
@@ -287,8 +319,12 @@ int __scm_smc_call(struct device *dev, const struct qcom_scm_desc *desc,
 			kfree(shm.vaddr);
 	}
 
-	if (ret)
+	if (ret) {
+		if (trace)
+			pr_info("qseecom-listener-scm: exit fnid=0x%x listener=%llu local_ret=%d raw_valid=0\n",
+				trace_fnid, (unsigned long long)desc->args[0], ret);
 		return ret;
+	}
 
 	if (res) {
 		res->result[0] = smc_res.a1;
@@ -297,6 +333,10 @@ int __scm_smc_call(struct device *dev, const struct qcom_scm_desc *desc,
 	}
 
 	ret = (long)smc_res.a0 ? qcom_scm_remap_error(smc_res.a0) : 0;
+	if (trace)
+		pr_info("qseecom-listener-scm: exit fnid=0x%x listener=%llu local_ret=0 raw_valid=1 raw_a0=0x%lx errno=%d secure_result_valid=%u secure_result=0x%lx\n",
+			trace_fnid, (unsigned long long)desc->args[0], smc_res.a0,
+			ret, (unsigned int)!ret, ret ? 0UL : smc_res.a1);
 
 	return ret;
 

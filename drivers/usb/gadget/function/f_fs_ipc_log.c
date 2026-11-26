@@ -854,7 +854,14 @@ static int __init kretprobe_init(void)
 
 	for (i = 0; i < ARRAY_SIZE(ffsprobes); i++) {
 		ret = register_kretprobe(&ffsprobes[i]);
-		if (ret < 0) {
+		if (ret == -ENOENT) {
+			/*
+			 * 6.6 inlines/staticises a few functionfs helpers.
+			 * A missing optional probe is not a boot error.
+			 */
+			pr_debug("kretprobe symbol not present: %s\n",
+				 ffsprobes[i].kp.symbol_name);
+		} else if (ret < 0) {
 			pr_err("register_kretprobe failed at %s, returned %d\n",
 				ffsprobes[i].kp.symbol_name, ret);
 		}

@@ -7,6 +7,7 @@
 #include <ufs/ufshcd-crypto.h>
 #include "ufs-qcom.h"
 #include <soc/qcom/ice.h>
+#include <linux/liuqin_probe_trace.h>
 
 /* Blk-crypto modes supported by UFS crypto */
 static const struct ufs_crypto_alg_entry {
@@ -104,13 +105,24 @@ static int ufshcd_qti_crypto_keyslot_evict(struct blk_crypto_profile *profile,
 		return -EINVAL;
 	}
 
+	/* NULL key denotes the per-slot initialization clear, not a user key. */
+	if (!key && liuqin_probe_trace)
+		dev_info(hba->dev, "liuqin-init-trace: enter clear-slot=%u\n", slot);
 	ufshcd_hold(hba);
+	if (!key && liuqin_probe_trace)
+		dev_info(hba->dev, "liuqin-init-trace: enter clear-slot-ice=%u\n", slot);
 	err = qcom_ice_evict_key(host->ice, slot);
+	if (!key && liuqin_probe_trace)
+		dev_info(hba->dev, "liuqin-init-trace: return clear-slot-ice=%u errno=%d\n",
+			 slot, err);
 	if (err)
 		pr_err("%s: error evicting key, err = %d, slot = %d\n",
 		       __func__, err, slot);
 
 	ufshcd_release(hba);
+	if (!key && liuqin_probe_trace)
+		dev_info(hba->dev, "liuqin-init-trace: return clear-slot=%u errno=%d\n",
+			 slot, err);
 	return err;
 }
 

@@ -909,6 +909,15 @@ int drm_fb_blit(struct iosys_map *dst, const unsigned int *dst_pitch, uint32_t d
 	} else if (fb_format == (dst_format & ~DRM_FORMAT_BIG_ENDIAN)) {
 		drm_fb_swab(dst, dst_pitch, src, fb, clip, false);
 		return 0;
+	} else if (fb_format == DRM_FORMAT_XBGR8888 &&
+		   (dst_format == DRM_FORMAT_XRGB8888 || dst_format == DRM_FORMAT_ARGB8888)) {
+		static const u8 dst_pixsize[DRM_FORMAT_MAX_PLANES] = { 4 };
+
+		/* Swapping R/B is symmetric; ARGB scanout also needs opaque alpha. */
+		return drm_fb_xfrm(dst, dst_pitch, dst_pixsize, src, fb, clip, false,
+				dst_format == DRM_FORMAT_ARGB8888 ?
+				drm_fb_xrgb8888_to_abgr8888_line :
+				drm_fb_xrgb8888_to_xbgr8888_line);
 	} else if (fb_format == DRM_FORMAT_XRGB8888) {
 		if (dst_format == DRM_FORMAT_RGB565) {
 			drm_fb_xrgb8888_to_rgb565(dst, dst_pitch, src, fb, clip, false);

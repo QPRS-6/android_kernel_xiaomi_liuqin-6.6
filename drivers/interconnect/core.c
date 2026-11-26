@@ -487,30 +487,38 @@ struct icc_path *of_icc_get_by_index(struct device *dev, int idx)
 	if (ret)
 		return ERR_PTR(ret);
 
-	of_node_put(src_args.np);
-
 	ret = of_parse_phandle_with_args(np, "interconnects",
 					 "#interconnect-cells", idx * 2 + 1,
 					 &dst_args);
-	if (ret)
+	if (ret) {
+		of_node_put(src_args.np);
 		return ERR_PTR(ret);
-
-	of_node_put(dst_args.np);
+	}
 
 	src_data = of_icc_get_from_provider(&src_args);
 
 	if (IS_ERR(src_data)) {
+		dev_err(dev, "liuqin: icc src err %ld id %u %pOF\n",
+			PTR_ERR(src_data), src_args.args[0], src_args.np);
 		dev_err_probe(dev, PTR_ERR(src_data), "error finding src node\n");
+		of_node_put(src_args.np);
+		of_node_put(dst_args.np);
 		return ERR_CAST(src_data);
 	}
 
 	dst_data = of_icc_get_from_provider(&dst_args);
 
 	if (IS_ERR(dst_data)) {
+		dev_err(dev, "liuqin: icc dst err %ld id %u %pOF\n",
+			PTR_ERR(dst_data), dst_args.args[0], dst_args.np);
 		dev_err_probe(dev, PTR_ERR(dst_data), "error finding dst node\n");
+		of_node_put(src_args.np);
+		of_node_put(dst_args.np);
 		kfree(src_data);
 		return ERR_CAST(dst_data);
 	}
+	of_node_put(src_args.np);
+	of_node_put(dst_args.np);
 
 	mutex_lock(&icc_lock);
 	path = path_find(dev, src_data->node, dst_data->node);

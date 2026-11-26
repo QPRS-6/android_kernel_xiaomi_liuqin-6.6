@@ -827,11 +827,34 @@ static const struct clk_rpmh_desc clk_rpmh_sdxbaagha = {
 	.num_clks = ARRAY_SIZE(sdxbaagha_rpmh_clocks),
 };
 
+/* Shipped 5.10 Waipio DT uses a different numeric ABI than ACK bindings. */
+static const int waipio_legacy_rpmh_ids[] = {
+	RPMH_CXO_CLK, RPMH_CXO_CLK_A,
+	RPMH_LN_BB_CLK1, RPMH_LN_BB_CLK1_A,
+	RPMH_LN_BB_CLK2, RPMH_LN_BB_CLK2_A,
+	RPMH_LN_BB_CLK3, RPMH_LN_BB_CLK3_A,
+	RPMH_RF_CLK1, RPMH_RF_CLK1_A,
+	RPMH_RF_CLK2, RPMH_RF_CLK2_A,
+	RPMH_RF_CLK3, RPMH_RF_CLK3_A,
+	RPMH_RF_CLK4, RPMH_RF_CLK4_A,
+	RPMH_RF_CLK5, RPMH_RF_CLK5_A,
+	-1, -1, -1, -1, /* RF_CLKD3/4 are not supplied on Waipio. */
+	RPMH_IPA_CLK,
+};
+
 static struct clk_hw *of_clk_rpmh_hw_get(struct of_phandle_args *clkspec,
 					 void *data)
 {
 	struct clk_rpmh_desc *rpmh = data;
 	unsigned int idx = clkspec->args[0];
+
+	if (of_device_is_compatible(clkspec->np, "qcom,waipio-rpmh-clk")) {
+		if (idx >= ARRAY_SIZE(waipio_legacy_rpmh_ids))
+			return ERR_PTR(-EINVAL);
+		if (waipio_legacy_rpmh_ids[idx] < 0)
+			return ERR_PTR(-ENOENT);
+		idx = waipio_legacy_rpmh_ids[idx];
+	}
 
 	if (idx >= rpmh->num_clks) {
 		pr_err("%s: invalid index %u\n", __func__, idx);

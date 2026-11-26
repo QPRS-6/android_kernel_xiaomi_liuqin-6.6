@@ -44,6 +44,7 @@ int qseecom_send_command(struct qseecom_handle *handle,
 			void *resp_buf, uint32_t rbuf_len);
 int qseecom_process_listener_from_smcinvoke(uint32_t *result,
 			u64 *response_type, unsigned int *data);
+int qseecom_set_bandwidth(struct qseecom_handle *handle, bool high);
 
 #if IS_ENABLED(CONFIG_QTI_CRYPTO_FDE)
 int qseecom_create_key_in_slot(uint8_t usage_code, uint8_t key_slot,

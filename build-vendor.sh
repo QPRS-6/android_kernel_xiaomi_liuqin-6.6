@@ -21,6 +21,7 @@ cd "${KERNEL_DIR}"
 MODULES_DIR="${MODULES_DIR:-${KERNEL_DIR}/../android_kernel_xiaomi_sm8450-modules-6.6}"
 OUT_DIR="${OUT_DIR:-${KERNEL_DIR}/out}"
 DIST_DIR="${DIST_DIR:-${KERNEL_DIR}/dist}"
+STOCK_DIR="${STOCK_DIR:-${KERNEL_DIR}/../incoming/liuqin}"
 QCOM="${MODULES_DIR}/qcom/opensource"
 JOBS="${JOBS:-$(nproc)}"
 KVER=$(cat "${OUT_DIR}/include/config/kernel.release" 2>/dev/null || echo unknown)
@@ -61,8 +62,11 @@ build_audio() {
 
 build_video() {
 	msg "video-driver"
-	"${KMAKE[@]}" M="${QCOM}/video-driver" \
-		KBUILD_EXTRA_SYMBOLS="${QCOM}/mmrm-driver/Module.symvers"
+	# Use real WAIPIO/IRIS2 configuration and retain compiler/modpost checks.
+	make -C "${KERNEL_DIR}" O="${OUT_DIR}" ARCH=arm64 LLVM=1 \
+		M="${QCOM}/video-driver" VIDEO_ROOT="${QCOM}/video-driver" \
+		KBUILD_EXTRA_SYMBOLS="${QCOM}/mmrm-driver/Module.symvers" \
+		-j"${JOBS}" modules
 }
 
 build_camera() {
@@ -121,8 +125,19 @@ STRIP="${KERNEL_DIR}/../toolchains/clang-r510928/bin/llvm-strip"
 
 build_vendor_ramdisk() {
 	msg "building the vendor_boot ramdisk"
+	[ -f "${STOCK_DIR}/vendor_boot.img" ] ||
+		die "stock vendor_boot not found: ${STOCK_DIR}/vendor_boot.img"
 	rm -rf "${RAMDISK_STAGE}"
 	mkdir -p "${RAMDISK_STAGE}/lib/modules"
+	# Keep the ROM's first-stage fstab and AVB keys. A modules-only ramdisk
+	# loses them and init exits before it can mount /system, even if every
+	# module loads correctly. Never copy the stock 5.10 modules themselves.
+	local restore_args=()
+	# A failed mount during bring-up must not format metadata/userdata (and
+	# erase encryption keys) just because the stock fstab says formattable.
+	[ "${ALLOW_FORMAT:-0}" = 1 ] || restore_args+=(--no-format)
+	python3 "${KERNEL_DIR}/tools/liuqin/restore_vendor_ramdisk.py" \
+		"${restore_args[@]}" "${STOCK_DIR}/vendor_boot.img" "${RAMDISK_STAGE}"
 
 	local staged=0
 	# EXCLUDE: space separated module basenames to leave out of the ramdisk.
@@ -199,7 +214,7 @@ build_vendor_ramdisk() {
 	fi
 	msg "${staged} module(s) staged"
 
-	( cd "${RAMDISK_STAGE}" && find . | cpio -o -H newc --quiet ) |
+	( cd "${RAMDISK_STAGE}" && find . | cpio -o -H newc --owner=0:0 --quiet ) |
 		lz4 -l -12 --quiet > "${DIST_DIR}/vendor_ramdisk.lz4"
 	msg "vendor_ramdisk.lz4: $(du -h "${DIST_DIR}/vendor_ramdisk.lz4" | cut -f1)"
 

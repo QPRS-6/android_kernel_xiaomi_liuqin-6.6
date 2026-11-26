@@ -9,6 +9,7 @@
 #include <linux/acpi.h>
 #include <linux/export.h>
 #include <linux/kernel.h>
+#include <linux/liuqin_fbtext.h>
 #include <linux/stddef.h>
 #include <linux/ioport.h>
 #include <linux/delay.h>
@@ -317,6 +318,8 @@ static void __init liuqin_mark_line(void)
 {
 	void *p;
 
+	if (!LIUQIN_FB_BOOT_BARS)
+		return;
 	p = early_memremap(LIUQIN_FB_PHYS + LIUQIN_FB_LINE_ROW * LIUQIN_FB_STRIDE,
 			   8 * LIUQIN_FB_STRIDE);
 	if (!p)
@@ -328,10 +331,13 @@ static void __init liuqin_mark_line(void)
 
 static void __init liuqin_mark(unsigned int stage)
 {
-	void *p = early_memremap(LIUQIN_FB_PHYS,
-				 LIUQIN_FB_STRIDE * LIUQIN_FB_BAR_ROWS);
+	void *p;
 	int row, x, width;
 
+	if (!LIUQIN_FB_BOOT_BARS)
+		return;
+	p = early_memremap(LIUQIN_FB_PHYS,
+			   LIUQIN_FB_STRIDE * LIUQIN_FB_BAR_ROWS);
 	if (!p)
 		return;
 

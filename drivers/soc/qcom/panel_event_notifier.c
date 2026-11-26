@@ -7,6 +7,7 @@
 #include <linux/list.h>
 #include <linux/mutex.h>
 #include <linux/module.h>
+#include <linux/srcu.h>
 #include <linux/soc/qcom/panel_event_notifier.h>
 
 struct panel_event_notifier_entry {
@@ -14,9 +15,12 @@ struct panel_event_notifier_entry {
 	void *pvt_data;
 	struct drm_panel *panel;
 	enum panel_event_notifier_tag tag;
+	bool quiescing;
 };
 
 static DEFINE_MUTEX(panel_event_notifier_entries_lock);
+static DEFINE_MUTEX(panel_event_notifier_unregister_lock);
+DEFINE_STATIC_SRCU(panel_event_notifier_srcu);
 static struct panel_event_notifier_entry
 		panel_event_notifier_entries[PANEL_EVENT_NOTIFIER_CLIENT_MAX];
 
@@ -73,7 +77,7 @@ void *panel_event_notifier_register(enum panel_event_notifier_tag tag,
 
 	mutex_lock(&panel_event_notifier_entries_lock);
 	entry = &panel_event_notifier_entries[client_handle];
-	if (entry->handler) {
+	if (entry->handler || entry->quiescing) {
 		mutex_unlock(&panel_event_notifier_entries_lock);
 		return ERR_PTR(-EEXIST);
 	}
@@ -110,6 +114,35 @@ void panel_event_notifier_unregister(void *cookie)
 EXPORT_SYMBOL(panel_event_notifier_unregister);
 
 /**
+ * panel_event_notifier_unregister_sync - Remove and drain a sleeping callback.
+ * @cookie: Valid cookie from panel_event_notifier_register().
+ *
+ * The caller must not be inside a panel event callback or hold callback locks.
+ * Legacy unregister retains its non-waiting behavior for existing clients.
+ */
+void panel_event_notifier_unregister_sync(void *cookie)
+{
+	struct panel_event_notifier_entry *entry = cookie;
+
+	if (!cookie)
+		return;
+	mutex_lock(&panel_event_notifier_unregister_lock);
+	mutex_lock(&panel_event_notifier_entries_lock);
+	entry->quiescing = true;
+	entry->handler = NULL;
+	entry->pvt_data = NULL;
+	entry->panel = NULL;
+	entry->tag = PANEL_EVENT_NOTIFICATION_NONE;
+	mutex_unlock(&panel_event_notifier_entries_lock);
+	synchronize_srcu(&panel_event_notifier_srcu);
+	mutex_lock(&panel_event_notifier_entries_lock);
+	entry->quiescing = false;
+	mutex_unlock(&panel_event_notifier_entries_lock);
+	mutex_unlock(&panel_event_notifier_unregister_lock);
+}
+EXPORT_SYMBOL(panel_event_notifier_unregister_sync);
+
+/**
  * panel_event_notifion_trigger: responsible for triggering notifications.
  *                               Contains tag which notifies the panel
  *                               notification is on premiary or secondary
@@ -129,7 +162,7 @@ void panel_event_notification_trigger(enum panel_event_notifier_tag tag,
 	struct panel_event_notifier_entry *entry;
 	panel_event_notifier_handler handler = NULL;
 	void *pvt_data;
-	int i;
+	int i, index;
 
 	if (!panel_event_notifier_tag_valid(tag)) {
 		pr_err("Invalid panel notifier tag\n");
@@ -137,11 +170,13 @@ void panel_event_notification_trigger(enum panel_event_notifier_tag tag,
 	}
 
 	for (i = 0; i < PANEL_EVENT_NOTIFIER_CLIENT_MAX; i++) {
+		index = srcu_read_lock(&panel_event_notifier_srcu);
 		mutex_lock(&panel_event_notifier_entries_lock);
 		entry = &panel_event_notifier_entries[i];
 		if (notification->panel != entry->panel) {
 			pr_debug("invalid panel found notification_panel\n");
 			mutex_unlock(&panel_event_notifier_entries_lock);
+			srcu_read_unlock(&panel_event_notifier_srcu, index);
 			continue;
 		}
 
@@ -149,6 +184,7 @@ void panel_event_notification_trigger(enum panel_event_notifier_tag tag,
 		if (entry->tag != tag) {
 			pr_err("tag mismatch entry->tag:%d tag:%d\n", entry->tag, tag);
 			mutex_unlock(&panel_event_notifier_entries_lock);
+			srcu_read_unlock(&panel_event_notifier_srcu, index);
 			continue;
 		}
 
@@ -161,6 +197,7 @@ void panel_event_notification_trigger(enum panel_event_notifier_tag tag,
 
 		if (handler)
 			handler(tag, notification, pvt_data);
+		srcu_read_unlock(&panel_event_notifier_srcu, index);
 
 	}
 }

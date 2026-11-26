@@ -9,6 +9,8 @@
 #define __RPM_INTERNAL_H__
 
 #include <linux/bitmap.h>
+#include <linux/completion.h>
+#include <linux/list.h>
 #include <linux/wait.h>
 #include <soc/qcom/tcs.h>
 
@@ -23,6 +25,7 @@
 #define MAX_TCS_PER_TYPE		3
 #define MAX_TCS_NR			(MAX_TCS_PER_TYPE * TCS_TYPE_NR)
 #define MAX_TCS_SLOTS			(MAX_CMDS_PER_TCS * MAX_TCS_PER_TYPE)
+#define MAX_RPMH_BATCHES			MAX_TCS_NR
 
 /* CTRLR specific flags */
 #define SOLVER_PRESENT			1
@@ -62,8 +65,8 @@ struct cache_req {
  *             an ACTIVE_ONLY transfer).
  *             Start: grab drv->lock, set req, set tcs_in_use, drop drv->lock,
  *                    trigger
- *             End: get irq, access req,
- *                  grab drv->lock, clear tcs_in_use, drop drv->lock
+ *             End: get irq, grab drv->lock, access/clear req and tcs_in_use,
+ *                  complete callback, drop drv->lock
  * @slots:     Indicates which of @cmd_addr are occupied; only used for
  *             SLEEP / WAKE TCSs.  Things are tightly packed in the
  *             case that (ncpt < MAX_CMDS_PER_TCS).  That is if ncpt = 2 and
@@ -87,12 +90,20 @@ struct tcs_group {
  * @cmd: the payload that will be part of the @msg
  * @completion: triggered when request is done
  * @dev: the device making the request
+ * @needs_free: release an asynchronous request after the actual TCS interrupt
  */
 struct rpmh_request {
 	struct tcs_request msg;
 	struct tcs_cmd cmd[MAX_RPMH_PAYLOAD];
 	struct completion *completion;
 	const struct device *dev;
+	bool needs_free;
+};
+
+struct batch_cache_req {
+	struct list_head list;
+	u32 count;
+	struct rpmh_request rpm_msgs[];
 };
 
 /**
@@ -102,14 +113,14 @@ struct rpmh_request {
  * @dirty: was the cache updated since flush
  * @in_solver_mode: Controller is busy in solver mode
  * @flags: Controller specific flags
- * @batch_cache: Cache sleep and wake requests sent as batch
+ * @batch_cache: Complete lists of cached sleep/wake batches
  */
 struct rpmh_ctrlr {
 	spinlock_t cache_lock;
 	bool dirty;
 	bool in_solver_mode;
 	u32 flags;
-	struct rpmh_request batch_cache[RPMH_ACTIVE_ONLY_STATE];
+	struct list_head batch_cache;
 	u32 non_batch_cache_idx;
 	struct cache_req *non_batch_cache;
 };
@@ -216,6 +227,7 @@ struct rsc_drv {
 extern bool rpmh_standalone;
 
 int rpmh_rsc_send_data(struct rsc_drv *drv, const struct tcs_request *msg, int ch);
+void rpmh_rsc_cancel_request(struct rsc_drv *drv, const struct tcs_request *msg);
 int rpmh_rsc_write_ctrl_data(struct rsc_drv *drv,
 			     const struct tcs_request *msg,
 			     int ch);

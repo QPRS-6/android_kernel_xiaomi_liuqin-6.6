@@ -1062,6 +1062,8 @@ static int adreno_probe_llcc(struct adreno_device *adreno_dev,
 	if (ret) {
 		if (ret == -EPROBE_DEFER) {
 			llcc_slice_putd(adreno_dev->gpu_llc_slice);
+			adreno_dev->gpu_llc_slice = NULL;
+			adreno_dev->gpu_llc_slice_enable = false;
 			return ret;
 		}
 
@@ -1235,6 +1237,13 @@ int adreno_device_probe(struct platform_device *pdev,
 	if (status)
 		goto err;
 
+	/* Power scaling must be real before publishing a usable GPU. */
+	status = kgsl_pwrscale_init(device, pdev, CONFIG_QCOM_ADRENO_DEFAULT_GOVERNOR);
+	if (status) {
+		kgsl_device_platform_remove(device);
+		goto err;
+	}
+
 	adreno_fence_trace_array_init(device);
 
 	/* Probe for the optional CX_DBGC block */
@@ -1255,6 +1264,8 @@ int adreno_device_probe(struct platform_device *pdev,
 
 	status = PTR_ERR_OR_ZERO(device->memstore);
 	if (status) {
+		kgsl_pwrscale_close(device);
+		trace_array_put(device->fence_trace_array);
 		kgsl_device_platform_remove(device);
 		goto err;
 	}
@@ -1278,8 +1289,6 @@ int adreno_device_probe(struct platform_device *pdev,
 	adreno_dev->perfcounter = false;
 
 	adreno_sysfs_init(adreno_dev);
-
-	kgsl_pwrscale_init(device, pdev, CONFIG_QCOM_ADRENO_DEFAULT_GOVERNOR);
 
 	/* Initialize coresight for the target */
 	adreno_coresight_init(adreno_dev);
@@ -1308,12 +1317,22 @@ int adreno_device_probe(struct platform_device *pdev,
 
 	return 0;
 err:
-	device->pdev = NULL;
+	if (!IS_ERR_OR_NULL(adreno_dev->gpu_llc_slice)) {
+		llcc_slice_putd(adreno_dev->gpu_llc_slice);
+		adreno_dev->gpu_llc_slice = NULL;
+		adreno_dev->gpu_llc_slice_enable = false;
+	}
+	if (!IS_ERR_OR_NULL(adreno_dev->gpuhtw_llc_slice)) {
+		llcc_slice_putd(adreno_dev->gpuhtw_llc_slice);
+		adreno_dev->gpuhtw_llc_slice = NULL;
+		adreno_dev->gpuhtw_llc_slice_enable = false;
+	}
 
 	if (of_find_matching_node(dev->of_node, adreno_gmu_match))
 		component_unbind_all(dev, NULL);
 
 	kgsl_bus_close(device);
+	device->pdev = NULL;
 
 	return status;
 }
@@ -3360,11 +3379,29 @@ static int __init kgsl_3d_init(void)
 	if (ret)
 		return ret;
 
-	gmu_core_register();
-	ret = platform_driver_register(&adreno_platform_driver);
+	/* Register only our resident profile ABI, once per module lifetime. */
+	ret = msm_adreno_tz_init();
 	if (ret)
-		kgsl_core_exit();
+		goto error_core;
+	ret = devfreq_gpubw_init();
+	if (ret)
+		goto error_tz;
+	ret = gmu_core_register();
+	if (ret)
+		goto error_bus;
+	ret = platform_driver_register(&adreno_platform_driver);
+	if (ret) {
+		gmu_core_unregister();
+		goto error_bus;
+	}
 
+	return 0;
+error_bus:
+	devfreq_gpubw_exit();
+error_tz:
+	msm_adreno_tz_exit();
+error_core:
+	kgsl_core_exit();
 	return ret;
 }
 
@@ -3372,6 +3409,8 @@ static void __exit kgsl_3d_exit(void)
 {
 	platform_driver_unregister(&adreno_platform_driver);
 	gmu_core_unregister();
+	devfreq_gpubw_exit();
+	msm_adreno_tz_exit();
 	kgsl_core_exit();
 }
 

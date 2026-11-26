@@ -135,6 +135,17 @@ config U_SERIAL_CONSOLE
 	help
 	   It supports the serial gadget can be used as a console.
 
+config U_SERIAL_CONSOLE_BUF_SIZE
+	int "Serial gadget console buffer size"
+	depends on U_SERIAL_CONSOLE
+	range 8192 1048576
+	default 8192
+	help
+	  Bytes reserved for console output before the USB host reads it.
+	  Increase this for early boot diagnostics where the gadget connects
+	  after the console has replayed the kernel log. The default retains
+	  the original 8 KiB buffer; this does not enable a console or gadget.
+
 source "drivers/usb/gadget/udc/Kconfig"
 
 #

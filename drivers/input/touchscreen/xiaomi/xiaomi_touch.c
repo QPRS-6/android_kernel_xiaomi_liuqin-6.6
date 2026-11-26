@@ -12,6 +12,7 @@
 
 #include <linux/fs.h>
 #include <linux/device.h>
+#include <linux/kobject.h>
 #include <linux/miscdevice.h>
 #include <linux/module.h>
 #include <linux/of.h>
@@ -99,6 +100,11 @@ static enum touch_id active_touch_id = TOUCH_ID_PRIMARY;
  */
 static atomic_t pocket_disable_gestures = ATOMIC_INIT(0);
 
+/* Vendor TouchFeatureV2 bridge, see the header for the ABI description. */
+static DEFINE_MUTEX(modedata_lock);
+static struct xiaomi_touch_modedata *vendor_modedata;
+static atomic_t pen_connect_strategy = ATOMIC_INIT(0);
+
 struct touch_mode_attribute {
 	struct device_attribute dev_attr;
 	enum touch_mode touch_mode;
@@ -124,6 +130,47 @@ int unregister_xiaomi_touch_client(enum touch_id touch_id)
 	return 0;
 }
 EXPORT_SYMBOL_GPL(unregister_xiaomi_touch_client);
+
+int xiaomitouch_register_modedata(struct xiaomi_touch_modedata *data)
+{
+	int ret = 0;
+
+	if (!data || !data->set_mode_value || !data->get_mode_value)
+		return -EINVAL;
+
+	mutex_lock(&modedata_lock);
+	if (vendor_modedata)
+		ret = -EBUSY;
+	else
+		vendor_modedata = data;
+	mutex_unlock(&modedata_lock);
+
+	return ret;
+}
+EXPORT_SYMBOL_GPL(xiaomitouch_register_modedata);
+
+void xiaomitouch_unregister_modedata(struct xiaomi_touch_modedata *data)
+{
+	mutex_lock(&modedata_lock);
+	if (vendor_modedata == data)
+		vendor_modedata = NULL;
+	mutex_unlock(&modedata_lock);
+}
+EXPORT_SYMBOL_GPL(xiaomitouch_unregister_modedata);
+
+int update_pen_connect_strategy_value(int enable)
+{
+	char *envp[] = { "SOURCE=sysfs", NULL };
+	int value = !!enable;
+
+	atomic_set(&pen_connect_strategy, value);
+	if (!IS_ERR_OR_NULL(touch_dev)) {
+		kobject_uevent_env(&touch_dev->kobj, KOBJ_CHANGE, envp);
+		sysfs_notify(&touch_dev->kobj, NULL, "pen_connect_strategy");
+	}
+	return 0;
+}
+EXPORT_SYMBOL_GPL(update_pen_connect_strategy_value);
 
 int notify_oneshot_sensor(enum oneshot_sensor_type sensor_type, int value)
 {
@@ -413,6 +460,14 @@ static ssize_t touch_mode_store(struct device *dev,
 	return count;
 }
 
+static ssize_t pen_connect_strategy_show(struct device *dev,
+					 struct device_attribute *attr,
+					 char *buf)
+{
+	return sysfs_emit(buf, "%d\n", atomic_read(&pen_connect_strategy));
+}
+static DEVICE_ATTR_RO(pen_connect_strategy);
+
 /**
  * TOUCH_MODE_ATTR_RW - Define a read-write touch mode attribute.
  * @_name: Attribute name.
@@ -433,6 +488,7 @@ TOUCH_MODE_ATTR_RW(fod_finger_state, TOUCH_MODE_FOD_FINGER_STATE);
 static struct attribute *touch_mode_attrs[] = {
 	&touch_mode_attr_bump_sample_rate.dev_attr.attr,
 	&touch_mode_attr_fod_finger_state.dev_attr.attr,
+	&dev_attr_pen_connect_strategy.attr,
 	NULL,
 };
 
@@ -447,11 +503,64 @@ const struct attribute_group *touch_attr_groups[] = {
 	NULL,
 };
 
+/* Vendor MIUI TouchFeatureV2 request: {touch_id, mode, value}. */
+struct xiaomi_legacy_touch_request {
+	s32 touch_id;
+	s32 mode;
+	s32 value;
+};
+
+#define XIAOMI_LEGACY_TOUCH_TYPE 'T'
+#define XIAOMI_LEGACY_TOUCH_SET 0
+#define XIAOMI_LEGACY_TOUCH_GET_CUR 1
+#define XIAOMI_LEGACY_TOUCH_GET_DEF 2
+#define XIAOMI_LEGACY_TOUCH_GET_MIN 3
+#define XIAOMI_LEGACY_TOUCH_GET_MAX 4
+
+static bool xiaomi_legacy_touch_cmd(unsigned int cmd)
+{
+	return _IOC_TYPE(cmd) == XIAOMI_LEGACY_TOUCH_TYPE &&
+	       _IOC_SIZE(cmd) == 0 && _IOC_DIR(cmd) == _IOC_NONE &&
+	       _IOC_NR(cmd) <= XIAOMI_LEGACY_TOUCH_GET_MAX;
+}
+
+static long xiaomi_touch_legacy_ioctl(unsigned int cmd, unsigned long arg)
+{
+	struct xiaomi_legacy_touch_request request;
+	int ret;
+
+	if (copy_from_user(&request, (void __user *)arg, sizeof(request)))
+		return -EFAULT;
+
+	mutex_lock(&modedata_lock);
+	if (!vendor_modedata) {
+		ret = -ENODEV;
+	} else if (_IOC_NR(cmd) == XIAOMI_LEGACY_TOUCH_SET) {
+		ret = vendor_modedata->set_mode_value(request.mode,
+						      request.value);
+	} else {
+		ret = vendor_modedata->get_mode_value(request.mode,
+						      _IOC_NR(cmd));
+		if (ret >= 0) {
+			/* The vendor HAL reads the result from the first word. */
+			request.touch_id = ret;
+			ret = copy_to_user((void __user *)arg, &request,
+					   sizeof(request)) ? -EFAULT : 0;
+		}
+	}
+	mutex_unlock(&modedata_lock);
+
+	return ret;
+}
+
 static long xiaomi_touch_dev_ioctl(struct file *file, unsigned int cmd,
 				   unsigned long arg)
 {
 	struct touch_mode_request request;
 	int retval = 0;
+
+	if (xiaomi_legacy_touch_cmd(cmd))
+		return xiaomi_touch_legacy_ioctl(cmd, arg);
 
 	if (copy_from_user(&request, (int __user *)arg, sizeof(request)))
 		return -EFAULT;

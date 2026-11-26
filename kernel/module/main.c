@@ -16,6 +16,8 @@
 #include <linux/kallsyms.h>
 #include <linux/buildid.h>
 #include <linux/fs.h>
+#include <linux/dcache.h>
+#include <linux/liuqin_fbtext.h>
 #include <linux/kernel.h>
 #include <linux/kernel_read_file.h>
 #include <linux/kstrtox.h>
@@ -2589,17 +2591,12 @@ static noinline int do_init_module(struct module *mod)
 	if (mod->init != NULL)
 		ret = do_one_initcall(mod->init);
 	if (ret < 0) {
-		/*
-		 * LIUQIN bring-up: this ROM's first-stage init aborts (exit 127)
-		 * as soon as any module load fails, and plenty of vendor modules
-		 * refuse to initialise on this devicetree (missing nodes, absent
-		 * hardware). Turn a failed init into a warning and keep the module
-		 * in the loaded set so userspace can carry on. Nothing calls into
-		 * such a module, so leaving it idle is safe enough for bring-up;
-		 * revert once the port is done.
+		/* Keep the actual error visible without publishing an uninitialized
+		 * provider as LIVE. Normal teardown must withdraw its exports.
 		 */
 		pr_warn("liuqin: usbfail %s init failed (%d)\n", mod->name, ret);
-		ret = 0;
+		liuqin_fb_note_module(mod->name, ret);
+		goto fail_free_freeinit;
 	} else if (liuqin_usbmod_interesting(mod->name)) {
 		pr_err("liuqin: usbmod %s init ok\n", mod->name);
 	}
@@ -2679,6 +2676,8 @@ static noinline int do_init_module(struct module *mod)
 
 	return 0;
 
+fail_free_freeinit:
+	kfree(freeinit);
 fail:
 	/* Try to protect us from buggy refcounters. */
 	mod->state = MODULE_STATE_GOING;
@@ -2936,8 +2935,6 @@ static int load_module(struct load_info *info, const char __user *uargs,
 	 * returns touches freed memory (free_copy releases info->hdr) and oopses.
 	 */
 	if (info->name) {
-		extern void liuqin_fb_stash_module(const char *name);
-
 		liuqin_fb_stash_module(info->name);
 	}
 
@@ -3244,6 +3241,17 @@ static int init_module_from_file(struct file *f, const char __user * uargs, int 
 	struct load_info info = { };
 	void *buf = NULL;
 	int len;
+	struct name_snapshot snapshot;
+	char module_file_name[MODULE_NAME_LEN];
+
+	/* Invalid old modules fail before ELF name extraction; do not blame the
+	 * last successfully loaded module (e.g. zram) for their layout mismatch.
+	 */
+	take_dentry_name_snapshot(&snapshot, file_dentry(f));
+	strscpy(module_file_name, (const char *)snapshot.name.name,
+		 sizeof(module_file_name));
+	liuqin_fb_stash_module(module_file_name);
+	release_dentry_name_snapshot(&snapshot);
 
 	len = kernel_read_file(f, 0, &buf, INT_MAX, NULL, READING_MODULE);
 	if (len < 0) {
@@ -3270,7 +3278,6 @@ static int init_module_from_file(struct file *f, const char __user * uargs, int 
 		 * can name it. info.name points into memory that free_copy() has
 		 * already released by now, so only the stashed copy is safe to use.
 		 */
-		extern void liuqin_fb_note_module(const char *name, int err);
 		int err = load_module(&info, uargs, flags);
 
 		/*
@@ -3285,19 +3292,15 @@ static int init_module_from_file(struct file *f, const char __user * uargs, int 
 		 * init result in the status board.
 		 */
 		{
-			extern const char *liuqin_fb_module_name(void);
-
 			if (liuqin_usbmod_interesting(liuqin_fb_module_name()))
 				pr_err("liuqin: usbmod %s loading\n",
 				       liuqin_fb_module_name());
 		}
 
 		if (err < 0) {
-			extern const char *liuqin_fb_module_name(void);
-
 			pr_err("liuqin: usbfail %s load failed (%d)\n",
-			       liuqin_fb_module_name(), err);
-			liuqin_fb_note_module(NULL, err);
+			       module_file_name, err);
+			liuqin_fb_note_module(module_file_name, err);
 		}
 		return err;
 	}

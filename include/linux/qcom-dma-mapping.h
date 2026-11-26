@@ -33,7 +33,7 @@
 #define DMA_ATTR_QTI_SMMU_PROXY_MAP	(1UL << 18)
 
 #ifndef DMA_ATTR_SYS_CACHE
-/* Attributes are not supported, so render them ineffective. */
-#define DMA_ATTR_SYS_CACHE		(0UL)
-#define DMA_ATTR_SYS_CACHE_NWA		(0UL)
+/* Qualcomm SMMU system-cache policies, translated by qcom_iommu_util. */
+#define DMA_ATTR_SYS_CACHE		(1UL << 10)
+#define DMA_ATTR_SYS_CACHE_NWA		(1UL << 11)
 #endif

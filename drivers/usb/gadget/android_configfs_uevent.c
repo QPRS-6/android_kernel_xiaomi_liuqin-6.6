@@ -234,6 +234,14 @@ void __android_set_connected(struct android_uevent_opts *opts,
 	unsigned long flags;
 
 	spin_lock_irqsave(&opts_lock, flags);
+	/* Legacy composite gadgets never create an Android configfs device,
+	 * so their embedded work is uninitialized. Teardown also clears dev
+	 * under this lock before flushing the last scheduled event.
+	 */
+	if (!opts->dev) {
+		spin_unlock_irqrestore(&opts_lock, flags);
+		return;
+	}
 	// Don't send the uevent if connected state is not changed
 	if (opts->connected != connected) {
 		opts->connected = connected;
@@ -248,6 +256,11 @@ void __android_set_configured(struct android_uevent_opts *opts,
 	unsigned long flags;
 
 	spin_lock_irqsave(&opts_lock, flags);
+	/* No work is available before android_device_create() or after teardown. */
+	if (!opts->dev) {
+		spin_unlock_irqrestore(&opts_lock, flags);
+		return;
+	}
 	// Don't send the uevent if configure state is not changed
 	if (opts->configured != configured) {
 		opts->configured = configured;

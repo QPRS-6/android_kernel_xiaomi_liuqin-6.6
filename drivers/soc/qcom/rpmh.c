@@ -78,12 +78,14 @@ void rpmh_tx_done(const struct tcs_request *msg)
 	struct rpmh_request *rpm_msg = container_of(msg, struct rpmh_request,
 						    msg);
 	struct completion *compl = rpm_msg->completion;
-
-	if (!compl)
-		return;
+	bool needs_free = rpm_msg->needs_free;
 
 	/* Signal the blocking thread we are done */
-	complete(compl);
+	if (compl)
+		complete(compl);
+	/* Do not access a synchronous caller's request after waking that caller. */
+	if (needs_free)
+		kfree(rpm_msg);
 }
 
 static struct cache_req *get_non_batch_cache_req(struct rpmh_ctrlr *ctrlr, u32 addr)
@@ -193,7 +195,9 @@ static int __rpmh_write(const struct device *dev, enum rpmh_state state,
 static int __fill_rpmh_msg(struct rpmh_request *req, enum rpmh_state state,
 		const struct tcs_cmd *cmd, u32 n)
 {
-	if (!cmd || !n || n > MAX_RPMH_PAYLOAD)
+	if (!cmd || !n || n > MAX_RPMH_PAYLOAD ||
+	    (state != RPMH_SLEEP_STATE && state != RPMH_WAKE_ONLY_STATE &&
+	     state != RPMH_ACTIVE_ONLY_STATE))
 		return -EINVAL;
 
 	memcpy(req->cmd, cmd, n * sizeof(*cmd));
@@ -219,23 +223,29 @@ static int __fill_rpmh_msg(struct rpmh_request *req, enum rpmh_state state,
 int rpmh_write_async(const struct device *dev, enum rpmh_state state,
 		     const struct tcs_cmd *cmd, u32 n)
 {
-	DEFINE_RPMH_MSG_ONSTACK(dev, state, NULL, rpm_msg);
 	struct rpmh_ctrlr *ctrlr = get_rpmh_ctrlr(dev);
+	struct rpmh_request *rpm_msg;
 	int ret;
 
 	if (rpmh_standalone)
 		return 0;
 
-	rpm_msg.msg.wait_for_compl = false;
 	ret = check_ctrlr_state(ctrlr, state);
 	if (ret)
 		return ret;
 
-	ret = __fill_rpmh_msg(&rpm_msg, state, cmd, n);
+	/* The RSC keeps the request until an IRQ, so a caller's stack is unsafe. */
+	rpm_msg = kzalloc(sizeof(*rpm_msg), GFP_ATOMIC);
+	if (!rpm_msg)
+		return -ENOMEM;
+	rpm_msg->dev = dev;
+	rpm_msg->needs_free = true;
+	ret = __fill_rpmh_msg(rpm_msg, state, cmd, n);
+	if (!ret)
+		ret = __rpmh_write(dev, state, rpm_msg);
 	if (ret)
-		return ret;
-
-	return __rpmh_write(dev, state, &rpm_msg);
+		kfree(rpm_msg);
+	return ret;
 }
 EXPORT_SYMBOL(rpmh_write_async);
 
@@ -274,6 +284,11 @@ int rpmh_write(const struct device *dev, enum rpmh_state state,
 
 	ret = wait_for_completion_timeout(&compl, RPMH_TIMEOUT_MS);
 	if (!ret) {
+		/* Serialize against IRQ callbacks before this stack request disappears. */
+		rpmh_rsc_cancel_request(ctrlr_to_drv(ctrlr), &rpm_msg.msg);
+		/* A genuine IRQ can finish just after the timeout condition was tested. */
+		if (completion_done(&compl))
+			return 0;
 		rpmh_rsc_debug(ctrlr_to_drv(ctrlr), &compl);
 		return -ETIMEDOUT;
 	}
@@ -284,16 +299,20 @@ EXPORT_SYMBOL(rpmh_write);
 
 static int flush_batch(struct rpmh_ctrlr *ctrlr, int ch)
 {
+	struct batch_cache_req *req;
+	u32 i;
 	int ret;
 
 	/* Send Sleep/Wake requests to the controller, expect no response IRQ */
-	ret = rpmh_rsc_write_ctrl_data(ctrlr_to_drv(ctrlr),
-				       &ctrlr->batch_cache[RPMH_SLEEP_STATE].msg, ch);
-	if (ret)
-		return ret;
-
-	return rpmh_rsc_write_ctrl_data(ctrlr_to_drv(ctrlr),
-					&ctrlr->batch_cache[RPMH_WAKE_ONLY_STATE].msg, ch);
+	list_for_each_entry(req, &ctrlr->batch_cache, list) {
+		for (i = 0; i < req->count; i++) {
+			ret = rpmh_rsc_write_ctrl_data(ctrlr_to_drv(ctrlr),
+						      &req->rpm_msgs[i].msg, ch);
+			if (ret)
+				return ret;
+		}
+	}
+	return 0;
 }
 
 /**
@@ -316,10 +335,13 @@ static int flush_batch(struct rpmh_ctrlr *ctrlr, int ch)
 int rpmh_write_batch(const struct device *dev, enum rpmh_state state,
 		     const struct tcs_cmd *cmd, u32 *n)
 {
-	DECLARE_COMPLETION_ONSTACK(compl);
-	DEFINE_RPMH_MSG_ONSTACK(dev, state, &compl, rpm_msg);
+	struct batch_cache_req *req;
+	struct completion *compls;
 	struct rpmh_ctrlr *ctrlr = get_rpmh_ctrlr(dev);
-	int ret, ch;
+	unsigned long deadline, time_left;
+	u32 count = 0, i, submitted = 0;
+	int ret = 0, ch;
+	bool timed_out = false;
 	unsigned long flags;
 
 	if (rpmh_standalone)
@@ -329,43 +351,91 @@ int rpmh_write_batch(const struct device *dev, enum rpmh_state state,
 	if (ret)
 		return ret;
 
-	if (state == RPMH_ACTIVE_ONLY_STATE) {
-		ret = __fill_rpmh_msg(&rpm_msg, state, cmd, *n);
+	if (!cmd || !n ||
+	    (state != RPMH_SLEEP_STATE && state != RPMH_WAKE_ONLY_STATE &&
+	     state != RPMH_ACTIVE_ONLY_STATE))
+		return -EINVAL;
+	while (count < MAX_RPMH_BATCHES && n[count]) {
+		if (n[count] > MAX_RPMH_PAYLOAD)
+			return -EINVAL;
+		count++;
+	}
+	if (!count || count == MAX_RPMH_BATCHES)
+		return -EINVAL;
+
+	req = kzalloc(struct_size(req, rpm_msgs, count), GFP_ATOMIC);
+	if (!req)
+		return -ENOMEM;
+	INIT_LIST_HEAD(&req->list);
+	req->count = count;
+	for (i = 0; i < count; i++) {
+		req->rpm_msgs[i].dev = dev;
+		ret = __fill_rpmh_msg(&req->rpm_msgs[i], state, cmd, n[i]);
 		if (ret)
-			return ret;
-	} else {
+			goto free_req;
+		cmd += n[i];
+	}
+
+	if (state != RPMH_ACTIVE_ONLY_STATE) {
 		spin_lock_irqsave(&ctrlr->cache_lock, flags);
-		memset(&ctrlr->batch_cache[state], 0, sizeof(struct rpmh_request));
-		ret = __fill_rpmh_msg(&ctrlr->batch_cache[state], state, cmd, *n);
+		list_add_tail(&req->list, &ctrlr->batch_cache);
 		ctrlr->dirty = true;
 		spin_unlock_irqrestore(&ctrlr->cache_lock, flags);
-
-		return ret;
+		return 0;
 	}
 
+	compls = kcalloc(count, sizeof(*compls), GFP_KERNEL);
+	if (!compls) {
+		ret = -ENOMEM;
+		goto free_req;
+	}
 	ch = rpmh_rsc_get_channel(ctrlr_to_drv(ctrlr));
-	if (ch < 0)
-		return ch;
-
-	ret = rpmh_rsc_send_data(ctrlr_to_drv(ctrlr), &rpm_msg.msg, ch);
-	if (ret) {
-		pr_err("Error(%d) sending RPMH message addr=%#x\n",
-		       ret, rpm_msg.msg.cmds[0].addr);
-		return ret;
+	if (ch < 0) {
+		ret = ch;
+		goto free_compls;
+	}
+	for (i = 0; i < count; i++) {
+		init_completion(&compls[i]);
+		req->rpm_msgs[i].completion = &compls[i];
+		req->rpm_msgs[i].msg.wait_for_compl = true;
+		ret = rpmh_rsc_send_data(ctrlr_to_drv(ctrlr), &req->rpm_msgs[i].msg, ch);
+		if (ret) {
+			pr_err("Error(%d) sending RPMH batch %u addr=%#x\n",
+			       ret, i, req->rpm_msgs[i].msg.cmds[0].addr);
+			break;
+		}
+		submitted++;
 	}
 
-	ret = wait_for_completion_timeout(&compl, RPMH_TIMEOUT_MS);
-	if (!ret) {
-		/*
-		 * Better hope they never finish because they'll signal
-		 * the completion that we're going to free once
-		 * we've returned from this function.
+	deadline = jiffies + RPMH_TIMEOUT_MS;
+	for (i = 0; i < submitted; i++) {
+		if (completion_done(&compls[i]))
+			continue;
+		/* Use one snapshot; a tick between the comparison and subtraction
+		 * must not wrap an expired timeout into a huge wait.
 		 */
-		rpmh_rsc_debug(ctrlr_to_drv(ctrlr), &compl);
-		BUG_ON(1);
+		time_left = jiffies;
+		time_left = time_before(time_left, deadline) ? deadline - time_left : 0;
+		if (time_left && wait_for_completion_timeout(&compls[i], time_left))
+			continue;
+		rpmh_rsc_cancel_request(ctrlr_to_drv(ctrlr), &req->rpm_msgs[i].msg);
+		if (!completion_done(&compls[i])) {
+			ret = -ETIMEDOUT;
+			timed_out = true;
+		}
 	}
-
-	return 0;
+	/* Every IRQ reference is detached/finished before freeing any batch data. */
+	for (i = 0; i < submitted; i++)
+		rpmh_rsc_cancel_request(ctrlr_to_drv(ctrlr), &req->rpm_msgs[i].msg);
+	if (timed_out) {
+		pr_err("RPMH batch timed out; detached caller references, hardware completion not assumed\n");
+		rpmh_rsc_debug(ctrlr_to_drv(ctrlr), &compls[0]);
+	}
+free_compls:
+	kfree(compls);
+free_req:
+	kfree(req);
+	return ret;
 }
 EXPORT_SYMBOL(rpmh_write_batch);
 
@@ -544,14 +614,17 @@ EXPORT_SYMBOL_GPL(rpmh_write_sleep_and_wake_no_child);
 void rpmh_invalidate(const struct device *dev)
 {
 	struct rpmh_ctrlr *ctrlr = get_rpmh_ctrlr(dev);
+	struct batch_cache_req *req, *tmp;
 	unsigned long flags;
 
 	if (rpmh_standalone)
 		return;
 
 	spin_lock_irqsave(&ctrlr->cache_lock, flags);
-	memset(&ctrlr->batch_cache[RPMH_SLEEP_STATE], 0, sizeof(struct rpmh_request));
-	memset(&ctrlr->batch_cache[RPMH_WAKE_ONLY_STATE], 0, sizeof(struct rpmh_request));
+	list_for_each_entry_safe(req, tmp, &ctrlr->batch_cache, list) {
+		list_del(&req->list);
+		kfree(req);
+	}
 	ctrlr->dirty = true;
 	spin_unlock_irqrestore(&ctrlr->cache_lock, flags);
 }

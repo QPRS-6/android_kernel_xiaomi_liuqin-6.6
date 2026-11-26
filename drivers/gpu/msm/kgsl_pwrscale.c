@@ -518,10 +518,16 @@ int kgsl_busmon_target(struct device *dev, unsigned long *freq, u32 flags)
 
 int kgsl_busmon_get_cur_freq(struct device *dev, unsigned long *freq)
 {
-	return 0;
+	/* The bus profile tracks the actual current GPU frequency. */
+	return kgsl_devfreq_get_cur_freq(dev, freq);
 }
 
-static void pwrscale_busmon_create(struct kgsl_device *device,
+static void kgsl_busmon_device_release(struct device *dev)
+{
+	/* Embedded in the single resident KGSL device, not separately allocated. */
+}
+
+static int pwrscale_busmon_create(struct kgsl_device *device,
 		struct platform_device *pdev, unsigned long *table)
 {
 	struct kgsl_pwrctrl *pwr = &device->pwrctrl;
@@ -540,40 +546,46 @@ static void pwrscale_busmon_create(struct kgsl_device *device,
 
 	bus_profile->profile.max_state = pwr->num_pwrlevels;
 	bus_profile->profile.freq_table = table;
+	bus_profile->profile.initial_freq = pwr->pwrlevels[pwr->default_pwrlevel].gpu_freq;
 
 	dev->parent = &pdev->dev;
+	dev->release = kgsl_busmon_device_release;
 
-	dev_set_name(dev, "kgsl-busmon");
+	ret = dev_set_name(dev, "kgsl-busmon");
+	if (ret)
+		return ret;
 	dev_set_drvdata(dev, device);
-	if (device_register(dev))
-		return;
+	ret = device_register(dev);
+	if (ret) {
+		put_device(dev);
+		return ret;
+	}
 
 	/* Build out the OPP table for the busmon device */
 	for (i = 0; i < pwr->num_pwrlevels; i++) {
 		if (!pwr->pwrlevels[i].gpu_freq)
 			continue;
 
-		dev_pm_opp_add(dev, pwr->pwrlevels[i].gpu_freq, 0);
-	}
-
-	ret = devfreq_gpubw_init();
-	if (ret) {
-		dev_err(&pdev->dev, "Failed to add busmon governor: %d\n", ret);
-		put_device(dev);
-		return;
+		ret = dev_pm_opp_add(dev, pwr->pwrlevels[i].gpu_freq, 0);
+		if (ret)
+			goto error;
 	}
 
 	bus_devfreq = devfreq_add_device(dev, &pwrscale->bus_profile.profile,
-		"gpubw_mon", NULL);
+		KGSL_BUS_GOVERNOR_NAME, NULL);
 
 	if (IS_ERR_OR_NULL(bus_devfreq)) {
 		dev_err(&pdev->dev, "Bus scaling not enabled\n");
-		devfreq_gpubw_exit();
-		put_device(dev);
-		return;
+		ret = IS_ERR(bus_devfreq) ? PTR_ERR(bus_devfreq) : -EINVAL;
+		goto error;
 	}
 
 	pwrscale->bus_devfreq = bus_devfreq;
+	return 0;
+error:
+	dev_pm_opp_remove_all_dynamic(dev);
+	device_unregister(dev);
+	return ret;
 }
 
 static void pwrscale_of_get_ca_target_pwrlevel(struct kgsl_device *device,
@@ -683,7 +695,23 @@ int kgsl_pwrscale_init(struct kgsl_device *device, struct platform_device *pdev,
 	struct msm_adreno_extended_profile *gpu_profile;
 	int i, ret;
 
-	pwrscale->enabled = true;
+	pwrscale->enabled = false;
+	if (!governor || !pwr->num_pwrlevels ||
+	    pwr->num_pwrlevels > ARRAY_SIZE(pwrscale->freq_table) ||
+	    pwr->default_pwrlevel >= pwr->num_pwrlevels)
+		return -EINVAL;
+
+	if (!strcmp(governor, "msm-adreno-tz"))
+		governor = KGSL_ADRENO_GOVERNOR_NAME;
+
+	/* Drop stale per-probe samples; preserve the resident profile ABI. */
+	memset(&adreno_tz_data, 0, sizeof(adreno_tz_data));
+	adreno_tz_data.bus.max = 350;
+	adreno_tz_data.bus.floating = true;
+	adreno_tz_data.mod_percent = 100;
+	memset(&last_xstats, 0, sizeof(last_xstats));
+	memset(&last_status, 0, sizeof(last_status));
+	last_status.private_data = &last_xstats;
 
 	gpu_profile = &pwrscale->gpu_profile;
 	gpu_profile->private_data = &adreno_tz_data;
@@ -749,58 +777,71 @@ int kgsl_pwrscale_init(struct kgsl_device *device, struct platform_device *pdev,
 		return -ENOMEM;
 	}
 
-	ret = msm_adreno_tz_init();
-	if (ret) {
-		dev_err(device->dev, "Failed to add adreno tz governor: %d\n", ret);
-		device->pwrscale.enabled = false;
-		return ret;
-	}
+	INIT_WORK(&pwrscale->devfreq_suspend_ws, do_devfreq_suspend);
+	INIT_WORK(&pwrscale->devfreq_resume_ws, do_devfreq_resume);
+	INIT_WORK(&pwrscale->devfreq_notify_ws, do_devfreq_notify);
 
 	pwr->nb_max.notifier_call = thermal_max_notifier_call;
 	ret = dev_pm_qos_add_notifier(&pdev->dev, &pwr->nb_max, DEV_PM_QOS_MAX_FREQUENCY);
 
 	if (ret) {
 		dev_err(device->dev, "Unable to register notifier call for thermal: %d\n", ret);
-		device->pwrscale.enabled = false;
-		msm_adreno_tz_exit();
-		return ret;
+		goto error_workqueue;
 	}
 
 	devfreq = devfreq_add_device(&pdev->dev, &gpu_profile->profile,
 			governor, &adreno_tz_data);
 	if (IS_ERR_OR_NULL(devfreq)) {
-		device->pwrscale.enabled = false;
-		msm_adreno_tz_exit();
-		return IS_ERR(devfreq) ? PTR_ERR(devfreq) : -EINVAL;
+		ret = IS_ERR(devfreq) ? PTR_ERR(devfreq) : -EINVAL;
+		goto error_notifier;
 	}
 
 	pwrscale->devfreqptr = devfreq;
+	if (adreno_tz_data.bus.num) {
+		ret = pwrscale_busmon_create(device, pdev, pwrscale->freq_table);
+		if (ret) {
+			dev_err(device->dev, "Failed to initialize KGSL bus governor: %d\n", ret);
+			goto error_devfreq;
+		}
+	}
+
 	pwrscale->cooling_dev = of_devfreq_cooling_register(pdev->dev.of_node,
 		devfreq);
 	if (IS_ERR(pwrscale->cooling_dev))
 		pwrscale->cooling_dev = NULL;
 
-	if (adreno_tz_data.bus.num)
-		pwrscale_busmon_create(device, pdev, pwrscale->freq_table);
-
 	WARN_ON(sysfs_create_link(&device->dev->kobj,
 			&devfreq->dev.kobj, "devfreq"));
 
-	INIT_WORK(&pwrscale->devfreq_suspend_ws, do_devfreq_suspend);
-	INIT_WORK(&pwrscale->devfreq_resume_ws, do_devfreq_resume);
-	INIT_WORK(&pwrscale->devfreq_notify_ws, do_devfreq_notify);
-
 	pwrscale->next_governor_call = ktime_add_us(ktime_get(),
 			KGSL_GOVERNOR_CALL_INTERVAL);
+	pwrscale->enabled = true;
+	dev_info(device->dev, "KGSL_DEVFREQ initialized GPU governor %s, bus governor %s\n",
+		governor, pwrscale->bus_devfreq ? KGSL_BUS_GOVERNOR_NAME : "not required");
 
 	return 0;
+error_devfreq:
+	dev_pm_qos_remove_notifier(&pdev->dev, &pwr->nb_max, DEV_PM_QOS_MAX_FREQUENCY);
+	flush_workqueue(pwrscale->devfreq_wq);
+	destroy_workqueue(pwrscale->devfreq_wq);
+	pwrscale->devfreq_wq = NULL;
+	devfreq_remove_device(pwrscale->devfreqptr);
+	pwrscale->devfreqptr = NULL;
+	return ret;
+error_notifier:
+	dev_pm_qos_remove_notifier(&pdev->dev, &pwr->nb_max, DEV_PM_QOS_MAX_FREQUENCY);
+error_workqueue:
+	flush_workqueue(pwrscale->devfreq_wq);
+	destroy_workqueue(pwrscale->devfreq_wq);
+	pwrscale->devfreq_wq = NULL;
+	return ret;
 }
 
 /*
  * kgsl_pwrscale_close - clean up pwrscale
  * @device: the device
  *
- * This function should be called with the device mutex locked.
+ * Caller must quiesce the device; do not hold its mutex while draining work.
  */
 void kgsl_pwrscale_close(struct kgsl_device *device)
 {
@@ -809,29 +850,35 @@ void kgsl_pwrscale_close(struct kgsl_device *device)
 
 	pwr = &device->pwrctrl;
 	pwrscale = &device->pwrscale;
+	pwrscale->enabled = false;
+	if (pwrscale->devfreqptr)
+		dev_pm_qos_remove_notifier(&device->pdev->dev, &pwr->nb_max,
+			DEV_PM_QOS_MAX_FREQUENCY);
 
-	if (pwrscale->bus_devfreq) {
-		devfreq_remove_device(pwrscale->bus_devfreq);
-		pwrscale->bus_devfreq = NULL;
-		put_device(&pwrscale->busmondev);
-		devfreq_gpubw_exit();
-	}
-
-	if (!pwrscale->devfreqptr)
-		return;
-	if (pwrscale->cooling_dev)
-		devfreq_cooling_unregister(pwrscale->cooling_dev);
-
+	/* Drain work while both devfreq devices are still alive. */
 	if (pwrscale->devfreq_wq) {
 		flush_workqueue(pwrscale->devfreq_wq);
 		destroy_workqueue(pwrscale->devfreq_wq);
 		pwrscale->devfreq_wq = NULL;
 	}
 
+	if (pwrscale->bus_devfreq) {
+		devfreq_remove_device(pwrscale->bus_devfreq);
+		pwrscale->bus_devfreq = NULL;
+		dev_pm_opp_remove_all_dynamic(&pwrscale->busmondev);
+		device_unregister(&pwrscale->busmondev);
+	}
+
+	if (!pwrscale->devfreqptr)
+		return;
+	if (pwrscale->cooling_dev) {
+		devfreq_cooling_unregister(pwrscale->cooling_dev);
+		pwrscale->cooling_dev = NULL;
+	}
+	sysfs_remove_link(&device->dev->kobj, "devfreq");
+
 	devfreq_remove_device(device->pwrscale.devfreqptr);
 	device->pwrscale.devfreqptr = NULL;
-	dev_pm_qos_remove_notifier(&device->pdev->dev, &pwr->nb_max, DEV_PM_QOS_MAX_FREQUENCY);
-	msm_adreno_tz_exit();
 }
 
 static void do_devfreq_suspend(struct work_struct *work)
@@ -840,7 +887,8 @@ static void do_devfreq_suspend(struct work_struct *work)
 			struct kgsl_pwrscale, devfreq_suspend_ws);
 
 	devfreq_suspend_device(pwrscale->devfreqptr);
-	devfreq_suspend_device(pwrscale->bus_devfreq);
+	if (pwrscale->bus_devfreq)
+		devfreq_suspend_device(pwrscale->bus_devfreq);
 }
 
 static void do_devfreq_resume(struct work_struct *work)
@@ -849,7 +897,8 @@ static void do_devfreq_resume(struct work_struct *work)
 			struct kgsl_pwrscale, devfreq_resume_ws);
 
 	devfreq_resume_device(pwrscale->devfreqptr);
-	devfreq_resume_device(pwrscale->bus_devfreq);
+	if (pwrscale->bus_devfreq)
+		devfreq_resume_device(pwrscale->bus_devfreq);
 }
 
 static void do_devfreq_notify(struct work_struct *work)

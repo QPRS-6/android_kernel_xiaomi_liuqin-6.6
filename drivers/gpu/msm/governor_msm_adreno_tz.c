@@ -18,6 +18,7 @@
 
 #include "../../devfreq/governor.h"
 #include "msm_adreno_devfreq.h"
+#include "kgsl_pwrscale.h"
 
 static DEFINE_SPINLOCK(tz_lock);
 static DEFINE_SPINLOCK(sample_lock);
@@ -426,9 +427,9 @@ static int tz_get_target_freq(struct devfreq *devfreq, unsigned long *freq)
 static int tz_start(struct devfreq *devfreq)
 {
 	struct devfreq_msm_adreno_tz_data *priv;
-	unsigned int tz_pwrlevels[MSM_ADRENO_MAX_PWRLEVELS + 1];
+	unsigned int tz_pwrlevels[MSM_ADRENO_MAX_PWRLEVELS + 1] = {0};
 	int i, out, ret;
-	unsigned int version;
+	unsigned int version = 0;
 
 	struct msm_adreno_extended_profile *gpu_profile = container_of(
 					(devfreq->profile),
@@ -444,6 +445,9 @@ static int tz_start(struct devfreq *devfreq)
 	devfreq->data = gpu_profile->private_data;
 
 	priv = devfreq->data;
+	if (!priv || !devfreq->profile->max_state ||
+	    !devfreq->profile->freq_table)
+		return -EINVAL;
 
 	out = 1;
 	if (devfreq->profile->max_state < ARRAY_SIZE(tz_pwrlevels)) {
@@ -457,13 +461,23 @@ static int tz_start(struct devfreq *devfreq)
 
 	ret = tz_init(&devfreq->dev, priv, tz_pwrlevels, sizeof(tz_pwrlevels),
 			&version, sizeof(version));
-	if (ret != 0 || version > MAX_TZ_VERSION) {
+	if (ret != 0) {
 		pr_err(TAG "tz_init failed\n");
 		return ret;
 	}
+	if (version > MAX_TZ_VERSION) {
+		pr_err(TAG "unsupported tz version %u\n", version);
+		return -EPROTONOSUPPORT;
+	}
 
-	for (i = 0; adreno_tz_attr_list[i] != NULL; i++)
-		device_create_file(&devfreq->dev, adreno_tz_attr_list[i]);
+	for (i = 0; adreno_tz_attr_list[i] != NULL; i++) {
+		ret = device_create_file(&devfreq->dev, adreno_tz_attr_list[i]);
+		if (ret) {
+			while (i--)
+				device_remove_file(&devfreq->dev, adreno_tz_attr_list[i]);
+			return ret;
+		}
+	}
 
 	return 0;
 }
@@ -543,9 +557,10 @@ static int tz_handler(struct devfreq *devfreq, unsigned int event, void *data)
 }
 
 static struct devfreq_governor msm_adreno_tz = {
-	.name = "msm-adreno-tz",
+	.name = KGSL_ADRENO_GOVERNOR_NAME,
 	.get_target_freq = tz_get_target_freq,
 	.event_handler = tz_handler,
+	.flags = DEVFREQ_GOV_FLAG_IMMUTABLE,
 };
 
 int msm_adreno_tz_init(void)

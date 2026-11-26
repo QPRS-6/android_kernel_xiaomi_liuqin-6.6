@@ -43,12 +43,67 @@ static int slim_device_match(struct device *dev, struct device_driver *drv)
 	return !!slim_match(sbdrv->id_table, sbdev);
 }
 
+struct slim_address_policy {
+	const struct device_driver *driver;
+};
+
+static void slim_address_policy_release(struct device *dev, void *res)
+{
+	/* The policy is owned by this probe's devres lifetime; no hardware state. */
+}
+
+static int slim_address_policy_match(struct device *dev, void *res, void *data)
+{
+	struct slim_address_policy *policy = res;
+
+	return policy->driver == data;
+}
+
+static bool slim_address_is_on_demand(struct slim_device *sbdev)
+{
+	if (!sbdev->dev.driver)
+		return false;
+	return devres_find(&sbdev->dev, slim_address_policy_release,
+			   slim_address_policy_match, sbdev->dev.driver) != NULL;
+}
+
+/**
+ * devm_slim_set_address_on_demand() - separate binding from address acquisition
+ * @sbdev: SLIMbus client whose probe owns this policy
+ *
+ * Use only from the client probe. A powered-off slave can still expose a real
+ * software codec, while startup must acquire the real address before any I/O.
+ * Do not change is_laddr_valid, laddr, or status. No public device/driver layout
+ * changes are needed, and failed probes automatically remove their own policy.
+ */
+int devm_slim_set_address_on_demand(struct slim_device *sbdev)
+{
+	struct slim_address_policy *policy;
+
+	if (!sbdev || sbdev->dev.bus != &slimbus_bus || !sbdev->dev.driver)
+		return -EINVAL;
+	if (slim_address_is_on_demand(sbdev))
+		return 0;
+	policy = devres_alloc(slim_address_policy_release, sizeof(*policy), GFP_KERNEL);
+	if (!policy)
+		return -ENOMEM;
+	policy->driver = sbdev->dev.driver;
+	devres_add(&sbdev->dev, policy);
+	return 0;
+}
+EXPORT_SYMBOL_GPL(devm_slim_set_address_on_demand);
+
 static void slim_device_update_status(struct slim_device *sbdev,
 				      enum slim_device_status status)
 {
 	struct slim_driver *sbdrv;
 
-	if (sbdev->status == status)
+	/* An on-demand client's DT endpoint can remain DOWN while its actual
+	 * product EA has streams. A real controller DOWN report must invalidate
+	 * those streams even when this nominal endpoint never acquired an address.
+	 */
+	if (sbdev->status == status &&
+	    (status != SLIM_DEVICE_STATUS_DOWN || !slim_address_is_on_demand(sbdev)))
 		return;
 
 	sbdev->status = status;
@@ -69,6 +124,8 @@ static int slim_device_probe(struct device *dev)
 	ret = sbdrv->probe(sbdev);
 	if (ret)
 		return ret;
+	if (slim_address_is_on_demand(sbdev))
+		return 0;
 
 	/* try getting the logical address after probe */
 	ret = slim_get_logical_addr(sbdev);

@@ -34,6 +34,7 @@
 #include <linux/dma-map-ops.h>
 
 #include "base.h"
+#include "liuqin_probe_target.h"
 #include "power/power.h"
 
 /* For automatically allocated device IDs */
@@ -1444,21 +1445,38 @@ static void platform_shutdown(struct device *_dev)
 		drv->shutdown(dev);
 }
 
+bool liuqin_probe_match_boot_target(struct device *dev)
+{
+	return (!strcmp(dev_name(dev), "a600000.dwc3") &&
+		device_property_match_string(dev, "compatible", "snps,dwc3") >= 0) ||
+		(!strcmp(dev_name(dev), "1d84000.ufshc") &&
+		 device_property_match_string(dev, "compatible", "qcom,ufshc") >= 0);
+}
+
 static int platform_dma_configure(struct device *dev)
 {
 	struct platform_driver *drv = to_platform_driver(dev->driver);
 	enum dev_dma_attr attr;
 	int ret = 0;
+	bool trace = liuqin_probe_boot_target(dev);
 
 	if (dev->of_node) {
+		if (trace)
+			liuqin_probe_enter(dev, "platform-of-dma");
 		ret = of_dma_configure(dev, dev->of_node, true);
+		if (trace)
+			liuqin_probe_return(dev, "platform-of-dma", ret);
 	} else if (has_acpi_companion(dev)) {
 		attr = acpi_get_dma_attr(to_acpi_device_node(dev->fwnode));
 		ret = acpi_dma_configure(dev, attr);
 	}
 
 	if (!ret && !drv->driver_managed_dma) {
+		if (trace)
+			liuqin_probe_enter(dev, "platform-default-domain");
 		ret = iommu_device_use_default_domain(dev);
+		if (trace)
+			liuqin_probe_return(dev, "platform-default-domain", ret);
 		if (ret)
 			arch_teardown_dma_ops(dev);
 	}

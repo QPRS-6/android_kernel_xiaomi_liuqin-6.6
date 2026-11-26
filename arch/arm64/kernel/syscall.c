@@ -131,6 +131,12 @@ static void el0_svc_common(struct pt_regs *regs, int scno, int sc_nr,
 			goto trace_exit;
 	}
 
+	/* exit() never returns, so record PID 1's exit before invoking it. */
+	if (unlikely(current->tgid == 1) && !is_compat_task() &&
+	    (scno == __NR_exit || scno == __NR_exit_group))
+		pr_info("init: %s(%d)\n", scno == __NR_exit ? "exit" : "exit_group",
+			(int)regs->regs[0]);
+
 	invoke_syscall(regs, scno, sc_nr, syscall_table);
 
 	/*
@@ -140,19 +146,26 @@ static void el0_svc_common(struct pt_regs *regs, int scno, int sc_nr,
 	 */
 	if (unlikely(current->tgid == 1)) {
 		long ret = (long)regs->regs[0];
+		bool exec_call = !is_compat_task() &&
+			(scno == __NR_execve || scno == __NR_execveat);
+		bool module_call = !is_compat_task() && scno == __NR_finit_module;
+		bool uevent_poll = !is_compat_task() && scno == __NR_recvmsg && ret == -EAGAIN;
 
 		/*
 		 * -ENOENT from init's stat/access probes is completely normal and
-		 * drowns everything else, so only log real failures.
+		 * drowns everything else. Missing exec/module dependencies are
+		 * failures, not probes, and must still be visible.
 		 */
-		if (ret < 0 && ret >= -MAX_ERRNO && ret != -ENOENT) {
+		/* Nonblocking first-stage uevent polls normally return -EAGAIN. */
+		if (ret < 0 && ret >= -MAX_ERRNO && !uevent_poll &&
+		    (ret != -ENOENT || exec_call || module_call)) {
 			extern void liuqin_fb_note_syscall(int scno, long ret);
 
 			pr_info("init: syscall %d failed (%ld)\n", scno, ret);
 			liuqin_fb_note_syscall(scno, ret);
-		} else if (scno == __NR_exit || scno == __NR_exit_group) {
-			pr_info("init: exit syscall %d arg %ld\n", scno,
-				(long)regs->orig_x0);
+			if (exec_call)
+				pr_info("init: %s failed (%ld)\n",
+					scno == __NR_execve ? "execve" : "execveat", ret);
 		}
 	}
 

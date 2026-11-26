@@ -46,15 +46,11 @@
 #ifndef FPC_DRM_INTERFACE_WA
 #include <linux/workqueue.h>
 #include <linux/soc/qcom/panel_event_notifier.h>
-static struct drm_panel *active_panel;
-static void *cookie = NULL;
 #endif
 //#include <asm/hwconf_manager.h>
 
 // clang-format off
 #define FPC_GPIO_NO_DEFAULT				-1
-#define FPC_GPIO_NO_DEFINED				-2
-#define FPC_GPIO_REQUEST_FAIL			-3
 #define FPC_TTW_HOLD_TIME				2000
 #define FP_UNLOCK_REJECTION_TIMEOUT		(FPC_TTW_HOLD_TIME - 500)
 
@@ -79,23 +75,12 @@ static void *cookie = NULL;
 static const char *const pctl_names[] = {
 	"fpc1020_reset_reset",
 	"fpc1020_reset_active",
+	"fpc1020_irq_active",
 };
 
-struct vreg_config {
-	char *name;
-	unsigned long vmin;
-	unsigned long vmax;
-	int ua_load;
-	int gpio;
-};
-
-struct regulator *vreg;
-static int power_cfg;
-
-static struct vreg_config vreg_conf[] = {
-	{ "vdd_ana", 1800000UL, 1800000UL, 6000, FPC_GPIO_NO_DEFAULT },
-	/*{ "vcc_spi", 1800000UL, 1800000UL, 10, }, */
-	/*{ "vdd_io", 1800000UL, 1800000UL, 6000, }, */
+enum fpc_power_config {
+	FPC_POWER_GPIO_1V8,
+	FPC_POWER_REGULATOR_3V3,
 };
 
 struct fpc1020_data {
@@ -103,29 +88,40 @@ struct fpc1020_data {
 
 	struct pinctrl *fingerprint_pinctrl;
 	struct pinctrl_state *pinctrl_state[ARRAY_SIZE(pctl_names)];
-	//struct regulator *vreg[ARRAY_SIZE(vreg_conf)];
+	struct regulator *vreg;
+	enum fpc_power_config power_cfg;
+	bool power_enabled;
+	bool vreg_load_set;
 
 	struct wakeup_source *ttw_wl;
 	struct wakeup_source screen_wl;
 	int irq_gpio;
 	int rst_gpio;
+	int irq;
 
 	/*GPIO for voltage control */
 	int vdd1v8_gpio;
 
-	int nbr_irqs_received;
+	atomic_t nbr_irqs_received;
 	int nbr_irqs_received_counter_start;
 
 	struct mutex lock; /* To set/get exported values in sysfs */
 	bool prepared;
 	bool irq_requested;
 	bool gpios_requested;
+	bool irq_enabled;
+	bool irq_wake_enabled;
+	bool removing;
+	bool sysfs_ready;
 
 	atomic_t wakeup_enabled; /* Used both in ISR and non-ISR */
 	int irqf;
 	//struct notifier_block fb_notifier;
 	struct workqueue_struct *screen_state_wq;
 	struct delayed_work screen_state_dw;
+	struct drm_panel *active_panel;
+	void *panel_cookie;
+	unsigned int panel_retries;
 	bool fb_black;
 	struct mutex fb_lock;
 	bool wait_finger_down;
@@ -147,215 +143,205 @@ static irqreturn_t fpc1020_irq_handler(int irq, void *handle);
 static int fpc1020_request_named_gpio(struct fpc1020_data *fpc1020,
 				      const char *label, int *gpio);
 static int hw_reset(struct fpc1020_data *fpc1020);
+#ifndef FPC_DRM_INTERFACE_WA
 static void fpc_register_panel_notifier_work(struct work_struct *work);
+#endif
+static int select_pin_ctl(struct fpc1020_data *fpc1020, const char *name);
+static int fpc_power_set_locked(struct fpc1020_data *fpc1020, bool enable);
+static int fpc_power_off_locked(struct fpc1020_data *fpc1020);
 static int reset_gpio_res(struct fpc1020_data *fpc1020)
 {
-	int rc = 0;
-	struct device *dev;
-
-	if (!fpc1020) {
-		rc = -ENOMEM;
-		printk("fpc %s: failed to allocate memory for struct fpc1020_data!\n",
-		       __func__);
-		return rc;
-	}
-
-	dev = fpc1020->dev;
-	dev_info(dev, "fpc %s --->: enter!\n", __func__);
+	if (!fpc1020)
+		return -EINVAL;
 
 	fpc1020->vdd1v8_gpio = FPC_GPIO_NO_DEFAULT;
 	fpc1020->irq_gpio = FPC_GPIO_NO_DEFAULT;
-	dev_info(dev, "fpc %s <---: exit!\n", __func__);
+	fpc1020->irq = FPC_GPIO_NO_DEFAULT;
 
-	return rc;
+	return 0;
 }
 
-static int request_vreg_gpio(struct fpc1020_data *fpc1020, bool enable)
+static int fpc_irq_wake_locked(struct fpc1020_data *fpc1020, bool enable)
 {
-	int rc = 0;
-	struct device *dev = fpc1020->dev;
+	int rc;
 
-	dev_info(dev, "fpc %s --->: enter!\n", __func__);
-
-	mutex_lock(&fpc1020->lock);
-
-	if (enable && !fpc1020->gpios_requested) {
-		rc = fpc1020_request_named_gpio(fpc1020, "fpc,gpio_vdd1v8",
-						&fpc1020->vdd1v8_gpio);
-		if (rc == FPC_GPIO_NO_DEFINED) {
-			dev_err(dev, "fpc vdd1v8 gpio get failed! \n");
-			vreg_conf[0].gpio = FPC_GPIO_NO_DEFAULT;
-		} else if (rc == FPC_GPIO_REQUEST_FAIL) {
-			dev_err(dev, "fpc vdd1v8 gpio request failed! \n");
-			goto release_vreg_gpio;
-		} else {
-			dev_info(dev, "fpc vdd1v8 gpio applied at  %d\n",
-				 fpc1020->vdd1v8_gpio);
-			vreg_conf[0].gpio = fpc1020->vdd1v8_gpio;
-		}
-
-		dev_info(dev, "fpc vreg gpio requested successfully!\n");
-
-		rc = fpc1020_request_named_gpio(fpc1020, "fpc,gpio_irq",
-						&fpc1020->irq_gpio);
-		if (rc) {
-			pr_err("fpc irq gpio request failed!\n");
-			goto release_irq_gpio;
-		} else {
-			dev_info(dev, "fpc irq gpio applied at  %d\n",
-				 fpc1020->irq_gpio);
-		}
-
-		dev_info(dev, "fpc irq gpio requested successfully!\n");
-
-		if (fpc1020->irq_requested) {
-			devm_free_irq(dev, gpio_to_irq(fpc1020->irq_gpio),
-				      fpc1020);
-			fpc1020->irq_requested = false;
-			dev_info(
-				dev,
-				"fpc irq has been requested already, free firstly!\n");
-		}
-
-		rc = devm_request_threaded_irq(dev,
-					       gpio_to_irq(fpc1020->irq_gpio),
-					       NULL, fpc1020_irq_handler,
-					       fpc1020->irqf, dev_name(dev),
-					       fpc1020);
-		if (rc) {
-			pr_err("fpc could not request irq %d\n",
-			       gpio_to_irq(fpc1020->irq_gpio));
-
-			goto release_irq_gpio;
-		}
-
-		fpc1020->irq_requested = true;
-		fpc1020->gpios_requested = true;
-		dev_info(dev, "fpc requested irq %d\n",
-			 gpio_to_irq(fpc1020->irq_gpio));
-	} else if (!enable && fpc1020->gpios_requested) {
-		if (fpc1020->irq_requested) {
-			devm_free_irq(dev, gpio_to_irq(fpc1020->irq_gpio),
-				      fpc1020);
-			dev_info(dev, "fpc irq free successfully!\n");
-			fpc1020->irq_requested = false;
-		}
-
-	release_irq_gpio:
-		if (gpio_is_valid(fpc1020->irq_gpio)) {
-			gpio_free(fpc1020->irq_gpio);
-			fpc1020->irq_gpio = FPC_GPIO_NO_DEFAULT;
-			dev_info(dev, "fpc irq gpio released successfully!\n");
-		}
-
-	release_vreg_gpio:
-		if (gpio_is_valid(fpc1020->vdd1v8_gpio)) {
-			gpio_free(fpc1020->vdd1v8_gpio);
-			fpc1020->vdd1v8_gpio = FPC_GPIO_NO_DEFAULT;
-			vreg_conf[0].gpio = FPC_GPIO_NO_DEFAULT;
-			dev_info(dev, "fpc vreg gpio released successfully!\n");
-		}
-
-		fpc1020->gpios_requested = false;
-	} else {
-		dev_info(dev, "%s: enable: %d, gpios_requested: %d ???\n",
-			 __func__, enable, fpc1020->gpios_requested);
-	}
-
-	mutex_unlock(&fpc1020->lock);
-	dev_info(dev, "fpc %s <---: exit!\n", __func__);
+	if (enable == fpc1020->irq_wake_enabled)
+		return 0;
+	if (!fpc1020->irq_requested)
+		return -EINVAL;
+	rc = enable ? enable_irq_wake(fpc1020->irq) :
+		disable_irq_wake(fpc1020->irq);
+	if (!rc)
+		fpc1020->irq_wake_enabled = enable;
 	return rc;
 }
 
 static int irq_setup(struct fpc1020_data *fpc1020, bool enable)
 {
-	int rc = 0;
+	int rc;
 
-	struct device *dev = fpc1020->dev;
-	if (enable) {
-		dev_info(dev, "fpc %s --->: enter, for enable irq!\n",
-			 __func__);
-	} else {
-		dev_info(dev, "fpc %s --->: enter, for disable irq!\n",
-			 __func__);
+	if (!fpc1020->irq_requested || !gpio_is_valid(fpc1020->irq_gpio))
+		return -EINVAL;
+	/* Mask first on power-off, even if dropping the wake vote fails. */
+	if (!enable && fpc1020->irq_enabled) {
+		disable_irq_nosync(fpc1020->irq);
+		fpc1020->irq_enabled = false;
 	}
-
-	if (gpio_is_valid(fpc1020->irq_gpio)) {
-		dev_info(dev, "fpc %s irq_gpio is validate!\n", __func__);
-
-		if (enable) {
-			enable_irq_wake(gpio_to_irq(fpc1020->irq_gpio));
-			dev_info(dev, "fpc irq_gpio is enable. \n");
-		} else {
-			disable_irq(gpio_to_irq(fpc1020->irq_gpio));
-			dev_info(dev, "fpc irq_gpio is disable. \n");
-		}
-	} else {
-		dev_info(dev, "fpc %s irq_gpio is invalidate!\n", __func__);
-		rc = -EINVAL;
+	rc = fpc_irq_wake_locked(fpc1020,
+			enable && atomic_read(&fpc1020->wakeup_enabled));
+	if (rc)
+		return rc;
+	if (enable != fpc1020->irq_enabled) {
+		if (enable)
+			enable_irq(fpc1020->irq);
+		else
+			disable_irq_nosync(fpc1020->irq);
+		fpc1020->irq_enabled = enable;
 	}
-
-	dev_info(dev, "fpc %s <---: exit!\n", __func__);
-	return rc;
+	return 0;
 }
 
 static int vreg_setup(struct fpc1020_data *fpc1020, const char *name,
 		      bool enable)
 {
-	size_t i;
-	int rc = 0;
-	int gpio = 0;
-	struct device *dev = fpc1020->dev;
+	if (strcmp(name, "vdd_ana") || !fpc1020->gpios_requested ||
+	    !gpio_is_valid(fpc1020->vdd1v8_gpio))
+		return -ENODEV;
+	return gpio_direction_output(fpc1020->vdd1v8_gpio, enable);
+}
 
-	if (enable) {
-		dev_info(dev, "fpc %s --->: enter, for power on at %s.\n",
-			 __func__, name);
-	} else {
-		dev_info(dev, "fpc %s --->: enter, for power off at %s.\n",
-			 __func__, name);
+static int fpc_release_gpios_locked(struct fpc1020_data *fpc1020)
+{
+	int rc = fpc_irq_wake_locked(fpc1020, false);
+
+	if (rc) {
+		dev_err(fpc1020->dev, "IRQ wake release failed: %d\n", rc);
+		/* Keep ownership so a real cleanup can still drop this vote. */
+		return rc;
 	}
-
-	for (i = 0; i < ARRAY_SIZE(vreg_conf); i++) {
-		const char *n = vreg_conf[i].name;
-
-		if (!memcmp(n, name, strlen(n)))
-			goto found;
+	if (fpc1020->irq_requested) {
+		if (fpc1020->irq_enabled)
+			disable_irq_nosync(fpc1020->irq);
+		devm_free_irq(fpc1020->dev, fpc1020->irq, fpc1020);
+		fpc1020->irq_requested = false;
+		fpc1020->irq_enabled = false;
 	}
-
-	dev_err(dev, "fpc %s: Regulator %s not found\n", __func__, name);
-
-	return -EINVAL;
-
-found:
-	gpio = vreg_conf[i].gpio;
-	if (enable) {
-		if (gpio_is_valid(gpio)) {
-			rc = gpio_direction_output(gpio, 1);
-			if (rc) {
-				dev_err(dev, "fpc %s: fail to set gpio %d !\n",
-					__func__, gpio);
-				return rc;
-			}
-		} else {
-			dev_err(dev, "fpc %s: unable to get gpio %d!\n",
-				__func__, gpio);
-		}
-	} else {
-		if (gpio_is_valid(gpio)) {
-			rc = gpio_direction_output(gpio, 0);
-			if (rc) {
-				dev_err(dev, "fpc %s: fail to clear gpio %d!\n",
-					__func__, gpio);
-				return rc;
-			}
-		} else {
-			dev_err(dev, "fpc %s: unable to get gpio %d!\n",
-				__func__, gpio);
-		}
-	}
-
-	dev_info(dev, "fpc %s <---: exit!\n", __func__);
+	if (gpio_is_valid(fpc1020->irq_gpio))
+		gpio_free(fpc1020->irq_gpio);
+	if (gpio_is_valid(fpc1020->vdd1v8_gpio))
+		gpio_free(fpc1020->vdd1v8_gpio);
+	reset_gpio_res(fpc1020);
+	fpc1020->gpios_requested = false;
 	return rc;
+}
+
+static int request_vreg_gpio(struct fpc1020_data *fpc1020, bool enable)
+{
+	struct device *dev = fpc1020->dev;
+	int rc = 0, irq;
+
+	mutex_lock(&fpc1020->lock);
+	if (fpc1020->removing) {
+		rc = -ENODEV;
+		goto out;
+	}
+	if (!enable) {
+		if (fpc1020->prepared || fpc1020->power_enabled || fpc1020->vreg_load_set) {
+			rc = -EBUSY;
+			goto out;
+		}
+		rc = fpc_release_gpios_locked(fpc1020);
+		goto out;
+	}
+	if (fpc1020->gpios_requested)
+		goto out;
+	/* 3V3 is supplied by fp_vdd_vreg, not an absent gpio_vdd1v8. */
+	if (fpc1020->power_cfg == FPC_POWER_GPIO_1V8) {
+		rc = fpc1020_request_named_gpio(fpc1020, "fpc,gpio_vdd1v8",
+				&fpc1020->vdd1v8_gpio);
+		if (rc)
+			goto unwind;
+	}
+	rc = fpc1020_request_named_gpio(fpc1020, "fpc,gpio_irq",
+			&fpc1020->irq_gpio);
+	if (rc)
+		goto unwind;
+	rc = gpio_direction_input(fpc1020->irq_gpio);
+	if (rc)
+		goto unwind;
+	rc = select_pin_ctl(fpc1020, "fpc1020_irq_active");
+	if (rc)
+		goto unwind;
+	irq = gpio_to_irq(fpc1020->irq_gpio);
+	if (irq <= 0) {
+		rc = irq ? irq : -EINVAL;
+		goto unwind;
+	}
+	rc = devm_request_threaded_irq(dev, irq, NULL, fpc1020_irq_handler,
+			fpc1020->irqf, dev_name(dev), fpc1020);
+	if (rc)
+		goto unwind;
+	fpc1020->irq = irq;
+	fpc1020->irq_requested = true;
+	fpc1020->irq_enabled = true;
+	fpc1020->gpios_requested = true;
+	goto out;
+unwind:
+	{
+		int cleanup = fpc_release_gpios_locked(fpc1020);
+
+		if (cleanup)
+			dev_err(dev, "GPIO unwind failed: %d\n", cleanup);
+	}
+out:
+	mutex_unlock(&fpc1020->lock);
+	return rc;
+}
+
+static int fpc_power_set_locked(struct fpc1020_data *fpc1020, bool enable)
+{
+	int rc, cleanup;
+
+	if (enable == fpc1020->power_enabled &&
+	    (enable || !fpc1020->vreg_load_set))
+		return 0;
+	if (fpc1020->power_cfg == FPC_POWER_GPIO_1V8) {
+		rc = vreg_setup(fpc1020, "vdd_ana", enable);
+		if (!rc)
+			fpc1020->power_enabled = enable;
+		return rc;
+	}
+	if (IS_ERR_OR_NULL(fpc1020->vreg))
+		return -ENODEV;
+	if (enable) {
+		rc = regulator_set_load(fpc1020->vreg, 100000);
+		if (rc)
+			return rc;
+		fpc1020->vreg_load_set = true;
+		/* Take our own vote even if another consumer already powers it. */
+		rc = regulator_enable(fpc1020->vreg);
+		if (rc) {
+			cleanup = regulator_set_load(fpc1020->vreg, 0);
+			if (!cleanup)
+				fpc1020->vreg_load_set = false;
+			else
+				dev_err(fpc1020->dev, "load unwind failed: %d\n", cleanup);
+			return rc;
+		}
+		fpc1020->power_enabled = true;
+	} else {
+		if (fpc1020->power_enabled) {
+			rc = regulator_disable(fpc1020->vreg);
+			if (rc)
+				return rc;
+			fpc1020->power_enabled = false;
+		}
+		rc = regulator_set_load(fpc1020->vreg, 0);
+		if (rc)
+			return rc;
+		fpc1020->vreg_load_set = false;
+	}
+	return 0;
 }
 
 /*
@@ -370,9 +356,9 @@ static ssize_t request_vreg_gpio_set(struct device *dev,
 	int rc;
 	struct fpc1020_data *fpc1020 = dev_get_drvdata(dev);
 
-	if (!memcmp(buf, "enable", strlen("enable")))
+	if (sysfs_streq(buf, "enable"))
 		rc = request_vreg_gpio(fpc1020, true);
-	else if (!memcmp(buf, "disable", strlen("disable")))
+	else if (sysfs_streq(buf, "disable"))
 		rc = request_vreg_gpio(fpc1020, false);
 	else
 		return -EINVAL;
@@ -421,7 +407,7 @@ static int select_pin_ctl(struct fpc1020_data *fpc1020, const char *name)
 	for (i = 0; i < ARRAY_SIZE(pctl_names); i++) {
 		const char *n = pctl_names[i];
 
-		if (!memcmp(n, name, strlen(n))) {
+		if (sysfs_streq(name, n)) {
 			rc = pinctrl_select_state(fpc1020->fingerprint_pinctrl,
 						  fpc1020->pinctrl_state[i]);
 			if (rc)
@@ -448,7 +434,7 @@ static ssize_t pinctl_set(struct device *dev, struct device_attribute *attr,
 	int rc;
 
 	mutex_lock(&fpc1020->lock);
-	rc = select_pin_ctl(fpc1020, buf);
+	rc = fpc1020->removing ? -ENODEV : select_pin_ctl(fpc1020, buf);
 	mutex_unlock(&fpc1020->lock);
 
 	return rc ? rc : count;
@@ -476,7 +462,13 @@ static ssize_t regulator_enable_set(struct device *dev,
 		return -EINVAL;
 
 	mutex_lock(&fpc1020->lock);
-	rc = vreg_setup(fpc1020, name, enable);
+	if (fpc1020->removing)
+		rc = -ENODEV;
+	else if (strcmp(name, "vdd_ana"))
+		rc = -ENODEV;
+	else
+		rc = enable ? fpc_power_set_locked(fpc1020, true) :
+			fpc_power_off_locked(fpc1020);
 	mutex_unlock(&fpc1020->lock);
 
 	return rc ? rc : count;
@@ -491,6 +483,10 @@ static int hw_reset(struct fpc1020_data *fpc1020)
 	struct device *dev = fpc1020->dev;
 
 	dev_dbg(dev, "fpc %s --->: enter! \n", __func__);
+	if (!fpc1020->gpios_requested || !gpio_is_valid(fpc1020->irq_gpio))
+		return -ENODEV;
+	if (!fpc1020->power_enabled)
+		return -EIO;
 
 	rc = select_pin_ctl(fpc1020, "fpc1020_reset_active");
 	if (rc)
@@ -515,19 +511,21 @@ exit:
 	return rc;
 }
 
-static void power_reset(void)
+static int power_reset(struct fpc1020_data *fpc1020)
 {
-	int status = -EINVAL;
-	status = regulator_get_voltage(vreg);
-	pr_info("%s, voltage before power down is %d\n", __func__, status);
+	int rc;
 
-	/* power down */
-	status = regulator_disable(vreg);
+	if (!fpc1020->power_enabled)
+		return -EIO;
+	rc = fpc_power_set_locked(fpc1020, false);
+	if (rc)
+		return rc;
 	usleep_range(100 * 1000, 200 * 1000);
-
-	/* power up */
-	status = regulator_enable(vreg);
+	rc = fpc_power_set_locked(fpc1020, true);
+	if (rc)
+		return rc;
 	usleep_range(100 * 1000, 200 * 1000);
+	return 0;
 }
 
 static ssize_t power_ctrl_get(struct device *device,
@@ -537,9 +535,18 @@ static ssize_t power_ctrl_get(struct device *device,
 	struct fpc1020_data *fpc1020 = dev_get_drvdata(device);
 
 	mutex_lock(&fpc1020->lock);
-	enabled = regulator_is_enabled(vreg);
+	if (fpc1020->removing)
+		enabled = -ENODEV;
+	else if (fpc1020->power_cfg == FPC_POWER_REGULATOR_3V3)
+		enabled = IS_ERR_OR_NULL(fpc1020->vreg) ? -ENODEV :
+			regulator_is_enabled(fpc1020->vreg);
+	else
+		enabled = gpio_is_valid(fpc1020->vdd1v8_gpio) ?
+			gpio_get_value(fpc1020->vdd1v8_gpio) : -ENODEV;
 	mutex_unlock(&fpc1020->lock);
 
+	if (enabled < 0)
+		return enabled;
 	return scnprintf(buffer, PAGE_SIZE, "%i\n", enabled);
 }
 
@@ -548,40 +555,43 @@ static ssize_t power_ctrl_set(struct device *device,
 			      size_t count)
 {
 	int status = 0;
-	int voltage, enabled;
+	bool was_enabled;
 	struct fpc1020_data *fpc1020 = dev_get_drvdata(device);
 
 	mutex_lock(&fpc1020->lock);
 
-	if (!strncmp(buf, "enable", strlen("enable"))) {
-		enabled = regulator_is_enabled(vreg);
-		if (enabled <= 0) {
-			status = regulator_enable(vreg);
+	if (fpc1020->removing) {
+		status = -ENODEV;
+	} else if (sysfs_streq(buf, "enable")) {
+		was_enabled = fpc1020->power_enabled;
+		status = fpc_power_set_locked(fpc1020, true);
+		if (!status && !was_enabled)
 			usleep_range(100 * 1000, 200 * 1000);
+	} else if (sysfs_streq(buf, "disable") || sysfs_streq(buf, "force_disable")) {
+		/* Drop only our vote; never force another consumer's rail off. */
+		status = fpc_power_off_locked(fpc1020);
+	} else if (sysfs_streq(buf, "power_on_reset")) {
+		if (!fpc1020->gpios_requested) {
+			status = -ENODEV;
+			goto out;
 		}
-	} else if (!strncmp(buf, "disable", strlen("disable"))) {
-		enabled = regulator_is_enabled(vreg);
-		if (enabled > 0) {
-			status = regulator_disable(vreg);
-		}
-	} else if (!strncmp(buf, "force_disable", strlen("force_disable"))) {
-		status = regulator_force_disable(vreg);
-	} else if (!strncmp(buf, "power_on_reset", strlen("power_on_reset"))) {
-		enabled = regulator_is_enabled(vreg);
-		if (enabled <= 0) {
-			status = regulator_enable(vreg);
+		was_enabled = fpc1020->power_enabled;
+		status = fpc_power_set_locked(fpc1020, true);
+		if (!status && !was_enabled)
 			usleep_range(100 * 1000, 200 * 1000);
+		if (!status)
+			status = hw_reset(fpc1020);
+		if (status) {
+			int cleanup = fpc_power_off_locked(fpc1020);
+
+			if (cleanup)
+				dev_err(device, "power/reset unwind failed: %d\n", cleanup);
 		}
-		status = hw_reset(fpc1020);
 	} else {
 		status = -EINVAL;
 	}
 
-	voltage = regulator_get_voltage(vreg);
-	enabled = regulator_is_enabled(vreg);
-	pr_info("%s, get cmd:%s, status:%d, enabled:%d cur voltage:%d\n",
-		__func__, buf, status, enabled, voltage);
-
+out:
 	mutex_unlock(&fpc1020->lock);
 
 	return status ? status : count;
@@ -608,12 +618,24 @@ static ssize_t hw_reset_set(struct device *dev, struct device_attribute *attr,
 			    const char *buf, size_t count)
 {
 	int rc;
+	bool was_prepared;
 	struct fpc1020_data *fpc1020 = dev_get_drvdata(dev);
 
-	if (!strncmp(buf, "reset", strlen("reset"))) {
+	if (sysfs_streq(buf, "reset")) {
 		mutex_lock(&fpc1020->lock);
-		power_reset();
-		rc = hw_reset(fpc1020);
+		was_prepared = fpc1020->prepared;
+		if (!fpc1020->removing)
+			WRITE_ONCE(fpc1020->prepared, false);
+		rc = fpc1020->removing ? -ENODEV : power_reset(fpc1020);
+		if (!rc)
+			rc = hw_reset(fpc1020);
+		if (rc && !fpc1020->removing) {
+			int cleanup = fpc_power_off_locked(fpc1020);
+
+			if (cleanup)
+				dev_err(dev, "reset unwind failed: %d\n", cleanup);
+		} else if (!rc)
+			WRITE_ONCE(fpc1020->prepared, was_prepared);
 		mutex_unlock(&fpc1020->lock);
 	} else {
 		return -EINVAL;
@@ -623,6 +645,30 @@ static ssize_t hw_reset_set(struct device *dev, struct device_attribute *attr,
 }
 
 static DEVICE_ATTR(hw_reset, S_IWUSR, NULL, hw_reset_set);
+
+static int fpc_power_off_locked(struct fpc1020_data *fpc1020)
+{
+	int rc, first = 0;
+
+	/* Reset/masking has invalidated readiness even if a power vote remains. */
+	WRITE_ONCE(fpc1020->prepared, false);
+	if (fpc1020->irq_requested) {
+		rc = irq_setup(fpc1020, false);
+		if (rc)
+			first = rc;
+	}
+	rc = select_pin_ctl(fpc1020, "fpc1020_reset_reset");
+	if (rc) {
+		if (!first)
+			first = rc;
+	} else {
+		usleep_range(PWR_ON_SLEEP_MIN_US, PWR_ON_SLEEP_MAX_US);
+	}
+	rc = fpc_power_set_locked(fpc1020, false);
+	if (rc && !first)
+		first = rc;
+	return first;
+}
 
 /**
  * Will setup GPIOs, and regulators to correctly initialize the touch sensor to
@@ -638,125 +684,57 @@ static DEVICE_ATTR(hw_reset, S_IWUSR, NULL, hw_reset_set);
  */
 static int device_prepare(struct fpc1020_data *fpc1020, bool enable)
 {
-	int rc = 0;
-
+	int rc = 0, cleanup;
 	struct device *dev = fpc1020->dev;
 
-	if (enable) {
-		dev_info(dev, "fpc %s --->: enter, for enable power! \n",
-			 __func__);
-	} else {
-		dev_info(dev, "fpc %s --->: enter, for disable power! \n",
-			 __func__);
-	}
-
 	mutex_lock(&fpc1020->lock);
-
-	if (enable && !fpc1020->prepared) {
+	if (enable) {
+		if (fpc1020->removing) {
+			rc = -ENODEV;
+			goto out;
+		}
+		if (fpc1020->prepared)
+			goto out;
+		if (!fpc1020->gpios_requested) {
+			rc = -EINVAL;
+			goto out;
+		}
+		rc = select_pin_ctl(fpc1020, "fpc1020_reset_reset");
+		if (rc)
+			goto unwind;
+		rc = fpc_power_set_locked(fpc1020, true);
+		if (rc)
+			goto unwind;
+		usleep_range(PWR_ON_SLEEP_MIN_US, PWR_ON_SLEEP_MAX_US);
+		rc = hw_reset(fpc1020);
+		if (rc)
+			goto unwind;
 		rc = irq_setup(fpc1020, true);
-
-		if (rc) {
-			dev_dbg(dev, "fpc irq setup failed。 \n");
-		}
-
-		select_pin_ctl(fpc1020, "fpc1020_reset_reset");
-
-		if (power_cfg == 0) {
-			pr_info("Try to enable fp_vdd_vreg\n");
-			vreg = regulator_get(dev, "fp_vdd_vreg");
-
-			if (vreg == NULL) {
-				dev_err(dev,
-					"fp_vdd_vreg regulator get failed!\n");
-				goto exit;
-			}
-
-			if (regulator_is_enabled(vreg)) {
-				pr_info("fp_vdd_vreg is already enabled!\n");
-			} else {
-				rc = regulator_set_load(vreg, 100000);
-				if (rc < 0) {
-					dev_err(dev,
-						"Regulator set load failed rc = %d\n",
-						rc);
-				}
-				rc = regulator_enable(vreg);
-				if (rc) {
-					dev_err(dev,
-						"error enabling fp_vdd_vreg!\n");
-					regulator_put(vreg);
-					vreg = NULL;
-					goto exit;
-				}
-			}
-
-			pr_info("fp_vdd_vreg is enabled %d!\n",
-				regulator_get_voltage(vreg));
-		} else {
-			rc = vreg_setup(fpc1020, "vdd_ana", true);
-			if (rc) {
-				dev_dbg(dev, "fpc power on failed. \n");
-				goto exit;
-			}
-		}
-
-		usleep_range(PWR_ON_SLEEP_MIN_US, PWR_ON_SLEEP_MAX_US);
-
-		/* As we can't control chip select here the other part of the
-		 * sensor driver eg. the TEE driver needs to do a _SOFT_ reset
-		 * on the sensor after power up to be sure that the sensor is
-		 * in a good state after power up. Okeyed by ASIC. */
-
-		(void)select_pin_ctl(fpc1020, "fpc1020_reset_active");
-		hw_reset(fpc1020);
-
-		fpc1020->prepared = true;
-		dev_dbg(dev, "fpc power on success. \n");
-#ifndef FPC_DRM_INTERFACE_WA
-		if (fpc1020->screen_state_wq) {
-			queue_delayed_work(fpc1020->screen_state_wq,
-					   &fpc1020->screen_state_dw, 5 * HZ);
-			pr_info("%s:queue_delayed_work\n", __func__);
-		}
-#endif
-	} else if (!enable && fpc1020->prepared) {
-		rc = irq_setup(fpc1020, false);
-
-		if (rc) {
-			dev_dbg(dev, "fpc irq setup failed. \n");
-		}
-
-		(void)select_pin_ctl(fpc1020, "fpc1020_reset_reset");
-
-		usleep_range(PWR_ON_SLEEP_MIN_US, PWR_ON_SLEEP_MAX_US);
-
-		if (power_cfg == 0) {
-			//disable 3.3V?
-			rc = regulator_disable(vreg);
-			if (rc) {
-				dev_dbg(dev, "fpc vreg disable failed. \n");
-				goto exit;
-			}
-		} else {
-			rc = vreg_setup(fpc1020, "vdd_ana", false);
-			if (rc) {
-				dev_dbg(dev, "fpc vreg power off failed. \n");
-				goto exit;
-			}
-		}
-#ifndef FPC_DRM_INTERFACE_WA
-		if (fpc1020->screen_state_wq) {
-			cancel_delayed_work_sync(&fpc1020->screen_state_dw);
-			pr_info("%s:cancel_delayed_work_sync\n", __func__);
-		}
-#endif
-	exit:
-		fpc1020->prepared = false;
-	} else {
-		rc = 0;
+		if (rc)
+			goto unwind;
+		/* Electrical readiness only; the HAL must still handshake with TA. */
+		WRITE_ONCE(fpc1020->prepared, true);
+		dev_info(dev, "fingerprint power prepared using %s\n",
+			 fpc1020->power_cfg == FPC_POWER_REGULATOR_3V3 ? "fp_vdd_vreg" : "GPIO");
+		goto out;
 	}
+	if (fpc1020->prepared || fpc1020->power_enabled || fpc1020->vreg_load_set ||
+	    fpc1020->irq_requested) {
+		rc = fpc_power_off_locked(fpc1020);
+	}
+	goto out;
+unwind:
+	cleanup = irq_setup(fpc1020, false);
+	if (cleanup)
+		dev_err(dev, "IRQ unwind failed: %d\n", cleanup);
+	cleanup = select_pin_ctl(fpc1020, "fpc1020_reset_reset");
+	if (cleanup)
+		dev_err(dev, "reset unwind failed: %d\n", cleanup);
+	cleanup = fpc_power_set_locked(fpc1020, false);
+	if (cleanup)
+		dev_err(dev, "power unwind failed: %d\n", cleanup);
+out:
 	mutex_unlock(&fpc1020->lock);
-	dev_dbg(dev, "fpc %s <---: exit! \n", __func__);
 	return rc;
 }
 
@@ -772,9 +750,9 @@ static ssize_t device_prepare_set(struct device *dev,
 	int rc;
 	struct fpc1020_data *fpc1020 = dev_get_drvdata(dev);
 
-	if (!strncmp(buf, "enable", strlen("enable")))
+	if (sysfs_streq(buf, "enable"))
 		rc = device_prepare(fpc1020, true);
-	else if (!strncmp(buf, "disable", strlen("disable")))
+	else if (sysfs_streq(buf, "disable"))
 		rc = device_prepare(fpc1020, false);
 	else
 		return -EINVAL;
@@ -788,19 +766,32 @@ static ssize_t power_cfg_set(struct device *dev, struct device_attribute *attr,
 			     const char *buf, size_t count)
 {
 	int rc = 0;
+	enum fpc_power_config config;
 	struct fpc1020_data *fpc1020 = dev_get_drvdata(dev);
 
+	if (sysfs_streq(buf, "1V8"))
+		config = FPC_POWER_GPIO_1V8;
+	else if (sysfs_streq(buf, "3V3"))
+		config = FPC_POWER_REGULATOR_3V3;
+	else
+		return -EINVAL;
 	mutex_lock(&fpc1020->lock);
-	if (!strncmp(buf, "1V8", strlen("1V8"))) {
-		power_cfg = 0;
-	} else if (!strncmp(buf, "3V3", strlen("3V3"))) {
-		power_cfg = 1;
-	} else {
-		rc = -EINVAL;
-	}
+	if (fpc1020->removing)
+		rc = -ENODEV;
+	else if (config != fpc1020->power_cfg &&
+		 (fpc1020->prepared || fpc1020->power_enabled ||
+		  fpc1020->vreg_load_set || fpc1020->gpios_requested))
+		rc = -EBUSY;
+	else if (config == FPC_POWER_REGULATOR_3V3 && IS_ERR_OR_NULL(fpc1020->vreg))
+		rc = -ENODEV;
+	else if (config == FPC_POWER_GPIO_1V8 &&
+		 !of_property_read_bool(dev->of_node, "fpc,gpio_vdd1v8"))
+		rc = -ENODEV;
+	else
+		fpc1020->power_cfg = config;
 	mutex_unlock(&fpc1020->lock);
 
-	dev_info(dev, "fpc set power_cfg: %d, rc: %d", power_cfg, rc);
+	dev_info(dev, "fpc set power_cfg: %d, rc: %d", config, rc);
 
 	return rc ? rc : count;
 }
@@ -817,16 +808,25 @@ static ssize_t wakeup_enable_set(struct device *dev,
 {
 	struct fpc1020_data *fpc1020 = dev_get_drvdata(dev);
 	ssize_t ret = count;
+	bool enable;
+	int rc;
 
-	mutex_lock(&fpc1020->lock);
-	/*
-	if (!strncmp(buf, "enable", strlen("enable")))
-		atomic_set(&fpc1020->wakeup_enabled, 1);
-	else if (!strncmp(buf, "disable", strlen("disable")))
-		atomic_set(&fpc1020->wakeup_enabled, 0);
+	if (sysfs_streq(buf, "enable"))
+		enable = true;
+	else if (sysfs_streq(buf, "disable"))
+		enable = false;
 	else
-		ret = -EINVAL;
-*/
+		return -EINVAL;
+	mutex_lock(&fpc1020->lock);
+	if (fpc1020->removing)
+		ret = -ENODEV;
+	else {
+		rc = fpc_irq_wake_locked(fpc1020, enable && fpc1020->prepared);
+		if (rc)
+			ret = rc;
+		else
+			atomic_set(&fpc1020->wakeup_enabled, enable);
+	}
 	mutex_unlock(&fpc1020->lock);
 
 	return ret;
@@ -843,27 +843,31 @@ static ssize_t handle_wakelock_cmd(struct device *dev,
 {
 	struct fpc1020_data *fpc1020 = dev_get_drvdata(dev);
 	ssize_t ret = count;
+	int received;
 
 	mutex_lock(&fpc1020->lock);
-	if (!strncmp(buf, RELEASE_WAKELOCK_W_V,
-		     min(count, strlen(RELEASE_WAKELOCK_W_V)))) {
+	if (fpc1020->removing) {
+		ret = -ENODEV;
+		goto out;
+	}
+	received = atomic_read(&fpc1020->nbr_irqs_received);
+	if (sysfs_streq(buf, RELEASE_WAKELOCK_W_V)) {
 		if (fpc1020->nbr_irqs_received_counter_start ==
-		    fpc1020->nbr_irqs_received) {
+		    received) {
 			__pm_relax(fpc1020->ttw_wl);
 		} else {
 			dev_dbg(dev, "Ignore releasing of wakelock %d != %d",
 				fpc1020->nbr_irqs_received_counter_start,
-				fpc1020->nbr_irqs_received);
+				received);
 		}
-	} else if (!strncmp(buf, RELEASE_WAKELOCK,
-			    min(count, strlen(RELEASE_WAKELOCK)))) {
+	} else if (sysfs_streq(buf, RELEASE_WAKELOCK)) {
 		__pm_relax(fpc1020->ttw_wl);
-	} else if (!strncmp(buf, START_IRQS_RECEIVED_CNT,
-			    min(count, strlen(START_IRQS_RECEIVED_CNT)))) {
+	} else if (sysfs_streq(buf, START_IRQS_RECEIVED_CNT)) {
 		fpc1020->nbr_irqs_received_counter_start =
-			fpc1020->nbr_irqs_received;
+			received;
 	} else
 		ret = -EINVAL;
+out:
 	mutex_unlock(&fpc1020->lock);
 
 	return ret;
@@ -879,8 +883,14 @@ static ssize_t irq_get(struct device *dev, struct device_attribute *attr,
 		       char *buf)
 {
 	struct fpc1020_data *fpc1020 = dev_get_drvdata(dev);
-	int irq = gpio_get_value(fpc1020->irq_gpio);
+	int irq;
 
+	mutex_lock(&fpc1020->lock);
+	irq = fpc1020->removing || !fpc1020->gpios_requested ? -ENODEV :
+		gpio_get_value(fpc1020->irq_gpio);
+	mutex_unlock(&fpc1020->lock);
+	if (irq < 0)
+		return irq;
 	return scnprintf(buf, PAGE_SIZE, "%i\n", irq);
 }
 
@@ -907,11 +917,12 @@ static ssize_t fingerdown_wait_set(struct device *dev,
 	struct fpc1020_data *fpc1020 = dev_get_drvdata(dev);
 
 	dev_info(fpc1020->dev, "%s -> %s\n", __func__, buf);
-	if (!strncmp(buf, "enable", strlen("enable")) && fpc1020->prepared)
-		fpc1020->wait_finger_down = true;
-	else if (!strncmp(buf, "disable", strlen("disable")) &&
-		 fpc1020->prepared)
-		fpc1020->wait_finger_down = false;
+	if (READ_ONCE(fpc1020->removing))
+		return -ENODEV;
+	if (sysfs_streq(buf, "enable") && READ_ONCE(fpc1020->prepared))
+		WRITE_ONCE(fpc1020->wait_finger_down, true);
+	else if (sysfs_streq(buf, "disable") && READ_ONCE(fpc1020->prepared))
+		WRITE_ONCE(fpc1020->wait_finger_down, false);
 	else
 		return -EINVAL;
 
@@ -936,18 +947,25 @@ static ssize_t irq_enable_set(struct device *dev, struct device_attribute *attr,
 {
 	int rc = 0;
 	struct fpc1020_data *fpc1020 = dev_get_drvdata(dev);
+	bool enable;
 
-	if (!strncmp(buf, "1", strlen("1"))) {
-		mutex_lock(&fpc1020->lock);
-		enable_irq(gpio_to_irq(fpc1020->irq_gpio));
-		mutex_unlock(&fpc1020->lock);
-		pr_debug("fpc enable irq\n");
-	} else if (!strncmp(buf, "0", strlen("0"))) {
-		mutex_lock(&fpc1020->lock);
-		disable_irq(gpio_to_irq(fpc1020->irq_gpio));
-		mutex_unlock(&fpc1020->lock);
-		pr_debug("fpc disable irq\n");
+	if (sysfs_streq(buf, "1"))
+		enable = true;
+	else if (sysfs_streq(buf, "0"))
+		enable = false;
+	else
+		return -EINVAL;
+	mutex_lock(&fpc1020->lock);
+	if (fpc1020->removing || !fpc1020->irq_requested)
+		rc = -ENODEV;
+	else if (enable != fpc1020->irq_enabled) {
+		if (enable)
+			enable_irq(fpc1020->irq);
+		else
+			disable_irq_nosync(fpc1020->irq);
+		fpc1020->irq_enabled = enable;
 	}
+	mutex_unlock(&fpc1020->lock);
 
 	return rc ? rc : count;
 }
@@ -983,19 +1001,19 @@ static irqreturn_t fpc1020_irq_handler(int irq, void *handle)
 	struct fpc1020_data *fpc1020 = handle;
 
 	dev_dbg(fpc1020->dev, "%s\n", __func__);
-	/*mutex_lock(&fpc1020->lock); */
+	if (READ_ONCE(fpc1020->removing))
+		return IRQ_HANDLED;
 	if (atomic_read(&fpc1020->wakeup_enabled)) {
-		fpc1020->nbr_irqs_received++;
+		atomic_inc(&fpc1020->nbr_irqs_received);
 		__pm_wakeup_event(fpc1020->ttw_wl, FPC_TTW_HOLD_TIME);
 	}
-	/*mutex_unlock(&fpc1020->lock); */
 
 	sysfs_notify(&fpc1020->dev->kobj, NULL, dev_attr_irq.attr.name);
-	if (fpc1020->wait_finger_down && fpc1020->fb_black &&
-	    fpc1020->prepared) {
+	if (READ_ONCE(fpc1020->wait_finger_down) && READ_ONCE(fpc1020->fb_black) &&
+	    READ_ONCE(fpc1020->prepared)) {
 		pr_info("%s enter fingerdown & fb_black then schedule_work\n",
 			__func__);
-		fpc1020->wait_finger_down = false;
+		WRITE_ONCE(fpc1020->wait_finger_down, false);
 	}
 
 	return IRQ_HANDLED;
@@ -1004,25 +1022,25 @@ static irqreturn_t fpc1020_irq_handler(int irq, void *handle)
 static int fpc1020_request_named_gpio(struct fpc1020_data *fpc1020,
 				      const char *label, int *gpio)
 {
-	int rc;
+	int rc, pin;
 	struct device *dev = fpc1020->dev;
 	struct device_node *np = dev->of_node;
 
 	dev_dbg(dev, "fpc %s --->: enter!\n", __func__);
 
-	rc = of_get_named_gpio(np, label, 0);
+	*gpio = FPC_GPIO_NO_DEFAULT;
+	pin = of_get_named_gpio(np, label, 0);
 
-	if (rc < 0) {
+	if (pin < 0) {
 		dev_err(dev, "failed to get '%s'\n", label);
-		return FPC_GPIO_NO_DEFINED;
+		return pin;
 	}
-	*gpio = rc;
-
-	rc = gpio_request(*gpio, label);
-	if (rc) {
-		dev_err(dev, "failed to request gpio %d\n", *gpio);
-		return FPC_GPIO_REQUEST_FAIL;
-	}
+	if (!gpio_is_valid(pin))
+		return -EINVAL;
+	rc = gpio_request(pin, label);
+	if (rc)
+		return rc;
+	*gpio = pin;
 
 	dev_dbg(dev, "fpc %s <--- %s at %d\n", __func__, label, *gpio);
 
@@ -1030,12 +1048,13 @@ static int fpc1020_request_named_gpio(struct fpc1020_data *fpc1020,
 }
 
 #ifndef FPC_DRM_INTERFACE_WA
-static int fpc_check_panel(struct device_node *np)
+static int fpc_check_panel(struct fpc1020_data *fpc1020, struct device_node *np)
 {
 	int i;
 	int count;
 	struct device_node *node;
 	struct drm_panel *panel;
+	int error = -ENODEV;
 
 	if (!np) {
 		pr_err("device is null,failed to find active panel\n");
@@ -1047,18 +1066,22 @@ static int fpc_check_panel(struct device_node *np)
 		return -ENODEV;
 	for (i = 0; i < count; i++) {
 		node = of_parse_phandle(np, "panel", i);
+		if (!node)
+			continue;
 		panel = of_drm_find_panel(node);
 		of_node_put(node);
 		if (!IS_ERR(panel)) {
-			active_panel = panel;
+			fpc1020->active_panel = panel;
 			pr_info("%s:active_panel = panel\n", __func__);
 			return 0;
 		} else {
-			active_panel = NULL;
+			fpc1020->active_panel = NULL;
+			if (PTR_ERR(panel) == -EPROBE_DEFER || error != -EPROBE_DEFER)
+				error = PTR_ERR(panel);
 			pr_info("%s:active_panel = NULL\n", __func__);
 		}
 	}
-	return PTR_ERR(panel);
+	return error;
 }
 
 static void fpc_screen_state_for_fingerprint_callback(
@@ -1074,8 +1097,7 @@ static void fpc_screen_state_for_fingerprint_callback(
 		return;
 	}
 
-	if (notification->notif_data.early_trigger ||
-	    fpc1020->prepared == false) {
+	if (notification->notif_data.early_trigger || READ_ONCE(fpc1020->removing)) {
 		return;
 	}
 	if (notifier_tag == PANEL_EVENT_NOTIFICATION_PRIMARY) {
@@ -1083,14 +1105,15 @@ static void fpc_screen_state_for_fingerprint_callback(
 		case DRM_PANEL_EVENT_UNBLANK:
 			pr_info("%s:DRM_PANEL_EVENT_UNBLANK\n", __func__);
 			mutex_lock(&fpc1020->fb_lock);
-			fpc1020->fb_black = false;
+			WRITE_ONCE(fpc1020->fb_black, false);
 			mutex_unlock(&fpc1020->fb_lock);
 			pr_info("%s:exit\n", __func__);
 			break;
 		case DRM_PANEL_EVENT_BLANK:
+		case DRM_PANEL_EVENT_BLANK_LP:
 			pr_info("%s:DRM_PANEL_EVENT_BLANK\n", __func__);
 			mutex_lock(&fpc1020->fb_lock);
-			fpc1020->fb_black = true;
+			WRITE_ONCE(fpc1020->fb_black, true);
 			mutex_unlock(&fpc1020->fb_lock);
 			sysfs_notify(&fpc1020->dev->kobj, NULL,
 				     dev_attr_screen.attr.name);
@@ -1106,90 +1129,98 @@ static void fpc_register_panel_notifier_work(struct work_struct *work)
 {
 	struct fpc1020_data *fpc1020 =
 		container_of(work, struct fpc1020_data, screen_state_dw.work);
-	int error = 0;
-	static int retry_count = 0;
+	int error;
+	void *cookie;
 	struct device_node *node;
+
+	if (READ_ONCE(fpc1020->removing) || fpc1020->panel_cookie)
+		return;
 	node = of_find_node_by_name(NULL, "fingerprint-screen");
 	if (!node) {
 		pr_err("%s ERROR: Cannot find node with panel!", __func__);
 		return;
 	}
 
-	error = fpc_check_panel(node);
-	if (active_panel) {
-		pr_info("success to get active panel, retry times = %d",
-			retry_count);
-		if (!cookie) {
-			cookie = panel_event_notifier_register(
-				PANEL_EVENT_NOTIFICATION_PRIMARY,
-				PANEL_EVENT_NOTIFIER_CLIENT_FINGERPRINT,
-				active_panel,
-				fpc_screen_state_for_fingerprint_callback,
-				(void *)fpc1020);
-			if (IS_ERR(cookie))
-				pr_err("%s:Failed to register for active_panel events\n",
-				       __func__);
-			else
-				pr_info("%s:active_panel_event_notifier_register register succeed\n",
-					__func__);
-		}
-	} else {
-		pr_err("Failed to register panel notifier, try again\n");
-		if (retry_count++ < 5) {
+	error = fpc_check_panel(fpc1020, node);
+	of_node_put(node);
+	if (error) {
+		if (error == -EPROBE_DEFER && fpc1020->panel_retries++ < 5 &&
+		    !READ_ONCE(fpc1020->removing)) {
 			queue_delayed_work(fpc1020->screen_state_wq,
 					   &fpc1020->screen_state_dw, 5 * HZ);
-		} else {
-			pr_err("Failed to register panel notifier, not try\n");
-		}
+		} else
+			dev_err(fpc1020->dev, "panel lookup failed: %d\n", error);
 		return;
 	}
+	cookie = panel_event_notifier_register(PANEL_EVENT_NOTIFICATION_PRIMARY,
+			PANEL_EVENT_NOTIFIER_CLIENT_FINGERPRINT, fpc1020->active_panel,
+			fpc_screen_state_for_fingerprint_callback, fpc1020);
+	if (IS_ERR(cookie)) {
+		dev_err(fpc1020->dev, "panel notifier registration failed: %ld\n", PTR_ERR(cookie));
+		return;
+	}
+	if (READ_ONCE(fpc1020->removing)) {
+		panel_event_notifier_unregister_sync(cookie);
+		return;
+	}
+	fpc1020->panel_cookie = cookie;
 }
+#endif
 
-///////////////////////
-/*
-static int fpc_fb_notif_callback(struct notifier_block *nb,
-				 unsigned long val, void *data)
+static int fpc_quiesce(struct fpc1020_data *fpc1020)
 {
-	struct fpc1020_data *fpc1020 = container_of(nb, struct fpc1020_data,
-						    fb_notifier);
-	struct fb_event *evdata = data;
-	unsigned int blank;
+	int rc, first = 0;
 
-	if (!fpc1020)
-		return 0;
-
-	if (val != MI_DISP_DPMS_EVENT || fpc1020->prepared == false)
-		return 0;
-
-	pr_debug("[info] %s value = %d\n", __func__, (int)val);
-
-	if (evdata && evdata->data && val == MI_DISP_DPMS_EVENT) {
-		blank = *(int *)(evdata->data);
-		switch (blank) {
-		case MI_DISP_DPMS_POWERDOWN:
-            mutex_lock(&fpc1020->fb_lock);
-			fpc1020->fb_black = true;
-            mutex_unlock(&fpc1020->fb_lock);
-            sysfs_notify(&fpc1020->dev->kobj, NULL, dev_attr_screen.attr.name);
-			break;
-		case MI_DISP_DPMS_ON:
-            mutex_lock(&fpc1020->fb_lock);
-			fpc1020->fb_black = false;
-            mutex_unlock(&fpc1020->fb_lock);
-			break;
-		default:
-			pr_debug("%s defalut\n", __func__);
-			break;
+	mutex_lock(&fpc1020->lock);
+	WRITE_ONCE(fpc1020->removing, true);
+	mutex_unlock(&fpc1020->lock);
+	/* Drain sysfs operations before freeing any resources they can address. */
+	if (fpc1020->sysfs_ready) {
+		sysfs_remove_group(&fpc1020->dev->kobj, &attribute_group);
+		fpc1020->sysfs_ready = false;
+	}
+#ifndef FPC_DRM_INTERFACE_WA
+	if (fpc1020->screen_state_wq) {
+		cancel_delayed_work_sync(&fpc1020->screen_state_dw);
+		destroy_workqueue(fpc1020->screen_state_wq);
+		fpc1020->screen_state_wq = NULL;
+	}
+	if (fpc1020->panel_cookie) {
+		/* Do not hold power/fb locks while waiting on in-flight callbacks. */
+		panel_event_notifier_unregister_sync(fpc1020->panel_cookie);
+		fpc1020->panel_cookie = NULL;
+	}
+	fpc1020->active_panel = NULL;
+#endif
+	mutex_lock(&fpc1020->lock);
+	if (fpc1020->prepared || fpc1020->power_enabled || fpc1020->vreg_load_set) {
+		rc = fpc_power_off_locked(fpc1020);
+		if (rc) {
+			dev_err(fpc1020->dev, "fingerprint power shutdown failed: %d\n", rc);
+			first = rc;
 		}
 	}
-	return NOTIFY_OK;
+	rc = fpc_release_gpios_locked(fpc1020);
+	if (rc) {
+		if (!first)
+			first = rc;
+		/* Removal cannot fail; mask and drain the handler before devres. */
+		if (fpc1020->irq_requested) {
+			if (fpc1020->irq_enabled) {
+				disable_irq_nosync(fpc1020->irq);
+				fpc1020->irq_enabled = false;
+			}
+			synchronize_irq(fpc1020->irq);
+		}
+	}
+	mutex_unlock(&fpc1020->lock);
+	if (fpc1020->ttw_wl) {
+		wakeup_source_unregister(fpc1020->ttw_wl);
+		fpc1020->ttw_wl = NULL;
+	}
+	return first;
 }
 
-static struct notifier_block fpc_notif_block = {
-	.notifier_call = fpc_fb_notif_callback,
-};
-*/
-#endif
 static int fpc1020_probe(struct platform_device *pdev)
 {
 	struct device *dev = &pdev->dev;
@@ -1206,30 +1237,25 @@ static int fpc1020_probe(struct platform_device *pdev)
 		dev_err(dev,
 			"failed to allocate memory for struct fpc1020_data\n");
 		rc = -ENOMEM;
-		goto exit;
+		return rc;
 	}
 
 	fpc1020->dev = dev;
 	platform_set_drvdata(pdev, fpc1020);
-	//register_hw_component_info(HWMON_CONPONENT_NAME);
+	mutex_init(&fpc1020->lock);
+	mutex_init(&fpc1020->fb_lock);
+	reset_gpio_res(fpc1020);
 
 	if (!np) {
 		dev_err(dev, "no of node found\n");
 		rc = -EINVAL;
-		goto exit;
+		goto fail;
 	}
 
 	fpc1020->fingerprint_pinctrl = devm_pinctrl_get(dev);
 	if (IS_ERR(fpc1020->fingerprint_pinctrl)) {
-		if (PTR_ERR(fpc1020->fingerprint_pinctrl) == -EPROBE_DEFER) {
-			dev_info(dev, "pinctrl not ready\n");
-			rc = -EPROBE_DEFER;
-			goto exit;
-		}
-		dev_err(dev, "Target does not use pinctrl\n");
-		fpc1020->fingerprint_pinctrl = NULL;
-		rc = -EINVAL;
-		goto exit;
+		rc = PTR_ERR(fpc1020->fingerprint_pinctrl);
+		goto fail;
 	}
 
 	for (i = 0; i < ARRAY_SIZE(fpc1020->pinctrl_state); i++) {
@@ -1238,96 +1264,114 @@ static int fpc1020_probe(struct platform_device *pdev)
 			pinctrl_lookup_state(fpc1020->fingerprint_pinctrl, n);
 		if (IS_ERR(state)) {
 			dev_err(dev, "cannot find '%s'\n", n);
-			rc = -EINVAL;
-			goto exit;
+			rc = PTR_ERR(state);
+			goto fail;
 		}
 		dev_info(dev, "found pin control %s\n", n);
 		fpc1020->pinctrl_state[i] = state;
 	}
+	/* Resolve the electrical binding without turning the sensor on. */
+	if (of_property_read_bool(np, "fp_vdd_vreg-supply")) {
+		fpc1020->vreg = devm_regulator_get_optional(dev, "fp_vdd_vreg");
+		if (IS_ERR(fpc1020->vreg)) {
+			rc = PTR_ERR(fpc1020->vreg);
+			goto fail;
+		}
+		fpc1020->power_cfg = FPC_POWER_REGULATOR_3V3;
+	} else if (of_property_read_bool(np, "fpc,gpio_vdd1v8")) {
+		fpc1020->power_cfg = FPC_POWER_GPIO_1V8;
+	} else {
+		rc = -ENODEV;
+		goto fail;
+	}
 
 	atomic_set(&fpc1020->wakeup_enabled, 1);
+	atomic_set(&fpc1020->nbr_irqs_received, 0);
 
 	fpc1020->irqf = IRQF_TRIGGER_RISING | IRQF_ONESHOT;
 	fpc1020->irq_requested = false;
 	fpc1020->gpios_requested = false;
-	device_init_wakeup(dev, 1);
-	/*
-	if (of_property_read_bool(dev->of_node, "fpc,enable-wakeup")) {
-		irqf |= IRQF_NO_SUSPEND;
-		device_init_wakeup(dev, 1);
-	}
-*/
-	mutex_init(&fpc1020->lock);
-	mutex_init(&fpc1020->fb_lock);
+	rc = device_init_wakeup(dev, 1);
+	if (rc)
+		goto fail;
 
 	fpc1020->ttw_wl = wakeup_source_register(dev, "fpc_ttw_wl");
+	if (!fpc1020->ttw_wl) {
+		rc = -ENOMEM;
+		goto fail;
+	}
+#ifndef FPC_DRM_INTERFACE_WA
+	INIT_DELAYED_WORK(&fpc1020->screen_state_dw, fpc_register_panel_notifier_work);
+	fpc1020->screen_state_wq = create_singlethread_workqueue("fpc_screen_state_wq");
+	if (!fpc1020->screen_state_wq) {
+		rc = -ENOMEM;
+		goto fail;
+	}
+#endif
 
 	rc = sysfs_create_group(&dev->kobj, &attribute_group);
 	if (rc) {
 		dev_err(dev, "fpc could not create sysfs\n");
-		goto exit;
+		goto fail;
 	}
-
-	rc = reset_gpio_res(fpc1020);
-	if (rc) {
-		dev_err(dev, "fpc %s: could not initialize GPIOs No.!\n",
-			__func__);
-		goto exit;
-	}
+	fpc1020->sysfs_ready = true;
 
 	if (of_property_read_bool(dev->of_node, "fpc,enable-on-boot")) {
 		dev_info(dev, "Enabling hardware\n");
-		(void)device_prepare(fpc1020, true);
+		rc = request_vreg_gpio(fpc1020, true);
+		if (rc)
+			goto fail;
+		rc = device_prepare(fpc1020, true);
+		if (rc)
+			goto fail;
 	}
-	fpc1020->fb_black = false;
-	fpc1020->wait_finger_down = false;
-	//rc = hw_reset(fpc1020);
 
 	dev_info(dev, "%s: ok\n", __func__);
 #ifndef FPC_DRM_INTERFACE_WA
-	fpc1020->screen_state_wq =
-		create_singlethread_workqueue("screen_state_wq");
-	if (fpc1020->screen_state_wq) {
-		INIT_DELAYED_WORK(&fpc1020->screen_state_dw,
-				  fpc_register_panel_notifier_work);
-	}
+	queue_delayed_work(fpc1020->screen_state_wq, &fpc1020->screen_state_dw, 5 * HZ);
 #endif
-exit:
-	dev_info(dev, "fpc %s <---: exit! \n", __func__);
+	return 0;
+fail:
+	{
+		int cleanup = fpc_quiesce(fpc1020);
+
+		if (cleanup)
+			dev_err(dev, "probe resource unwind failed: %d\n", cleanup);
+	}
+	device_init_wakeup(dev, 0);
+	platform_set_drvdata(pdev, NULL);
+	mutex_destroy(&fpc1020->lock);
+	mutex_destroy(&fpc1020->fb_lock);
 	return rc;
 }
 
 static int fpc1020_remove(struct platform_device *pdev)
 {
 	struct fpc1020_data *fpc1020 = platform_get_drvdata(pdev);
+	int rc;
 
-#ifndef FPC_DRM_INTERFACE_WA
-	if (fpc1020->screen_state_wq) {
-		destroy_workqueue(fpc1020->screen_state_wq);
-	}
-
-	if (active_panel && !IS_ERR(cookie)) {
-		panel_event_notifier_unregister(cookie);
-		pr_info("%s:panel_event_notifier_unregister\n", __func__);
-	} else {
-		pr_err("%s:active_panel_event_notifier_unregister falt\n",
-		       __func__);
-	}
-#endif
-	sysfs_remove_group(&pdev->dev.kobj, &attribute_group);
+	if (!fpc1020)
+		return 0;
+	rc = fpc_quiesce(fpc1020);
+	device_init_wakeup(&pdev->dev, 0);
+	platform_set_drvdata(pdev, NULL);
 	mutex_destroy(&fpc1020->lock);
 	mutex_destroy(&fpc1020->fb_lock);
-	wakeup_source_unregister(fpc1020->ttw_wl);
-	(void)vreg_setup(fpc1020, "vdd_ana", false);
-	(void)reset_gpio_res(fpc1020);
-	//unregister_hw_component_info(HWMON_CONPONENT_NAME);
-	/*
-	   (void)vreg_setup(fpc1020, "vdd_io", false);
-	   (void)vreg_setup(fpc1020, "vcc_spi", false);
-	 */
 	dev_info(&pdev->dev, "%s\n", __func__);
 
-	return 0;
+	return rc;
+}
+
+static void fpc1020_shutdown(struct platform_device *pdev)
+{
+	struct fpc1020_data *fpc1020 = platform_get_drvdata(pdev);
+
+	if (fpc1020) {
+		int rc = fpc_quiesce(fpc1020);
+
+		if (rc)
+			dev_err(&pdev->dev, "shutdown resource cleanup failed: %d\n", rc);
+	}
 }
 
 static const struct of_device_id fpc1020_of_match[] = {
@@ -1346,6 +1390,7 @@ static struct platform_driver fpc1020_driver = {
 		   },
 	.probe = fpc1020_probe,
 	.remove = fpc1020_remove,
+	.shutdown = fpc1020_shutdown,
 };
 
 static int __init fpc1020_init(void)

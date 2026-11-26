@@ -1,0 +1,147 @@
+# Patch guide — Xiaomi Pad 6 Pro 6.6 port
+
+This is a map of the non-upstream changes on `liuqin-6.6`.  It is grouped by
+subsystem; the companion modules tree is noted where the change lives there.
+
+## 1. Platform, boot and display
+
+**Purpose:** boot a 6.6 GKI kernel on the SM8475 “cape” platform and keep the
+stock panel/display userspace working.
+
+**How:**
+- `arch/arm64/boot/dts/vendor/qcom/` adds/fixes cape/liuqin nodes, reserved
+  memory, regulator/clock/interconnect providers, the `xiaomi-touch` node and
+  the panel handoff.
+- `init/liuqin_fbtext.c` and the simplefb/simpledrm changes keep the
+  bootloader framebuffer alive until `msm_drm` takes over; the panel is not
+  reset by the kernel.
+- `drivers/gpu/drm/tiny/simpledrm.c`, `drm_format_helper.c` and the KGSL
+  changes adapt 6.6 DRM/GPU APIs while keeping the Adreno blob interface.
+- `drivers/soc/qcom/` ports `llcc`, `rpmh`, `smem`, `mdt_loader`,
+  `qcom_q6v5`, `qcom_aoss`, `cmd-db`, `smp2p`, `glink` and friends to 6.6.
+- `drivers/clk/qcom`, `drivers/interconnect/qcom`, `drivers/pinctrl`,
+  `drivers/regulator`, `drivers/spmi` add the missing 6.6 providers and the
+  cape-specific IDs.
+- `msm_drm`/`dsi`/`dp` live in the modules tree; they were retargeted to the
+  6.6 component/DRM APIs and the stock panel timing.
+
+## 2. Storage, crypto and QSEECom
+
+**Purpose:** bring up UFS, inline encryption (ICE), fscrypt and the QSEECom
+keymaster path on 6.6.
+
+**How:**
+- `drivers/ufs/` ports the Qualcomm UFS host, crypto and clock-scaling code.
+  The UFS DME max-frequency workaround now tolerates an unknown maximum
+  (850 MHz on liuqin) instead of failing every devfreq update.
+- `drivers/soc/qcom/ice.c` ports the ICE/HWKM driver; `ufshcd-crypto-qti.c`
+  maps the block-layer keys to ICE slots and preserves the per-slot clear
+  semantics.
+- `drivers/misc/qseecom/` provides the 6.6 QSEECom character device and the
+  ioctl compatibility layer used by the stock `qseecomd`/keymaster HAL.
+- `drivers/char/adsprpc*` and `include/linux/fastrpc.h` provide the fastrpc
+  compat layer for the stock DSP services.
+- `block2mtd`/`mtdoops` are only used for optional pstore-to-flash; pstore
+  also works through the platform ramoops node.
+
+## 3. Touch and stylus
+
+**Purpose:** make the Novatek NT36532 panel, finger touch and the Xiaomi
+active pen work with the stock MIUI touch HAL.
+
+**How:**
+- `drivers/input/touchscreen/nt36532/` is the 6.6 port of the 5.10 vendor
+  driver: SPI transport, firmware download, ReK/reset state machine, report
+  parsing, pen reports, suspend/resume and the power-supply/charger
+  notification (`0x53`/`0x51`).
+- `drivers/input/touchscreen/xiaomi/xiaomi_touch.c` keeps the modern seven-mode
+  UAPI for the oneshot sensors and adds the **vendor 12-byte legacy ABI**
+  `{touch_id, mode, value}` used by `vendor.xiaomi.hw.touchfeature@1.0`.
+- The vendor modedata bridge dispatches `set_mode_value`/`get_mode_value` to
+  the touch driver.  `nt36532` handles the MIUI `20036` stylus-posture mode and
+  the legacy `20` pen connect/disconnect nibble values.
+- `pen_connect_strategy` is exported as a read-only sysfs attribute on
+  `/sys/class/touch/touch_dev`, with a `SOURCE=sysfs` uevent, so the MIUI
+  pencil service can see the kernel’s pen state.
+- Pen reports carry `ABS_X/Y`, pressure, tilt and distance; the side button is
+  handled by the BLE HID device (do not report `BTN_STYLUS` from the NVT path,
+  or it will double-trigger).
+
+## 4. Camera
+
+**Purpose:** keep the stock camera HAL/Blob working on 6.6.
+
+**How:** the `camera-kernel` module tree is ported to the 6.6
+`cam_sync`/`cam_req_mgr`/CAM-IOMMU APIs; sensor I2C command parsing uses
+bounded flexible-array access, CSIPHY/IFE bring-up uses the real DT clocks and
+regulators, and the ICP/HFI path uses the stock firmware names.  The
+`cam_icp` HFI frequency notification is now tolerant of being called before
+the HFI interface exists.  Unsupported V4L2 controls are returned as normal
+`-EINVAL` instead of error-level log spam.
+
+## 5. Video, IOMMU and VB2
+
+**Purpose:** hardware video decode/encode with the stock media HAL.
+
+**How:** the `video-driver` tree is ported to 6.6: HFI queue sizing, IRIS2
+power/reset and UC error handling, VB2 `dmabuf` ownership (the kernel keeps a
+reference until the buffer is really done), secure/non-secure CBs and the
+`qcom_iommu_util` 6.6 API.  The `msm_vidc` control queries no longer treat an
+unsupported optional control as a fatal error.
+
+## 6. EVA/CVP and Synx
+
+**Purpose:** provide `/dev/cvp` for the camera EVA node and the fence ABI the
+stock `libeva.so` expects.
+
+**How:**
+- `eva-kernel` is the 6.6 port of the CVP driver: probe order (CBs, buses,
+  memory, IRQ), HFI firmware download, DSP queue, memory objects with
+  `iosys_map`/`dma_buf` ownership, and clean error unwinding.
+- The two `cvp_bus_*` DT children get standard `interconnects` properties
+  (the legacy master/slave IDs remain for compatibility); the provider
+  phandles are resolved with `of_icc_get()` because 6.6 no longer exports
+  `icc_get`.
+- `synx-kernel` is a fresh Synx v1 port (`/dev/synx_device`, the 2256-byte
+  argument and 32 fence groups used by `libeva.so`), with the export key
+  initialised and the import key checked.  `qcom_ipc_lite` is its IPC
+  transport.
+
+## 7. Audio and Bluetooth
+
+**Purpose:** keep the stock audio/BT userspace working.
+
+**How:** the `audio-kernel` codecs and machine driver are ported to 6.6
+(`wcd938x`, `wcd937x`, `cs35l41/43`, `lpass-cdc`, `aw882xx`, `wsa883x`).
+`wcd_irq` now respects the IRQ core’s disabled state instead of calling
+`enable_irq()` on an IRQ that `request_threaded_irq()` already enabled.
+`btfm_slim`/`btpower` are adjusted for the 6.6 Bluetooth/Slimbus APIs.
+
+## 8. Build, DT and handoff tooling
+
+- `build-liuqin.sh`: config fragments → Image, in-tree modules, DTBs and
+  `dtbo.img`.
+- `build-vendor.sh`: builds the vendor modules and stages them into the
+  vendor_boot ramdisk; `pack-liuqin.sh` rebuilds `boot.img`/`vendor_boot.img`
+  from the stock images.
+- `tools/liuqin/`: libfdt-based DT edits (`add_simplefb.py`,
+  `add_camera_gpio_binding.py`, `add_eva_interconnects.py`), boot-image
+  unpack/repack, module-handoff manifest and boot-chain audit helpers.
+- `tools/liuqin/module_handoff/`: the first-stage module handoff and
+  `liuqin_ramdisk_preserve.ko` manifest, which keeps the stock module ABI.
+
+## 9. Boot-log / production hardening
+
+The full boot audit is in `dist/boot-log-audit-20261126-01/BOOT-LOG-AUDIT.md`.
+The production defaults are:
+
+- no `console=ttyMSM0`, no `console=tty0`, `quiet loglevel=3`;
+- SELinux **enforcing** (permissive is an explicit debug switch);
+- `liuqin_probe_trace` compiled out (the 410-line boot trace is gone);
+- the touch proc entry is created/removed only when it exists;
+- UFS, audio IRQ, camera HFI, video control, EVA queue and display RSC
+  warnings are fixed at their source rather than hidden by log levels.
+
+Remaining hardware/DT items (PMIC 1-05 SPMI timeout, `spmi-temp-alarm`,
+AOSS QMP mailbox, DP aux, DSI `devm_clk_put` error path, SELinux vendor
+policy) are listed in the audit with their evidence.

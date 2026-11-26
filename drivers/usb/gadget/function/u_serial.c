@@ -80,7 +80,9 @@
  */
 #define QUEUE_SIZE		16
 #define WRITE_BUF_SIZE		8192		/* TX only */
-#define GS_CONSOLE_BUF_SIZE	8192
+#ifdef CONFIG_U_SERIAL_CONSOLE
+#define GS_CONSOLE_BUF_SIZE	CONFIG_U_SERIAL_CONSOLE_BUF_SIZE
+#endif
 
 /* Prevents race conditions while accessing gser->ioport */
 static DEFINE_SPINLOCK(serial_port_lock);

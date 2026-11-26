@@ -30,6 +30,7 @@
 #include <linux/slab.h>
 
 #include "base.h"
+#include "liuqin_probe_target.h"
 #include "power/power.h"
 
 /*
@@ -605,6 +606,7 @@ static int really_probe(struct device *dev, struct device_driver *drv)
 	bool test_remove = IS_ENABLED(CONFIG_DEBUG_TEST_DRIVER_REMOVE) &&
 			   !drv->suppress_bind_attrs;
 	int ret, link_ret;
+	bool trace = liuqin_probe_boot_target(dev);
 
 	if (defer_all_probes) {
 		/*
@@ -632,17 +634,29 @@ re_probe:
 	device_set_driver(dev, drv);
 
 	/* If using pinctrl, bind pins now before probing */
+	if (trace)
+		liuqin_probe_enter(dev, "bind-pinctrl");
 	ret = pinctrl_bind_pins(dev);
+	if (trace)
+		liuqin_probe_return(dev, "bind-pinctrl", ret);
 	if (ret)
 		goto pinctrl_bind_failed;
 
 	if (dev->bus->dma_configure) {
+		if (trace)
+			liuqin_probe_enter(dev, "bind-dma");
 		ret = dev->bus->dma_configure(dev);
+		if (trace)
+			liuqin_probe_return(dev, "bind-dma", ret);
 		if (ret)
 			goto pinctrl_bind_failed;
 	}
 
+	if (trace)
+		liuqin_probe_enter(dev, "bind-sysfs");
 	ret = driver_sysfs_add(dev);
+	if (trace)
+		liuqin_probe_return(dev, "bind-sysfs", ret);
 	if (ret) {
 		pr_err("%s: driver_sysfs_add(%s) failed\n",
 		       __func__, dev_name(dev));
@@ -650,12 +664,20 @@ re_probe:
 	}
 
 	if (dev->pm_domain && dev->pm_domain->activate) {
+		if (trace)
+			liuqin_probe_enter(dev, "bind-power-domain");
 		ret = dev->pm_domain->activate(dev);
+		if (trace)
+			liuqin_probe_return(dev, "bind-power-domain", ret);
 		if (ret)
 			goto probe_failed;
 	}
 
+	if (trace)
+		liuqin_probe_enter(dev, "bind-driver-probe");
 	ret = call_driver_probe(dev, drv);
+	if (trace)
+		liuqin_probe_return(dev, "bind-driver-probe", ret);
 	if (ret) {
 		/*
 		 * If fw_devlink_best_effort is active (denoted by -EAGAIN), the

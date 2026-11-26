@@ -132,8 +132,12 @@ config SND_SOC_QDSP6
 	select SND_SOC_QDSP6_ASM
 	select SND_SOC_QDSP6_ASM_DAI
 	select SND_SOC_TOPOLOGY
-	select SND_SOC_QDSP6_APM
-	select SND_SOC_QDSP6_PRM
+	# LIUQIN: the vendor audio stack (gpr_dlkm/spf_core/audio_pkt) already
+	# implements GPR/APM and exports its own gpr_send_pkt ABI.  Building the
+	# in-tree APM/PRM here duplicates those exported symbols and makes one of
+	# the two modules refuse to load, so keep only the AFE/ASM/ADM DAIs.
+	# select SND_SOC_QDSP6_APM
+	# select SND_SOC_QDSP6_PRM
 	help
 	 To add support for MSM QDSP6 Soc Audio.
 	 This will enable sound soc platform specific

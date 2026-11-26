@@ -3392,6 +3392,7 @@ static int i3c_geni_rsrcs_clk_init(struct geni_i3c_dev *gi3c)
 {
 	int ret;
 	struct device *dev = gi3c->se.dev;
+	struct device *clock_dev = gi3c->wrapper_dev;
 
 	gi3c->se.clk = devm_clk_get(gi3c->se.dev, "se-clk");
 	if (IS_ERR(gi3c->se.clk)) {
@@ -3401,7 +3402,9 @@ static int i3c_geni_rsrcs_clk_init(struct geni_i3c_dev *gi3c)
 		return ret;
 	}
 
-	gi3c->i3c_rsc.m_ahb_clk = devm_clk_get(dev->parent, "m-ahb");
+	if (of_property_match_string(dev->of_node, "clock-names", "m-ahb") >= 0)
+		clock_dev = dev;
+	gi3c->i3c_rsc.m_ahb_clk = devm_clk_get(clock_dev, "m-ahb");
 	if (IS_ERR(gi3c->i3c_rsc.m_ahb_clk)) {
 		ret = PTR_ERR(gi3c->i3c_rsc.m_ahb_clk);
 		I3C_LOG_ERR(gi3c->ipcl, true, gi3c->se.dev,
@@ -3409,7 +3412,7 @@ static int i3c_geni_rsrcs_clk_init(struct geni_i3c_dev *gi3c)
 		return ret;
 	}
 
-	gi3c->i3c_rsc.s_ahb_clk = devm_clk_get(dev->parent, "s-ahb");
+	gi3c->i3c_rsc.s_ahb_clk = devm_clk_get(clock_dev, "s-ahb");
 	if (IS_ERR(gi3c->i3c_rsc.s_ahb_clk)) {
 		ret = PTR_ERR(gi3c->i3c_rsc.s_ahb_clk);
 		I3C_LOG_ERR(gi3c->ipcl, true, gi3c->se.dev,
@@ -3440,8 +3443,10 @@ static int i3c_geni_rsrcs_init(struct geni_i3c_dev *gi3c,
 		return PTR_ERR(gi3c->se.base);
 
 	gi3c->se.dev = dev;
-	gi3c->se.wrapper = dev_get_drvdata(dev->parent);
-	gi3c->wrapper_dev = dev->parent;
+	gi3c->wrapper_dev = geni_se_get_wrapper_dev(dev);
+	if (IS_ERR(gi3c->wrapper_dev))
+		return PTR_ERR(gi3c->wrapper_dev);
+	gi3c->se.wrapper = dev_get_drvdata(gi3c->wrapper_dev);
 	if (!gi3c->se.wrapper) {
 		I3C_LOG_ERR(gi3c->ipcl, false, gi3c->se.dev,
 			"SE Wrapper is NULL, deferring probe\n");

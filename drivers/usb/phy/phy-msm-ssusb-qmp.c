@@ -113,11 +113,13 @@ enum qmp_phy_type {
 struct qmp_reg_val {
 	u32 offset;
 	u32 val;
+	u32 delay;
 };
 
 struct msm_ssphy_qmp {
 	struct usb_phy		phy;
 	void __iomem		*base;
+	resource_size_t		base_size;
 	void __iomem		*vls_clamp_reg;
 	void __iomem		*pcs_clamp_enable_reg;
 	void __iomem		*tcsr_usb3_dp_phymode;
@@ -408,18 +410,107 @@ put_gdsc:
 	return rc < 0 ? rc : 0;
 }
 
+static bool qmp_reg_offset_valid(u32 offset, resource_size_t size)
+{
+	return IS_ALIGNED(offset, sizeof(u32)) && size >= sizeof(u32) &&
+		offset <= size - sizeof(u32);
+}
+
+static bool qmp_init_seq_valid(const u32 *raw, unsigned int cells,
+			       unsigned int stride, resource_size_t size)
+{
+	unsigned int i;
+
+	if ((stride != 2 && stride != 3) || !cells || cells % stride)
+		return false;
+	/* The 5.10 triple reader runs until its mandatory offset terminator. */
+	if (stride == 3 && raw[cells - stride] != U32_MAX)
+		return false;
+	for (i = 0; i < cells; i += stride) {
+		if (raw[i] == U32_MAX)
+			return i + stride == cells;
+		if (!qmp_reg_offset_valid(raw[i], size))
+			return false;
+	}
+	return true;
+}
+
+/* Validate both encodings before touching hardware; ambiguous tables fail. */
+static int qmp_decode_init_seq(const u32 *raw, unsigned int cells,
+			       resource_size_t size, struct qmp_reg_val *out,
+			       unsigned int *count)
+{
+	bool pairs = qmp_init_seq_valid(raw, cells, 2, size);
+	bool triples = qmp_init_seq_valid(raw, cells, 3, size);
+	unsigned int stride, i, n = 0;
+
+	if (pairs == triples)
+		return -EINVAL;
+	stride = pairs ? 2 : 3;
+	for (i = 0; i < cells && raw[i] != U32_MAX; i += stride) {
+		out[n].offset = raw[i];
+		out[n].val = raw[i + 1];
+		out[n].delay = triples ? raw[i + 2] : 0;
+		n++;
+	}
+	*count = n;
+	return 0;
+}
+
+static int qmp_read_init_seq(struct msm_ssphy_qmp *phy, const char *property,
+			     bool optional, struct qmp_reg_val **seq,
+			     unsigned int *count)
+{
+	struct device *dev = phy->phy.dev;
+	u32 *raw;
+	int bytes = 0, ret;
+	unsigned int cells;
+
+	*seq = NULL;
+	*count = 0;
+	if (!of_get_property(dev->of_node, property, &bytes))
+		return optional ? 0 : -EINVAL;
+	if (bytes <= 0 || bytes % sizeof(u32))
+		return -EINVAL;
+	cells = bytes / sizeof(u32);
+	if (cells < 2)
+		return -EINVAL;
+	raw = devm_kmalloc_array(dev, cells, sizeof(*raw), GFP_KERNEL);
+	*seq = devm_kcalloc(dev, cells / 2, sizeof(**seq), GFP_KERNEL);
+	if (!raw || !*seq)
+		return -ENOMEM;
+	ret = of_property_read_u32_array(dev->of_node, property, raw, cells);
+	if (ret)
+		return ret;
+	ret = qmp_decode_init_seq(raw, cells, phy->base_size, *seq, count);
+	if (ret)
+		dev_err(dev, "liuqin: qmp seq invalid/ambiguous %s (%u cells)\n",
+			property, cells);
+	return ret;
+}
+
 static int configure_phy_regs(struct msm_ssphy_qmp *phy)
 {
 	struct qmp_reg_val *reg = phy->qmp_phy_init_seq;
 	int i;
 
-	if (!reg) {
+	if (!reg || !phy->base || phy->init_seq_len <= 0) {
 		dev_err(phy->phy.dev, "NULL PHY configuration\n");
 		return -EINVAL;
 	}
 
+	/* Reject all bad offsets first: even the first valid write must wait. */
+	for (i = 0; i < phy->init_seq_len; i++) {
+		if (!qmp_reg_offset_valid(reg[i].offset, phy->base_size)) {
+			dev_err(phy->phy.dev, "liuqin: qmp seq invalid offset %#x\n",
+				reg[i].offset);
+			return -EINVAL;
+		}
+	}
 	for (i = 0; i < phy->init_seq_len; i++) {
 		writel_relaxed(reg->val, phy->base + reg->offset);
+		if (reg->delay)
+			usleep_range(reg->delay, (unsigned long)reg->delay + 10);
 		reg++;
 	}
 	return 0;
@@ -1020,11 +1111,14 @@ static int msm_ssphy_qmp_probe(struct platform_device *pdev)
 	struct msm_ssphy_qmp *phy;
 	struct device *dev = &pdev->dev;
 	struct resource *res;
-	int ret = 0, size = 0, size1 = 0, len;
+	int ret = 0, size = 0, len;
+	struct qmp_reg_val *init_seq, *override_seq;
+	unsigned int init_count, override_count;
 
 	phy = devm_kzalloc(dev, sizeof(*phy), GFP_KERNEL);
 	if (!phy)
 		return -ENOMEM;
+	phy->phy.dev = dev;
 
 	dev_err(dev, "liuqin: qmp ssphy probe\n");
 
@@ -1100,8 +1194,9 @@ static int msm_ssphy_qmp_probe(struct platform_device *pdev)
 	 * by DP driver as well.
 	 */
 	phy->base = devm_ioremap(dev, res->start, resource_size(res));
+	phy->base_size = resource_size(res);
 	if (IS_ERR_OR_NULL(phy->base)) {
-		ret = PTR_ERR(phy->base);
+		ret = phy->base ? PTR_ERR(phy->base) : -ENOMEM;
 		goto err;
 	}
 
@@ -1135,38 +1230,30 @@ static int msm_ssphy_qmp_probe(struct platform_device *pdev)
 		}
 	}
 
-	of_get_property(dev->of_node, "qcom,qmp-phy-init-seq", &size);
-	if (size) {
-		if (size % sizeof(*phy->qmp_phy_init_seq)) {
-			dev_err(dev, "invalid init_seq_len\n");
-			return -EINVAL;
-		}
-
-		of_get_property(dev->of_node, "qcom,qmp-phy-override-seq", &size1);
-		if (size1 % sizeof(*phy->qmp_phy_init_seq)) {
-			dev_err(dev, "invalid override seq len\n");
-			return -EINVAL;
-		}
-
-		len = size + size1;
-		phy->qmp_phy_init_seq = devm_kzalloc(dev, len, GFP_KERNEL);
+	ret = qmp_read_init_seq(phy, "qcom,qmp-phy-init-seq", false,
+				&init_seq, &init_count);
+	if (ret)
+		return ret;
+	if (!init_count)
+		return -EINVAL;
+	ret = qmp_read_init_seq(phy, "qcom,qmp-phy-override-seq", true,
+				&override_seq, &override_count);
+	if (ret)
+		return ret;
+	phy->init_seq_len = init_count + override_count;
+	if (!override_count) {
+		phy->qmp_phy_init_seq = init_seq;
+	} else {
+		phy->qmp_phy_init_seq = devm_kcalloc(dev, phy->init_seq_len,
+						   sizeof(*phy->qmp_phy_init_seq), GFP_KERNEL);
 		if (!phy->qmp_phy_init_seq)
 			return -ENOMEM;
-
-		phy->init_seq_len = (len / sizeof(*phy->qmp_phy_init_seq));
-		of_property_read_u32_array(dev->of_node,
-				"qcom,qmp-phy-init-seq",
-				(u32 *)phy->qmp_phy_init_seq,
-				size / sizeof(u32));
-
-		of_property_read_u32_array(dev->of_node,
-				"qcom,qmp-phy-override-seq",
-				(u32 *)((char *)phy->qmp_phy_init_seq + size),
-				size1 / sizeof(u32));
-	} else {
-		dev_err(dev, "error need qmp-phy-init-seq\n");
-		return -EINVAL;
+		memcpy(phy->qmp_phy_init_seq, init_seq, init_count * sizeof(*init_seq));
+		memcpy(phy->qmp_phy_init_seq + init_count, override_seq,
+			 override_count * sizeof(*override_seq));
 	}
+	dev_info(dev, "liuqin: qmp seq normalized %u+%u writes\n",
+		 init_count, override_count);
 
 	/* Set default core voltage values */
 	phy->core_voltage_levels[CORE_LEVEL_NONE] = 0;

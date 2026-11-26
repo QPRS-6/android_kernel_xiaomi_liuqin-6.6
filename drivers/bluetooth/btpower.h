@@ -11,6 +11,9 @@
 #include <linux/types.h>
 #include <linux/mailbox_client.h>
 #include <linux/mailbox/qmp.h>
+#ifdef CONFIG_MSM_BT_OOBS
+#include <linux/spinlock.h>
+#endif
 /*
  * voltage regulator information required for configuring the
  * bluetooth chipset
@@ -31,10 +34,15 @@ struct bt_power_vreg_data {
 	const char *name;       /* regulator name */
 	u32 min_vol;            /* min voltage level */
 	u32 max_vol;            /* max voltage level */
-	u32 load_curr;          /* current */
+	s32 load_curr;          /* current; negative means no load vote */
 	bool is_enabled;        /* is this regulator enabled? */
 	bool is_retention_supp; /* does this regulator support retention mode */
 	struct log_index indx;  /* Index for reg. w.r.t init & crash */
+	bool is_retention;      /* enable reference held, active votes released */
+	bool voltage_voted;
+	bool load_voted;
+	bool disable_uncertain; /* a failed disable can already have consumed the ref */
+	int disable_error;
 };
 
 struct bt_power {
@@ -78,13 +86,29 @@ struct btpower_platform_data {
 	int pdc_init_table_len;
 	const char **pdc_init_table;
 	int bt_device_type;
+	bool reset_gpio_requested;
+	bool gpios_enabled;
+	bool debug_gpio_requested;
+	bool xo_gpio_asserted;
+	bool xo_gpio_requested;
+	bool power_state_dirty; /* failed transition must not be cached as success */
+	bool power_owner_pinned;
+	bool device_ref_held;
+	bool teardown_pending;
+	bool teardown_detached;
+	int teardown_error;
+	bool ipa_config_done;
+	void *original_platform_data;
 #ifdef CONFIG_MSM_BT_OOBS
+	bool host_wake_irq_requested;
+	spinlock_t obs_lock; /* serializes notification with replacement/release */
 	struct file *reffilp_obs;
 	struct task_struct *reftask_obs;
 #endif
 };
 
 int btpower_register_slimdev(struct device *dev);
+int btpower_unregister_slimdev(struct device *dev);
 int btpower_get_chipset_version(void);
 int btpower_aop_mbox_init(struct btpower_platform_data *pdata);
 int bt_aop_pdc_reconfig(struct btpower_platform_data *pdata);

@@ -11,6 +11,7 @@
 #include <linux/io.h>
 #include <linux/module.h>
 #include <linux/of.h>
+#include <linux/of_clk.h>
 #include <linux/of_platform.h>
 #include <linux/pinctrl/consumer.h>
 #include <linux/platform_device.h>
@@ -102,11 +103,111 @@ struct geni_wrapper {
  * struct geni_se_desc - Data structure to represent the QUP Wrapper resources
  * @clks:		Name of the primary & optional secondary AHB clocks
  * @num_clks:		Count of clock names
+ * @legacy_binding:	Clocks are described by flat sibling serial engines
  */
 struct geni_se_desc {
 	unsigned int num_clks;
 	const char * const *clks;
+	bool legacy_binding;
 };
+
+static void geni_se_put_wrapper_dev(void *data)
+{
+	put_device(data);
+}
+
+/**
+ * geni_se_get_wrapper_dev() - Resolve nested or legacy flat QUP ownership
+ * @dev: serial engine device
+ *
+ * Return: consumer-managed wrapper device reference, or an error pointer.
+ */
+struct device *geni_se_get_wrapper_dev(struct device *dev)
+{
+	struct platform_device *pdev;
+	struct device_node *np;
+	struct device *wrapper_dev;
+	int ret;
+
+	if (of_property_read_bool(dev->of_node, "qcom,wrapper-core")) {
+		np = of_parse_phandle(dev->of_node, "qcom,wrapper-core", 0);
+		if (!np)
+			return ERR_PTR(-EINVAL);
+		pdev = of_find_device_by_node(np);
+		of_node_put(np);
+		if (!pdev)
+			return ERR_PTR(-EPROBE_DEFER);
+		wrapper_dev = &pdev->dev;
+		if (!of_device_is_compatible(wrapper_dev->of_node, "qcom,qupv3-geni-se") &&
+		    !of_device_is_compatible(wrapper_dev->of_node, "qcom,geni-se-qup") &&
+		    !of_device_is_compatible(wrapper_dev->of_node, "qcom,geni-se-i2c-master-hub")) {
+			put_device(wrapper_dev);
+			return ERR_PTR(-EINVAL);
+		}
+	} else {
+		wrapper_dev = get_device(dev->parent);
+		if (!wrapper_dev)
+			return ERR_PTR(-EPROBE_DEFER);
+	}
+
+	if (!dev_get_drvdata(wrapper_dev)) {
+		put_device(wrapper_dev);
+		return ERR_PTR(-EPROBE_DEFER);
+	}
+	if (wrapper_dev != dev->parent &&
+	    !device_link_add(dev, wrapper_dev, DL_FLAG_AUTOREMOVE_CONSUMER)) {
+		put_device(wrapper_dev);
+		return ERR_PTR(-ENOMEM);
+	}
+	ret = devm_add_action_or_reset(dev, geni_se_put_wrapper_dev, wrapper_dev);
+	if (ret)
+		return ERR_PTR(ret);
+	return wrapper_dev;
+}
+EXPORT_SYMBOL(geni_se_get_wrapper_dev);
+
+static void geni_se_put_legacy_clk(void *data)
+{
+	clk_put(data);
+}
+
+/* Legacy DT repeats the shared m/s-ahb clocks on each flat serial engine. */
+static int geni_se_get_legacy_clks(struct device *dev, struct geni_wrapper *wrapper)
+{
+	struct device_node *np, *owner;
+	unsigned int i;
+	bool match;
+	int ret;
+
+	for_each_node_with_property(np, "qcom,wrapper-core") {
+		owner = of_parse_phandle(np, "qcom,wrapper-core", 0);
+		match = owner == dev->of_node;
+		of_node_put(owner);
+		if (!match || of_property_match_string(np, "clock-names", "m-ahb") < 0 ||
+		    of_property_match_string(np, "clock-names", "s-ahb") < 0)
+			continue;
+		for (i = 0; i < wrapper->num_clks; i++) {
+			wrapper->clks[i].clk = of_clk_get_by_name(np, wrapper->clks[i].id);
+			if (IS_ERR(wrapper->clks[i].clk)) {
+				ret = PTR_ERR(wrapper->clks[i].clk);
+				dev_err(dev, "liuqin: geni wrapper clock %s err %d\n",
+					wrapper->clks[i].id, ret);
+				of_node_put(np);
+				return ret;
+			}
+			ret = devm_add_action_or_reset(dev, geni_se_put_legacy_clk,
+						      wrapper->clks[i].clk);
+			if (ret) {
+				of_node_put(np);
+				return ret;
+			}
+		}
+		of_node_put(np);
+		return 0;
+	}
+	dev_err(dev, "liuqin: geni wrapper missing legacy AHB clock source\n");
+	return -EINVAL;
+}
 
 static const char * const icc_path_names[] = {"qup-core", "qup-config",
 						"qup-memory"};
@@ -801,19 +902,47 @@ void geni_se_rx_dma_unprep(struct geni_se *se, dma_addr_t iova, size_t len)
 }
 EXPORT_SYMBOL(geni_se_rx_dma_unprep);
 
+static void geni_se_put_legacy_icc(void *data)
+{
+	icc_put(data);
+}
+
 int geni_icc_get(struct geni_se *se, const char *icc_ddr)
 {
 	int i, err;
 	const char *icc_names[] = {"qup-core", "qup-config", icc_ddr};
+	struct device *icc_dev = se->dev;
+	bool legacy = false;
 
 	if (has_acpi_companion(se->dev))
 		return 0;
+	if (se->wrapper &&
+	    of_device_is_compatible(se->wrapper->dev->of_node, "qcom,qupv3-geni-se") &&
+	    !of_property_read_bool(se->dev->of_node, "interconnects")) {
+		icc_dev = se->wrapper->dev;
+		icc_names[CPU_TO_GENI] = "snoc-llcc";
+		if (icc_ddr)
+			icc_names[GENI_TO_DDR] = "qup-ddr";
+		legacy = true;
+	}
 
 	for (i = 0; i < ARRAY_SIZE(se->icc_paths); i++) {
 		if (!icc_names[i])
 			continue;
 
-		se->icc_paths[i].path = devm_of_icc_get(se->dev, icc_names[i]);
+		if (legacy) {
+			se->icc_paths[i].path = of_icc_get(icc_dev, icc_names[i]);
+			if (!IS_ERR_OR_NULL(se->icc_paths[i].path)) {
+				err = devm_add_action_or_reset(se->dev, geni_se_put_legacy_icc,
+							   se->icc_paths[i].path);
+				if (err) {
+					se->icc_paths[i].path = NULL;
+					return err;
+				}
+			}
+		} else {
+			se->icc_paths[i].path = devm_of_icc_get(se->dev, icc_names[i]);
+		}
 		if (IS_ERR(se->icc_paths[i].path))
 			goto err;
 	}
@@ -822,6 +951,7 @@ int geni_icc_get(struct geni_se *se, const char *icc_ddr)
 
 err:
 	err = PTR_ERR(se->icc_paths[i].path);
+	dev_err(se->dev, "liuqin: geni ICC %s err %d\n", icc_names[i], err);
 	if (err != -EPROBE_DEFER)
 		dev_err_ratelimited(se->dev, "Failed to get ICC path '%s': %d\n",
 					icc_names[i], err);
@@ -920,19 +1050,21 @@ static int geni_se_probe(struct platform_device *pdev)
 		for (i = 0; i < wrapper->num_clks; ++i)
 			wrapper->clks[i].id = desc->clks[i];
 
-		ret = of_count_phandle_with_args(dev->of_node, "clocks", "#clock-cells");
-		if (ret < 0) {
-			dev_err(dev, "invalid clocks property at %pOF\n", dev->of_node);
-			return ret;
+		if (desc->legacy_binding) {
+			ret = geni_se_get_legacy_clks(dev, wrapper);
+		} else {
+			ret = of_count_phandle_with_args(dev->of_node, "clocks", "#clock-cells");
+			if (ret < 0) {
+				dev_err(dev, "invalid clocks property at %pOF\n", dev->of_node);
+				return ret;
+			}
+			if (ret < wrapper->num_clks) {
+				dev_err(dev, "invalid clocks count at %pOF, expected %d entries\n",
+					dev->of_node, wrapper->num_clks);
+				return -EINVAL;
+			}
+			ret = devm_clk_bulk_get(dev, wrapper->num_clks, wrapper->clks);
 		}
-
-		if (ret < wrapper->num_clks) {
-			dev_err(dev, "invalid clocks count at %pOF, expected %d entries\n",
-				dev->of_node, wrapper->num_clks);
-			return -EINVAL;
-		}
-
-		ret = devm_clk_bulk_get(dev, wrapper->num_clks, wrapper->clks);
 		if (ret) {
 			dev_err(dev, "Err getting clks %d\n", ret);
 			return ret;
@@ -940,6 +1072,7 @@ static int geni_se_probe(struct platform_device *pdev)
 	}
 
 	dev_set_drvdata(dev, wrapper);
+	dev_info(dev, "liuqin: geni wrapper ready %u clocks\n", wrapper->num_clks);
 	dev_dbg(dev, "GENI SE Driver probed\n");
 	return devm_of_platform_populate(dev);
 }
@@ -954,6 +1087,12 @@ static const struct geni_se_desc qup_desc = {
 	.num_clks = ARRAY_SIZE(qup_clks),
 };
 
+static const struct geni_se_desc legacy_qup_desc = {
+	.clks = qup_clks,
+	.num_clks = ARRAY_SIZE(qup_clks),
+	.legacy_binding = true,
+};
+
 static const char * const i2c_master_hub_clks[] = {
 	"s-ahb",
 };
@@ -965,6 +1104,7 @@ static const struct geni_se_desc i2c_master_hub_desc = {
 
 static const struct of_device_id geni_se_dt_match[] = {
 	{ .compatible = "qcom,geni-se-qup", .data = &qup_desc },
+	{ .compatible = "qcom,qupv3-geni-se", .data = &legacy_qup_desc },
 	{ .compatible = "qcom,geni-se-i2c-master-hub", .data = &i2c_master_hub_desc },
 	{}
 };

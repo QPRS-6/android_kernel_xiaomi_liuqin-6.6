@@ -2529,10 +2529,13 @@ static int qnoc_probe(struct platform_device *pdev)
 	int ret;
 
 	ret = qcom_icc_rpmh_probe(pdev);
-	if (ret)
+	if (ret) {
+		dev_err(&pdev->dev, "liuqin: noc probe err %d\n", ret);
 		dev_err_probe(&pdev->dev, ret, "failed to register ICC provider\n");
-	else
+	} else {
+		dev_info(&pdev->dev, "liuqin: noc probe ready\n");
 		dev_info(&pdev->dev, "Registered WAIPIO ICC\n");
+	}
 
 	return ret;
 }

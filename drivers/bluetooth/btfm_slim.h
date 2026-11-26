@@ -6,7 +6,13 @@
 
 #ifndef BTFM_SLIM_H
 #define BTFM_SLIM_H
+#include <linux/atomic.h>
+#include <linux/bitops.h>
+#include <linux/kref.h>
+#include <linux/miscdevice.h>
+#include <linux/mutex.h>
 #include <linux/slimbus.h>
+#include <linux/workqueue.h>
 
 #define BTFMSLIM_DBG(fmt, arg...)  pr_debug("%s: " fmt "\n", __func__, ## arg)
 #define BTFMSLIM_INFO(fmt, arg...) pr_info("%s: " fmt "\n", __func__, ## arg)
@@ -43,14 +49,27 @@ enum {
 struct btfm_slim_codec_dai_data {
 	struct slim_stream_config sconfig;
 	struct slim_stream_runtime *sruntime;
+	struct slim_device *stream_dev;
+	struct snd_pcm_substream *owner;
+	unsigned int channels[2];
+	uint16_t ports[2];
+	unsigned long connected_ports;
+	unsigned long vendor_ports;
+	unsigned int generation;
+	int last_error;
+	bool params_set;
+	bool enable_attempted;
+	bool cleanup_attempted;
+	bool active;
+	bool lost;
 };
 
 struct btfmslim_ch {
 	int id;
-	char *name;
+	const char *name;
 	uint16_t port;		/* slimbus port number */
 	uint8_t ch;		/* slimbus channel number */
-	struct btfm_slim_codec_dai_data dai;
+	bool map_set;
 };
 
 /* Slimbus Port defines - This should be redefined in specific device file */
@@ -58,24 +77,48 @@ struct btfmslim_ch {
 
 struct btfmslim {
 	struct device *dev;
-	struct slim_device *slim_pgd; //Physical address
-	struct slim_device slim_ifd; //Interface address
+	struct slim_device *endpoint;
+	/* Real, reference-counted SLIMbus devices, not fabricated query handles. */
+	struct slim_device *slim_pgd;
+	struct slim_device *slim_ifd;
+	struct kref ref;
 	struct mutex io_lock;
 	struct mutex xfer_lock;
-	uint8_t enabled;
+	struct work_struct down_work;
+	struct miscdevice miscdev;
+	atomic_t generation;
+	unsigned int enabled_generation;
+	bool enabled;
+	bool removing;
+	bool detached;
+	bool codec_registered;
+	bool misc_registered;
+	bool power_registered;
+	bool owner_pinned;
+	bool port_opening_delayed;
+	int transport_error;
 	uint32_t num_rx_port;
 	uint32_t num_tx_port;
+	/* Vendor port callbacks use this only while io_lock is held. */
 	uint32_t sample_rate;
-	uint32_t bps;
-	uint16_t direction;
+	unsigned int feedback_ch_setting;
 	struct btfmslim_ch *rx_chs;
 	struct btfmslim_ch *tx_chs;
+	struct btfm_slim_codec_dai_data dais[BTFM_SLIM_NUM_CODEC_DAIS];
 	int (*vendor_init)(struct btfmslim *btfmslim);
 	int (*vendor_port_en)(struct btfmslim *btfmslim, uint8_t port_num,
 		uint8_t rxport, uint8_t enable);
 };
 
-extern int btfm_feedback_ch_setting;
+struct btfmslim_ch *btfm_slim_find_channel(struct btfmslim *btfmslim,
+	unsigned int id, unsigned int *count, bool *rxport);
+bool btfm_slim_hw_ready(struct btfmslim *btfmslim);
+int btfm_slim_hw_init_locked(struct btfmslim *btfmslim);
+int btfm_slim_prepare_ch(struct btfmslim *btfmslim, unsigned int id);
+int btfm_slim_enable_ch(struct btfmslim *btfmslim, unsigned int id);
+int btfm_slim_disable_ch(struct btfmslim *btfmslim, unsigned int id);
+int btfm_slim_free_stream(struct btfmslim *btfmslim, unsigned int id);
+int btfm_slim_drain(struct btfmslim *btfmslim, bool bus_lost);
 
 /**
  * btfm_slim_hw_init: Initialize slimbus slave device
@@ -99,9 +142,7 @@ int btfm_slim_hw_deinit(struct btfmslim *btfmslim);
  * @reg: slimbus slave register address
  * @reg_val: value to write at register address
  * @pgd: selection for device: either PGD or IFD
- * Returns:
-   No of bytes written
-   -1
+ * Returns zero on success, a negative error on failure.
  */
 int btfm_slim_write(struct btfmslim *btfmslim,
 	uint16_t reg, uint8_t reg_val, uint8_t pgd);
@@ -112,43 +153,12 @@ int btfm_slim_write(struct btfmslim *btfmslim,
  * btfm_slim_read: read value from pgd or ifd device
  * @btfmslim: slimbus slave device data pointer.
  * @reg: slimbus slave register address
- * @dest: data pointer to read
  * @pgd: selection for device: either PGD or IFD
- * Returns:
-   No of bytes read
-   -1
+ * Returns the byte value (including zero), or a negative error.
  */
 int btfm_slim_read(struct btfmslim *btfmslim,
 	uint32_t reg, uint8_t pgd);
 
-
-/**
- * btfm_slim_enable_ch: enable channel for slimbus slave port
- * @btfmslim: slimbus slave device data pointer.
- * @ch: slimbus slave channel pointer
- * @rxport: rxport or txport
- * Returns:
- * -EINVAL
- * -ETIMEDOUT
- * -ENOMEM
- */
-int btfm_slim_enable_ch(struct btfmslim *btfmslim,
-	struct btfmslim_ch *ch, uint8_t rxport, uint32_t rates,
-	uint8_t nchan);
-
-/**
- * btfm_slim_disable_ch: disable channel for slimbus slave port
- * @btfmslim: slimbus slave device data pointer.
- * @ch: slimbus slave channel pointer
- * @rxport: rxport or txport
- * @nChan: number of chaneels.
- * Returns:
- * -EINVAL
- * -ETIMEDOUT
- * -ENOMEM
- */
-int btfm_slim_disable_ch(struct btfmslim *btfmslim,
-	struct btfmslim_ch *ch, uint8_t rxport, uint8_t nchan);
 
 /**
  * btfm_slim_register_codec: Register codec driver in slimbus device node

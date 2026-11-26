@@ -9,6 +9,7 @@
 
 #include "../../devfreq/governor.h"
 #include "msm_adreno_devfreq.h"
+#include "kgsl_pwrscale.h"
 
 #define MIN_BUSY                1000
 #define LONG_FLOOR              50000
@@ -96,7 +97,7 @@ static int devfreq_gpubw_get_target(struct devfreq *df,
 					struct msm_busmon_extended_profile,
 					profile);
 	struct devfreq_dev_status *stats = &df->last_status;
-	struct xstats b;
+	struct xstats b = {0};
 	int result;
 	int act_level;
 	int norm_max_cycles;
@@ -117,6 +118,8 @@ static int devfreq_gpubw_get_target(struct devfreq *df,
 	stats->private_data = &b;
 
 	result = devfreq_update_stats(df);
+	/* The callback's scratch buffer must not survive on last_status. */
+	stats->private_data = NULL;
 	/* Return if devfreq is not enabled */
 	if (result)
 		return result;
@@ -130,13 +133,16 @@ static int devfreq_gpubw_get_target(struct devfreq *df,
 
 	if (priv->bus.total_time < bus_profile->sampling_ms)
 		return result;
+	if (!priv->bus.total_time)
+		return 0;
 
 	norm_max_cycles = (unsigned int)(priv->bus.ram_time) /
 			(unsigned int) priv->bus.total_time;
 	norm_cycles = (unsigned int)(priv->bus.ram_time + priv->bus.ram_wait) /
 			(unsigned int) priv->bus.total_time;
-	wait_active_percent = (100 * (unsigned int)priv->bus.ram_wait) /
-			(unsigned int) priv->bus.ram_time;
+	wait_active_percent = priv->bus.ram_time ?
+		(100 * (unsigned int)priv->bus.ram_wait) /
+		(unsigned int)priv->bus.ram_time : 0;
 	gpu_percent = (100 * (unsigned int)priv->bus.gpu_time) /
 			(unsigned int) priv->bus.total_time;
 
@@ -200,20 +206,26 @@ static int gpubw_start(struct devfreq *devfreq)
 					struct msm_busmon_extended_profile,
 					profile);
 	unsigned int t1, t2 = 2 * HIST;
-	int i, bus_size;
+	int i, ret;
 
 
 	devfreq->data = bus_profile->private_data;
 	priv = devfreq->data;
+	if (!priv || !priv->bus.num || !priv->bus.ib_kbps ||
+	    !priv->bus.ib_kbps[priv->bus.num - 1]) {
+		devfreq->data = NULL;
+		return -EINVAL;
+	}
 
-	bus_size = sizeof(u32) * priv->bus.num;
-	priv->bus.up = kzalloc(bus_size, GFP_KERNEL);
-	priv->bus.down = kzalloc(bus_size, GFP_KERNEL);
-	priv->bus.p_up = kzalloc(bus_size, GFP_KERNEL);
-	priv->bus.p_down = kzalloc(bus_size, GFP_KERNEL);
+	priv->bus.up = kcalloc(priv->bus.num, sizeof(*priv->bus.up), GFP_KERNEL);
+	priv->bus.down = kcalloc(priv->bus.num, sizeof(*priv->bus.down), GFP_KERNEL);
+	priv->bus.p_up = kcalloc(priv->bus.num, sizeof(*priv->bus.p_up), GFP_KERNEL);
+	priv->bus.p_down = kcalloc(priv->bus.num, sizeof(*priv->bus.p_down), GFP_KERNEL);
 	if (priv->bus.up == NULL || priv->bus.down == NULL ||
-		priv->bus.p_up == NULL || priv->bus.p_down == NULL)
-		return -ENOMEM;
+		priv->bus.p_up == NULL || priv->bus.p_down == NULL) {
+		ret = -ENOMEM;
+		goto error;
+	}
 
 	/* Set up the cut-over percentages for the bus calculation. */
 	for (i = 0; i < priv->bus.num; i++) {
@@ -237,10 +249,27 @@ static int gpubw_start(struct devfreq *devfreq)
 
 	bus_profile->sampling_ms = LONG_FLOOR;
 
-	for (i = 0; gpubw_attr_list[i] != NULL; i++)
-		device_create_file(&devfreq->dev, gpubw_attr_list[i]);
+	for (i = 0; gpubw_attr_list[i] != NULL; i++) {
+		ret = device_create_file(&devfreq->dev, gpubw_attr_list[i]);
+		if (ret) {
+			while (i--)
+				device_remove_file(&devfreq->dev, gpubw_attr_list[i]);
+			goto error;
+		}
+	}
 
 	return 0;
+error:
+	kfree(priv->bus.up);
+	kfree(priv->bus.down);
+	kfree(priv->bus.p_up);
+	kfree(priv->bus.p_down);
+	priv->bus.up = NULL;
+	priv->bus.down = NULL;
+	priv->bus.p_up = NULL;
+	priv->bus.p_down = NULL;
+	devfreq->data = NULL;
+	return ret;
 }
 
 static int gpubw_stop(struct devfreq *devfreq)
@@ -256,6 +285,10 @@ static int gpubw_stop(struct devfreq *devfreq)
 		kfree(priv->bus.down);
 		kfree(priv->bus.p_up);
 		kfree(priv->bus.p_down);
+		priv->bus.up = NULL;
+		priv->bus.down = NULL;
+		priv->bus.p_up = NULL;
+		priv->bus.p_down = NULL;
 	}
 	devfreq->data = NULL;
 	return 0;
@@ -303,9 +336,10 @@ static int devfreq_gpubw_event_handler(struct devfreq *devfreq,
 }
 
 static struct devfreq_governor devfreq_gpubw = {
-	.name = "gpubw_mon",
+	.name = KGSL_BUS_GOVERNOR_NAME,
 	.get_target_freq = devfreq_gpubw_get_target,
 	.event_handler = devfreq_gpubw_event_handler,
+	.flags = DEVFREQ_GOV_FLAG_IMMUTABLE,
 };
 
 int devfreq_gpubw_init(void)

@@ -10,9 +10,12 @@
  * bind. Painting text ourselves through the linear mapping always works, so a
  * panic shows its own log on the panel and can simply be photographed.
  */
+#include <linux/atomic.h>
 #include <linux/font.h>
 #include <linux/init.h>
+#include <linux/kernel.h>
 #include <linux/kmsg_dump.h>
+#include <linux/liuqin_fbtext.h>
 #include <linux/workqueue.h>
 #include <linux/mm.h>
 #include <linux/string.h>
@@ -30,13 +33,18 @@
 #define LIUQIN_FB_ROWS		2880
 /* Visible part of the splash buffer, matching the 2880x1800x4 mode. */
 #define LIUQIN_FB_BYTES		0x13c6800UL
-#define LIUQIN_TXT_COLS		118
+#define LIUQIN_TXT_COLS		112	/* 1800 / (8 px * scale 2) */
+/* Total text rows on screen; leave the bottom 64 px for the panic marker. */
 #define LIUQIN_TXT_LINES	88
 #define LIUQIN_TXT_SCALE	2
+/* printk records can contain several lines, with a prefix on each line. */
+#define LIUQIN_LOG_RECORD_BYTES	2048
 
 static char liuqin_lines[LIUQIN_TXT_LINES][LIUQIN_TXT_COLS + 1];
 static int liuqin_head;
 static int liuqin_count;
+static char liuqin_log_record[LIUQIN_LOG_RECORD_BYTES];
+static atomic_t liuqin_dump_busy = ATOMIC_INIT(0);
 
 /* init's failing syscalls, kept separately so the panic dump cannot push them
  * off the screen (the dump prints ~20 lines per CPU). */
@@ -53,7 +61,6 @@ static char liuqin_last_line[LIUQIN_TXT_COLS + 1];
  * slot keeps, for example, the last dwc3 message visible no matter what the
  * rest of the log does. Empty slots are simply not drawn.
  */
-#define LIUQIN_HW_LINES		14
 struct liuqin_board_slot {
 	const char *key;
 	char line[LIUQIN_TXT_COLS + 1];
@@ -80,9 +87,32 @@ static struct liuqin_board_slot liuqin_board[] = {
 	{ "liuqin: state run" },	/* run/halt/devspd as single digits */
 	{ "liuqin: ffs" },		/* functionfs state, the adb gadget path */
 	{ "liuqin: UDC" },		/* configfs bind retry outcome */
+	{ "liuqin: ufs probe" },
+	{ "liuqin: ufs platform" },
+	{ "liuqin: ufs hba" },
+	{ "liuqin: ufs variant" },
+	{ "liuqin: ufs resource" },
+	{ "^ufs_qcom_phy_qmp_v4_cape " },
+	{ "partition(s) not found" },
+	{ "Failed to mount required" },
+	{ "liuqin: tlmm probe" },
+	{ "liuqin: tlmm resource" },
+	{ "liuqin: geni wrapper" },
+	{ "liuqin: geni ICC" },
+	{ "^i2c_geni 994000.i2c:" },
+	{ "^qnoc-waipio 1700000.interconnect:" },
+	{ "liuqin: icc src" },
+	{ "liuqin: icc dst" },
+	{ "liuqin: qmp seq" },
+	{ "liuqin: simpledrm formats" },
+	{ "liuqin: simpledrm" },
+	{ "liuqin: usb diag cookie" },
+	{ "liuqin: usb ICC raw0" },
+	{ "liuqin: usb ICC raw6" },
+	{ "liuqin: usb ICC raw12" },
 };
 
-#define LIUQIN_BOARD_SLOTS	(sizeof(liuqin_board) / sizeof(liuqin_board[0]))
+#define LIUQIN_BOARD_SLOTS	ARRAY_SIZE(liuqin_board)
 
 static void liuqin_board_note(const char *line)
 {
@@ -105,7 +135,7 @@ static void liuqin_board_note(const char *line)
 		}
 
 		strscpy(liuqin_board[i].line, line, LIUQIN_TXT_COLS + 1);
-		return;
+		/* A line can carry both an init message and a specific failure. */
 	}
 }
 
@@ -114,11 +144,8 @@ static int liuqin_syscall_count;
 /* Set by the panic hook: draw the stride calibration instead of the log. */
 bool liuqin_calibrate;
 
-/* Once the panic message is in the window, keep filling until the window is
- * full and then freeze: the per-CPU dump that follows is hundreds of lines and
- * would otherwise push the reason off the top of the screen. */
+/* Keep the pre-panic tail: the CPU/notifier dumps do not explain init's exit. */
 static bool liuqin_panic_seen;
-static bool liuqin_frozen;
 
 static bool liuqin_is_noise(const char *line)
 {
@@ -184,98 +211,168 @@ static bool liuqin_is_noise(const char *line)
 		return true;
 	if (strstr(line, "msm_eusb2_phy_flags"))
 		return true;
+	if (strstr(line, "cpufreq_panic_callback"))
+		return true;
+	/* Supplier sync summaries repeat after ten seconds and hide UFS errors. */
+	if (strstr(line, "sync_state() pending due "))
+		return true;
 
 	return false;
 }
 
-static void liuqin_push_line(const char *text, int len)
+/* Strip only recognized printk fields, never an arbitrary bracketed message. */
+static const char *liuqin_strip_prefix(const char *text, int *len)
 {
 	const char *src = text;
-	char *dst;
-	int i, n = len;
+	int i, n = *len;
 
-	if (n > LIUQIN_TXT_COLS)
-		n = LIUQIN_TXT_COLS;
-
-	/*
-	 * Strip "<4>[  1.386594] T1 " so the message itself gets the width: the
-	 * prefix eats a fifth of an 118-column line and makes the log much
-	 * harder to read on the panel.
-	 */
-	if (n > 4 && src[0] == '<') {
-		const char *end = memchr(src, ']', n);
-
-		if (end) {
-			int skip = (int)(end - src) + 1;
-
-			while (skip < n && src[skip] == ' ')
-				skip++;
-			if (skip + 2 < n && src[skip] == 'T' &&
-			    src[skip + 1] >= '0' && src[skip + 1] <= '9')
-				skip += 2;
-			while (skip < n && src[skip] == ' ')
-				skip++;
-			src += skip;
-			n -= skip;
+	if (n >= 3 && src[0] == '<') {
+		for (i = 1; i < n && src[i] >= '0' && src[i] <= '9'; i++)
+			;
+		if (i > 1 && i < n && src[i] == '>') {
+			src += i + 1;
+			n -= i + 1;
 		}
 	}
 
-	/* Start a fresh window at the panic message: everything before it is less
-	 * interesting, and the per-CPU dump that follows would push it off. */
-	if (n > 0 && (!strncmp(src, "Kernel panic", 12) ||
-		      !strncmp(src, "Internal error", 14))) {
-		liuqin_head = 0;
-		liuqin_count = 0;
-		liuqin_panic_seen = true;
+	while (n > 0 && src[0] == ' ') {
+		src++;
+		n--;
 	}
 
-	if (liuqin_frozen)
-		return;
+	/* info_print_prefix() emits [timestamp][    Tpid] or [    Ccpu]. */
+	for (i = 0; i < 2 && n > 0 && src[0] == '['; i++) {
+		const char *end = memchr(src, ']', n);
+		bool caller;
+		int p = 1, start, last;
 
-	if (n > 0 && liuqin_is_noise(src))
-		return;
+		if (!end)
+			break;
+		last = end - src;
+		while (p < last && src[p] == ' ')
+			p++;
+		caller = p < last && (src[p] == 'T' || src[p] == 'C');
+		if (caller)
+			p++;
+		start = p;
+		while (p < last && src[p] >= '0' && src[p] <= '9')
+			p++;
+		if (p == start)
+			break;
+		if (!caller) {
+			if (p == last || src[p++] != '.')
+				break;
+			start = p;
+			while (p < last && src[p] >= '0' && src[p] <= '9')
+				p++;
+			if (p == start)
+				break;
+		}
+		while (p < last && src[p] == ' ')
+			p++;
+		if (p != last)
+			break;
+		src += last + 1;
+		n -= last + 1;
+		while (n > 0 && src[0] == ' ') {
+			src++;
+			n--;
+		}
+	}
 
-	dst = liuqin_lines[liuqin_head];
-	for (i = 0; i < n; i++)
-		dst[i] = (src[i] >= 0x20 && src[i] < 0x7f) ? src[i] : ' ';
-	dst[n] = '\0';
+	*len = n;
+	return src;
+}
 
+static void liuqin_store_line(const char *line)
+{
+	char *dst = liuqin_lines[liuqin_head];
+
+	strscpy(dst, line, LIUQIN_TXT_COLS + 1);
 	liuqin_head = (liuqin_head + 1) % LIUQIN_TXT_LINES;
 	if (liuqin_count < LIUQIN_TXT_LINES)
 		liuqin_count++;
-
-	memcpy(liuqin_last_line, dst, LIUQIN_TXT_COLS + 1);
-
-	/* hardware status board: one pinned line per subsystem */
+	strscpy(liuqin_last_line, dst, LIUQIN_TXT_COLS + 1);
 	liuqin_board_note(dst);
+	if (!strncmp(line, "Kernel panic", 12))
+		liuqin_panic_seen = true;
+}
 
-	/* Window full after the panic: stop accepting lines so the reason stays
-	 * at the top of the screen. */
-	if (liuqin_panic_seen && liuqin_count >= LIUQIN_TXT_LINES)
-		liuqin_frozen = true;
+static void liuqin_push_line(const char *text, int len)
+{
+	char line[LIUQIN_TXT_COLS + 1];
+	const char *src;
+	int i, width, n = len;
+	bool wrap;
 
-	/* Keep the last few "init: syscall ..." lines in their own ring. */
-	if (n > 12 && !strncmp(src, "init: syscall", 13)) {
-		memcpy(liuqin_syscall_lines[liuqin_syscall_head], dst,
-		       LIUQIN_TXT_COLS + 1);
+	if (!text || n <= 0)
+		return;
+
+	src = liuqin_strip_prefix(text, &n);
+	while (n > 0 && (src[n - 1] == '\n' || src[n - 1] == '\r'))
+		n--;
+	if (!n)
+		return;
+
+	width = min(n, LIUQIN_TXT_COLS);
+	for (i = 0; i < width; i++)
+		line[i] = (src[i] >= 0x20 && src[i] < 0x7f) ? src[i] : ' ';
+	line[width] = '\0';
+
+	if (liuqin_panic_seen)
+		return;
+
+	/* Capture these before the noise filter drops them from the main ring. */
+	if (!strncmp(line, "init: syscall", 13)) {
+		strscpy(liuqin_syscall_lines[liuqin_syscall_head], line,
+			LIUQIN_TXT_COLS + 1);
 		liuqin_syscall_head = (liuqin_syscall_head + 1) % LIUQIN_SYSCALL_LINES;
 		if (liuqin_syscall_count < LIUQIN_SYSCALL_LINES)
 			liuqin_syscall_count++;
+		return;
+	}
+
+	if (liuqin_is_noise(line))
+		return;
+
+	/* Init's C++ function signature can consume a row before partition names. */
+	wrap = !strncmp(line, "init: ", 6);
+	for (;;) {
+		liuqin_store_line(line);
+		src += width;
+		n -= width;
+		if (!wrap || !n || liuqin_panic_seen)
+			break;
+		width = min(n, LIUQIN_TXT_COLS);
+		for (i = 0; i < width; i++)
+			line[i] = (src[i] >= 0x20 && src[i] < 0x7f) ? src[i] : ' ';
+		line[width] = '\0';
 	}
 }
 
 static void liuqin_draw_char(u32 *fb, const struct font_desc *font,
 			     int x, int y, unsigned char c)
 {
-	const u8 *glyph = font->data + c * font->height;
-	int row, col, sx, sy;
+	const u8 *glyph;
+	int row, col, sx, sy, width, height;
 
-	for (row = 0; row < font->height; row++) {
+	if (!fb || !font || !font->data || font->width != 8 ||
+	    !font->height || font->height > LIUQIN_FB_ROWS / LIUQIN_TXT_SCALE ||
+	    c >= font->charcount || x < 0 || y < 0)
+		return;
+	width = font->width;
+	height = font->height;
+	if (x > LIUQIN_FB_STRIDE / 4 - width * LIUQIN_TXT_SCALE ||
+	    y > LIUQIN_FB_ROWS - height * LIUQIN_TXT_SCALE)
+		return;
+	glyph = (const u8 *)font->data + c * height;
+
+	for (row = 0; row < height; row++) {
 		u8 bits = glyph[row];
 		u32 *line = fb + (y + row * LIUQIN_TXT_SCALE) *
 			    (LIUQIN_FB_STRIDE / 4);
 
-		for (col = 0; col < font->width; col++) {
+		for (col = 0; col < width; col++) {
 			u32 color = (bits & (0x80 >> col)) ?
 				    0x00ffffff : 0x00000000;
 			u32 *p = line + x + col * LIUQIN_TXT_SCALE;
@@ -295,6 +392,18 @@ static void liuqin_draw_char(u32 *fb, const struct font_desc *font,
 	}
 }
 
+static void liuqin_draw_text(u32 *fb, const struct font_desc *font,
+			     int row, const char *text)
+{
+	int col;
+
+	if (row < 0 || row >= LIUQIN_TXT_LINES)
+		return;
+	for (col = 0; col < LIUQIN_TXT_COLS && text[col]; col++)
+		liuqin_draw_char(fb, font, col * font->width * LIUQIN_TXT_SCALE,
+				 row * font->height * LIUQIN_TXT_SCALE, text[col]);
+}
+
 /*
  * Stride calibration: fill the visible buffer with alternating 1 MiB white and
  * black chunks. The number of white bands on the panel is
@@ -305,11 +414,14 @@ static void liuqin_draw_char(u32 *fb, const struct font_desc *font,
  */
 void liuqin_fb_calibrate(void)
 {
-	u32 *base = (u32 *)phys_to_virt(LIUQIN_FB_PHYS);
+	u32 *base;
 	u32 *p;
 	unsigned int chunk, i;
 	unsigned int chunks = LIUQIN_FB_BYTES / SZ_1M;
 
+	if (!LIUQIN_FB_BOOT_BARS)
+		return;
+	base = (u32 *)phys_to_virt(LIUQIN_FB_PHYS);
 	if (!base)
 		return;
 
@@ -332,6 +444,7 @@ static char liuqin_banner[LIUQIN_TXT_COLS + 1];
 /* Last failing syscall of PID 1, drawn as the second line. */
 static int liuqin_last_scno;
 static long liuqin_last_ret;
+static bool liuqin_last_syscall_valid;
 
 /* Last module that failed to load, drawn as the third line. */
 static char liuqin_bad_module[48];
@@ -339,7 +452,7 @@ static char liuqin_bad_module[48];
 /* Copy of the module name, taken while the module image is still live. */
 static char liuqin_module_name[40];
 
-/* Where the oops happened, drawn as the third line instead when set. */
+/* Where the oops happened, drawn on its own pinned row when set. */
 static char liuqin_fault_info[80];
 
 void liuqin_fb_note_fault(unsigned long pc, unsigned long lr)
@@ -352,6 +465,7 @@ void liuqin_fb_note_syscall(int scno, long ret)
 {
 	liuqin_last_scno = scno;
 	liuqin_last_ret = ret;
+	liuqin_last_syscall_valid = true;
 }
 
 void liuqin_fb_stash_module(const char *name)
@@ -374,33 +488,9 @@ const char *liuqin_fb_module_name(void)
 void liuqin_fb_note_module(const char *name, int err)
 {
 	const char *src = name ? name : liuqin_module_name;
-	int i = 0;
 
-	while (i < 32 && src[i])
-		i++;
-	/* keep whatever the stash put there, only append the error code */
-	if (i == 0) {
-		memcpy(liuqin_bad_module, "(unknown)", 10);
-		i = 9;
-	} else {
-		memcpy(liuqin_bad_module, src, i);
-	}
-
-	liuqin_bad_module[i++] = ' ';
-	liuqin_bad_module[i++] = 'e';
-	liuqin_bad_module[i++] = 'r';
-	liuqin_bad_module[i++] = 'r';
-	liuqin_bad_module[i++] = ' ';
-	if (err < 0) {
-		liuqin_bad_module[i++] = '-';
-		err = -err;
-	}
-	if (err >= 100)
-		liuqin_bad_module[i++] = '0' + (err / 100) % 10;
-	if (err >= 10)
-		liuqin_bad_module[i++] = '0' + (err / 10) % 10;
-	liuqin_bad_module[i++] = '0' + err % 10;
-	liuqin_bad_module[i] = '\0';
+	snprintf(liuqin_bad_module, sizeof(liuqin_bad_module), "%.32s err %d",
+		 src[0] ? src : "(unknown)", err);
 }
 
 void liuqin_fb_panic_banner(const char *msg)
@@ -414,16 +504,18 @@ void liuqin_fb_panic_banner(const char *msg)
 
 void liuqin_fb_dump_log(void)
 {
-	if (liuqin_calibrate) {
+	const struct font_desc *font = find_font("VGA8x16");
+	u32 *fb = (u32 *)phys_to_virt(LIUQIN_FB_PHYS);
+	unsigned int i;
+	int row = 0, line, first, height, visible, syscall_row;
+	char info[64];
+
+	if (LIUQIN_FB_BOOT_BARS && liuqin_calibrate) {
 		liuqin_fb_calibrate();
 		return;
 	}
 
-	const struct font_desc *font = find_font("VGA8x16");
-	u32 *fb = (u32 *)phys_to_virt(LIUQIN_FB_PHYS);
-	int line, col, first, height;
-
-	if (!font || !fb)
+	if (!font || !fb || font->width != 8 || font->height != 16)
 		return;
 
 	height = LIUQIN_TXT_LINES * font->height * LIUQIN_TXT_SCALE;
@@ -433,90 +525,40 @@ void liuqin_fb_dump_log(void)
 		memset(fb + line * (LIUQIN_FB_STRIDE / 4), 0,
 		       LIUQIN_FB_STRIDE);
 
-	first = liuqin_head - liuqin_count;
-	if (first < 0)
-		first += LIUQIN_TXT_LINES;
-
-	for (line = 0; line < liuqin_count; line++) {
-		const char *s = liuqin_lines[(first + line) % LIUQIN_TXT_LINES];
-		int row = line + (liuqin_banner[0] ? 3 : 2) + LIUQIN_HW_LINES;
-
-		for (col = 0; s[col] && col < LIUQIN_TXT_COLS; col++)
-			liuqin_draw_char(fb, font,
-					 col * font->width * LIUQIN_TXT_SCALE,
-					 row * font->height * LIUQIN_TXT_SCALE,
-					 s[col]);
+	/* Every pinned item owns a row; none can overwrite another one. */
+	liuqin_draw_text(fb, font, row++, liuqin_banner[0] ?
+			 liuqin_banner : liuqin_last_line);
+	if (liuqin_last_syscall_valid) {
+		snprintf(info, sizeof(info), "last syscall %d returned %ld",
+			 liuqin_last_scno, liuqin_last_ret);
+		liuqin_draw_text(fb, font, row++, info);
 	}
+	if (liuqin_bad_module[0])
+		liuqin_draw_text(fb, font, row++, liuqin_bad_module);
+	if (liuqin_fault_info[0])
+		liuqin_draw_text(fb, font, row++, liuqin_fault_info);
 
-	/* Pinned hardware status board, one row per subsystem. */
-	{
-		unsigned int i;
-		int r = 1;
-
-		for (i = 0; i < LIUQIN_BOARD_SLOTS; i++) {
-			const char *s2 = liuqin_board[i].line;
-
-			if (!s2[0])
-				continue;
-
-			for (col = 0; s2[col] && col < LIUQIN_TXT_COLS; col++)
-				liuqin_draw_char(fb, font,
-						 col * font->width * LIUQIN_TXT_SCALE,
-						 r * font->height * LIUQIN_TXT_SCALE,
-						 s2[col]);
-			r++;
-		}
+	/* Keep init's error history at the bottom, above the red panic marker. */
+	syscall_row = LIUQIN_TXT_LINES - liuqin_syscall_count;
+	for (i = 0; i < LIUQIN_BOARD_SLOTS && row < syscall_row; i++) {
+		if (liuqin_board[i].line[0])
+			liuqin_draw_text(fb, font, row++, liuqin_board[i].line);
 	}
+	if (row < syscall_row)
+		row++;
 
-	/* No panic: show the newest log line at the top so the last thing the
-	 * kernel printed is always visible without reading the whole screen. */
-	if (!liuqin_banner[0] && liuqin_last_line[0]) {
-		for (col = 0; liuqin_last_line[col] && col < LIUQIN_TXT_COLS; col++)
-			liuqin_draw_char(fb, font,
-					 col * font->width * LIUQIN_TXT_SCALE,
-					 0, liuqin_last_line[col]);
-	}
+	/* Only the newest tail that fits below the status board is visible. */
+	visible = min(liuqin_count, syscall_row - row);
+	first = (liuqin_head + LIUQIN_TXT_LINES - visible) % LIUQIN_TXT_LINES;
+	for (line = 0; line < visible; line++)
+		liuqin_draw_text(fb, font, row++,
+			liuqin_lines[(first + line) % LIUQIN_TXT_LINES]);
 
-	/* The panic reason, always at the very top, then the last failing
-	 * syscall of PID 1. */
-	if (liuqin_banner[0]) {
-		for (col = 0; liuqin_banner[col] && col < LIUQIN_TXT_COLS; col++)
-			liuqin_draw_char(fb, font,
-					 col * font->width * LIUQIN_TXT_SCALE,
-					 0, liuqin_banner[col]);
-
-		if (liuqin_last_scno) {
-			char info[64];
-			int len;
-
-			len = snprintf(info, sizeof(info),
-				       "last syscall %d returned %ld",
-				       liuqin_last_scno, liuqin_last_ret);
-			for (col = 0; col < len && col < LIUQIN_TXT_COLS; col++)
-				liuqin_draw_char(fb, font,
-						 col * font->width * LIUQIN_TXT_SCALE,
-						 font->height * LIUQIN_TXT_SCALE,
-						 info[col]);
-		}
-
-		if (liuqin_bad_module[0]) {
-			for (col = 0; liuqin_bad_module[col] &&
-				      col < LIUQIN_TXT_COLS; col++)
-				liuqin_draw_char(fb, font,
-						 col * font->width * LIUQIN_TXT_SCALE,
-						 2 * font->height * LIUQIN_TXT_SCALE,
-						 liuqin_bad_module[col]);
-		}
-
-		if (liuqin_fault_info[0]) {
-			for (col = 0; liuqin_fault_info[col] &&
-				      col < LIUQIN_TXT_COLS; col++)
-				liuqin_draw_char(fb, font,
-						 col * font->width * LIUQIN_TXT_SCALE,
-						 2 * font->height * LIUQIN_TXT_SCALE,
-						 liuqin_fault_info[col]);
-		}
-	}
+	first = (liuqin_syscall_head + LIUQIN_SYSCALL_LINES -
+		 liuqin_syscall_count) % LIUQIN_SYSCALL_LINES;
+	for (line = 0; line < liuqin_syscall_count; line++)
+		liuqin_draw_text(fb, font, syscall_row + line,
+			liuqin_syscall_lines[(first + line) % LIUQIN_SYSCALL_LINES]);
 
 	dcache_clean_poc((unsigned long)fb,
 			 (unsigned long)fb + (unsigned long)height * LIUQIN_FB_STRIDE);
@@ -526,8 +568,13 @@ static void liuqin_kmsg_dump(struct kmsg_dumper *dumper,
 			     enum kmsg_dump_reason reason)
 {
 	struct kmsg_dump_iter iter;
-	char buf[LIUQIN_TXT_COLS + 1];
 	size_t len;
+
+	/* Never wait for a worker that the panic path may already have stopped. */
+	if (reason == KMSG_DUMP_PANIC)
+		atomic_set(&liuqin_dump_busy, 1);
+	else if (atomic_cmpxchg(&liuqin_dump_busy, 0, 1))
+		return;
 
 	kmsg_dump_rewind(&iter);
 	liuqin_head = 0;
@@ -535,12 +582,31 @@ static void liuqin_kmsg_dump(struct kmsg_dumper *dumper,
 	liuqin_syscall_head = 0;
 	liuqin_syscall_count = 0;
 	liuqin_panic_seen = false;
-	liuqin_frozen = false;
+	liuqin_last_line[0] = '\0';
+	/* Keep pinned status even if its original record has left the printk ring. */
 
-	while (kmsg_dump_get_line(&iter, true, buf, sizeof(buf) - 1, &len))
-		liuqin_push_line(buf, (int)len);
+	while (!liuqin_panic_seen &&
+	       kmsg_dump_get_line(&iter, true, liuqin_log_record,
+				  sizeof(liuqin_log_record), &len)) {
+		const char *text = liuqin_log_record;
+		size_t left = len;
+
+		/* kmsg_dump_get_line() returns a record, not necessarily one line. */
+		while (left) {
+			const char *end = memchr(text, '\n', left);
+			size_t part = end ? end - text : left;
+
+			liuqin_push_line(text, (int)part);
+			if (!end || liuqin_panic_seen)
+				break;
+			text = end + 1;
+			left -= part + 1;
+		}
+	}
 
 	liuqin_fb_dump_log();
+	if (reason != KMSG_DUMP_PANIC)
+		atomic_set(&liuqin_dump_busy, 0);
 }
 
 static struct kmsg_dumper liuqin_dumper;
@@ -555,6 +621,9 @@ static void liuqin_periodic_dump(struct work_struct *work)
 {
 	static int snapshots;
 
+	/* The raw splash logger is only a fallback, not a second display owner. */
+	if (READ_ONCE(liuqin_fb_fbdev))
+		return;
 	liuqin_kmsg_dump(NULL, KMSG_DUMP_OOPS);
 
 	/* A few snapshots are enough to show where things stall; after that the

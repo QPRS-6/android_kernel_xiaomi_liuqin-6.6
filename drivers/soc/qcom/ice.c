@@ -16,7 +16,9 @@
 #include <linux/of.h>
 #include <linux/of_platform.h>
 #include <linux/platform_device.h>
+#include <linux/string.h>
 #include <linux/xarray.h>
+#include <linux/liuqin_probe_trace.h>
 #if IS_ENABLED(CONFIG_QTI_HW_KEY_MANAGER_V1)
 #include "hwkm_v1.h"
 #endif
@@ -80,7 +82,9 @@
 #define QCOM_ICE_LUT_KEYS_CRYPTOCFG_OFFSET	0x80
 
 #define QCOM_ICE_HWKM_REG_OFFSET	0x8000
-#define HWKM_OFFSET(reg)		((reg) + QCOM_ICE_HWKM_REG_OFFSET)
+#define QCOM_ICE_MMIO_MIN_SIZE	(QCOM_ICE_REG_ADVANCED_CONTROL + sizeof(u32))
+#define QCOM_ICE_HWKM_MMIO_MIN_SIZE \
+	(QCOM_ICE_REG_HWKM_BANK0_BBAC_4 + sizeof(u32))
 
 #define qcom_ice_writel(engine, val, reg)	\
 	writel((val), (engine)->base + (reg))
@@ -99,6 +103,47 @@ struct qcom_ice {
 	bool hwkm_init_complete;
 	bool handle_clks;
 };
+
+/*
+ * Keep the exported opaque handle's layout unchanged. These register views
+ * belong only to the allocation made by this driver, not to consumers.
+ */
+struct qcom_ice_mmio {
+	struct qcom_ice ice;
+	void __iomem *hwkm_base;
+	resource_size_t ice_size;
+};
+
+static inline u32 qcom_ice_hwkm_readl(struct qcom_ice *ice, u32 reg)
+{
+	struct qcom_ice_mmio *mmio = container_of(ice, struct qcom_ice_mmio, ice);
+
+	return readl(mmio->hwkm_base + reg);
+}
+
+static inline void qcom_ice_hwkm_writel(struct qcom_ice *ice, u32 val, u32 reg)
+{
+	struct qcom_ice_mmio *mmio = container_of(ice, struct qcom_ice_mmio, ice);
+
+	writel(val, mmio->hwkm_base + reg);
+}
+
+static int qcom_ice_validate_keyslot(struct qcom_ice *ice, int slot)
+{
+	struct qcom_ice_mmio *mmio = container_of(ice, struct qcom_ice_mmio, ice);
+	resource_size_t cfg_end;
+
+	if (slot < 0)
+		return -EINVAL;
+	cfg_end = QCOM_ICE_LUT_KEYS_CRYPTOCFG_R16 +
+		(resource_size_t)slot * QCOM_ICE_LUT_KEYS_CRYPTOCFG_OFFSET + sizeof(u32);
+	return cfg_end <= mmio->ice_size ? 0 : -EINVAL;
+}
+
+static bool legacy_ufs_hwkm;
+module_param_named(legacy_ufs_hwkm, legacy_ufs_hwkm, bool, 0400);
+MODULE_PARM_DESC(legacy_ufs_hwkm,
+		"Use HWKM on legacy qcom,ufshc ufs_ice consumers (default off)");
 
 union crypto_cfg {
 	__le32 regval;
@@ -197,8 +242,8 @@ static void qcom_ice_optimization_enable(struct qcom_ice *ice)
  * storage encryption requires testing the full storage stack anyway,
  * and not relying on hardware-level self-tests.
  *
- * However, we still care about if HWKM BIST failed (when supported) as
- * important functionality would fail later, so disable hwkm on failure.
+ * A HWKM failure must be reported, not silently switch an already
+ * advertised wrapped-key profile to raw-key operation.
  */
 static int qcom_ice_wait_bist_status(struct qcom_ice *ice)
 {
@@ -209,18 +254,24 @@ static int qcom_ice_wait_bist_status(struct qcom_ice *ice)
 	err = readl_poll_timeout(ice->base + QCOM_ICE_REG_BIST_STATUS,
 				 regval, !(regval & QCOM_ICE_BIST_STATUS_MASK),
 				 50, 5000);
-	if (err)
+	if (err) {
 		dev_err(ice->dev, "Timed out waiting for ICE self-test to complete\n");
+		return err;
+	}
 
 	if (ice->use_hwkm) {
 		bist_done_val = (ice->hwkm_version == 1) ?
 				 QCOM_ICE_HWKM_BIST_DONE_V1_VAL :
 				 QCOM_ICE_HWKM_BIST_DONE_V2_VAL;
-		if (qcom_ice_readl(ice,
-				   HWKM_OFFSET(QCOM_ICE_REG_HWKM_TZ_KM_STATUS)) !=
-				   bist_done_val) {
-			dev_warn(ice->dev, "HWKM BIST error\n");
-			ice->use_hwkm = false;
+		regval = qcom_ice_hwkm_readl(ice, QCOM_ICE_REG_HWKM_TZ_KM_STATUS);
+		if (liuqin_probe_trace)
+			dev_info(ice->dev,
+				 "liuqin-init-trace: hwkm-bist status=%#x expected=%#x\n",
+				 regval, bist_done_val);
+		if (regval != bist_done_val) {
+			dev_err(ice->dev, "HWKM BIST error: status=%#x expected=%#x\n",
+				regval, bist_done_val);
+			return -EIO;
 		}
 	}
 
@@ -251,8 +302,7 @@ static void qcom_ice_enable_standard_mode(struct qcom_ice *ice)
 		val = val & 0xFFFFFFFE;
 		qcom_ice_writel(ice, val, QCOM_ICE_REG_CONTROL);
 	} else {
-		qcom_ice_writel(ice, 0x7,
-				HWKM_OFFSET(QCOM_ICE_REG_HWKM_TZ_KM_CTL));
+		qcom_ice_hwkm_writel(ice, 0x7, QCOM_ICE_REG_HWKM_TZ_KM_CTL);
 	}
 }
 
@@ -262,28 +312,21 @@ static void qcom_ice_hwkm_init(struct qcom_ice *ice)
 		return;
 
 	/* Disable CRC checks. This HWKM feature is not used. */
-	qcom_ice_writel(ice, 0x6,
-			HWKM_OFFSET(QCOM_ICE_REG_HWKM_TZ_KM_CTL));
+	qcom_ice_hwkm_writel(ice, 0x6, QCOM_ICE_REG_HWKM_TZ_KM_CTL);
 
 	/*
 	 * Give register bank of the HWKM slave access to read and modify
 	 * the keyslots in ICE HWKM slave. Without this, trustzone will not
 	 * be able to program keys into ICE.
 	 */
-	qcom_ice_writel(ice, 0xFFFFFFFF,
-			HWKM_OFFSET(QCOM_ICE_REG_HWKM_BANK0_BBAC_0));
-	qcom_ice_writel(ice, 0xFFFFFFFF,
-			HWKM_OFFSET(QCOM_ICE_REG_HWKM_BANK0_BBAC_1));
-	qcom_ice_writel(ice, 0xFFFFFFFF,
-			HWKM_OFFSET(QCOM_ICE_REG_HWKM_BANK0_BBAC_2));
-	qcom_ice_writel(ice, 0xFFFFFFFF,
-			HWKM_OFFSET(QCOM_ICE_REG_HWKM_BANK0_BBAC_3));
-	qcom_ice_writel(ice, 0xFFFFFFFF,
-			HWKM_OFFSET(QCOM_ICE_REG_HWKM_BANK0_BBAC_4));
+	qcom_ice_hwkm_writel(ice, 0xFFFFFFFF, QCOM_ICE_REG_HWKM_BANK0_BBAC_0);
+	qcom_ice_hwkm_writel(ice, 0xFFFFFFFF, QCOM_ICE_REG_HWKM_BANK0_BBAC_1);
+	qcom_ice_hwkm_writel(ice, 0xFFFFFFFF, QCOM_ICE_REG_HWKM_BANK0_BBAC_2);
+	qcom_ice_hwkm_writel(ice, 0xFFFFFFFF, QCOM_ICE_REG_HWKM_BANK0_BBAC_3);
+	qcom_ice_hwkm_writel(ice, 0xFFFFFFFF, QCOM_ICE_REG_HWKM_BANK0_BBAC_4);
 
 	/* Clear HWKM response FIFO before doing anything */
-	qcom_ice_writel(ice, 0x8,
-			HWKM_OFFSET(QCOM_ICE_REG_HWKM_BANK0_BANKN_IRQ_STATUS));
+	qcom_ice_hwkm_writel(ice, 0x8, QCOM_ICE_REG_HWKM_BANK0_BANKN_IRQ_STATUS);
 
 	ice->hwkm_init_complete = true;
 }
@@ -292,16 +335,31 @@ int qcom_ice_enable(struct qcom_ice *ice)
 {
 	int err;
 
+	ice->hwkm_init_complete = false;
+	liuqin_probe_enter(ice->dev, "ice-enable");
 	qcom_ice_low_power_mode_enable(ice);
 	qcom_ice_optimization_enable(ice);
 
+	liuqin_probe_enter(ice->dev, "ice-enable-mode");
 	qcom_ice_enable_standard_mode(ice);
+	liuqin_probe_return_void(ice->dev, "ice-enable-mode");
 
+	liuqin_probe_enter(ice->dev, "ice-enable-bist");
 	err = qcom_ice_wait_bist_status(ice);
-	if (err)
+	liuqin_probe_return(ice->dev, "ice-enable-bist", err);
+	if (err) {
+		liuqin_probe_return(ice->dev, "ice-enable", err);
 		return err;
+	}
 
+	liuqin_probe_enter(ice->dev, "ice-enable-hwkm-registers");
 	qcom_ice_hwkm_init(ice);
+	liuqin_probe_return_void(ice->dev, "ice-enable-hwkm-registers");
+	if (liuqin_probe_trace)
+		dev_info(ice->dev, "liuqin-init-trace: ice-ready use_hwkm=%u init=%u version=%u\n",
+			 ice->use_hwkm ? 1U : 0U, ice->hwkm_init_complete ? 1U : 0U,
+			 (unsigned int)ice->hwkm_version);
+	liuqin_probe_return(ice->dev, "ice-enable", err);
 
 	return err;
 }
@@ -312,6 +370,7 @@ int qcom_ice_resume(struct qcom_ice *ice)
 	struct device *dev = ice->dev;
 	int err;
 
+	ice->hwkm_init_complete = false;
 	if (ice->handle_clks) {
 		err = clk_prepare_enable(ice->core_clk);
 		if (err) {
@@ -322,13 +381,21 @@ int qcom_ice_resume(struct qcom_ice *ice)
 	}
 
 	qcom_ice_enable_standard_mode(ice);
+	err = qcom_ice_wait_bist_status(ice);
+	if (err) {
+		if (ice->handle_clks)
+			clk_disable_unprepare(ice->core_clk);
+		return err;
+	}
+
 	qcom_ice_hwkm_init(ice);
-	return qcom_ice_wait_bist_status(ice);
+	return 0;
 }
 EXPORT_SYMBOL_GPL(qcom_ice_resume);
 
 int qcom_ice_suspend(struct qcom_ice *ice)
 {
+	ice->hwkm_init_complete = false;
 	if (ice->handle_clks)
 		clk_disable_unprepare(ice->core_clk);
 
@@ -348,7 +415,7 @@ static int translate_hwkm_slot(struct qcom_ice *ice, int slot)
 	if (!ice->use_hwkm)
 		return slot;
 	if (ice->hwkm_init_complete) {
-		hwkm_version = qcom_ice_readl(ice, HWKM_OFFSET(QTI_HWKM_ICE_RG_IPCAT_VERSION));
+		hwkm_version = qcom_ice_hwkm_readl(ice, QTI_HWKM_ICE_RG_IPCAT_VERSION);
 		if (hwkm_version >= QCOM_ICE_HWKM_V2_0_0 && hwkm_version < QCOM_ICE_HWKM_V2_1_0)
 			offset = 10;
 	}
@@ -361,10 +428,9 @@ static bool qcom_ice_is_tpkey_set(struct qcom_ice *ice)
 {
 	u32 val;
 
-	val = qcom_ice_readl(ice,
-		HWKM_OFFSET(QCOM_ICE_REG_HWKM_TPKEY_RECEIVE_STATUS));
+	val = qcom_ice_hwkm_readl(ice, QCOM_ICE_REG_HWKM_TPKEY_RECEIVE_STATUS);
 
-	return ((val >> 8) == 0x1);
+	return !!(val & QCOM_ICE_HWKM_TPKEY_EN);
 }
 
 static int qcom_ice_set_tpkey(struct qcom_ice *ice)
@@ -374,14 +440,12 @@ static int qcom_ice_set_tpkey(struct qcom_ice *ice)
 	int retries = 0;
 	u32 val;
 
-	val = qcom_ice_readl(ice,
-		HWKM_OFFSET(QCOM_ICE_REG_HWKM_TPKEY_RECEIVE_CTL));
+	val = qcom_ice_hwkm_readl(ice, QCOM_ICE_REG_HWKM_TPKEY_RECEIVE_CTL);
 	val &= ~QCOM_ICE_HWKM_TPKEY_EN;
-	qcom_ice_writel(ice, val,
-		HWKM_OFFSET(QCOM_ICE_REG_HWKM_TPKEY_RECEIVE_CTL));
+	qcom_ice_hwkm_writel(ice, val, QCOM_ICE_REG_HWKM_TPKEY_RECEIVE_CTL);
 	wmb();
-	qcom_ice_writel(ice, QCOM_ICE_HWKM_ICE_SLAVE_TPKEY_VAL,
-		HWKM_OFFSET(QCOM_ICE_REG_HWKM_TPKEY_RECEIVE_CTL));
+	qcom_ice_hwkm_writel(ice, QCOM_ICE_HWKM_ICE_SLAVE_TPKEY_VAL,
+		QCOM_ICE_REG_HWKM_TPKEY_RECEIVE_CTL);
 	wmb();
 
 	status = tme_hwkm_master_broadcast_transportkey(&errinfo);
@@ -392,17 +456,15 @@ static int qcom_ice_set_tpkey(struct qcom_ice *ice)
 		retries++;
 	}
 
-	val = qcom_ice_readl(ice,
-		HWKM_OFFSET(QCOM_ICE_REG_HWKM_TPKEY_RECEIVE_CTL));
+	val = qcom_ice_hwkm_readl(ice, QCOM_ICE_REG_HWKM_TPKEY_RECEIVE_CTL);
 	val &= ~QCOM_ICE_HWKM_TPKEY_EN;
-	qcom_ice_writel(ice, val,
-		HWKM_OFFSET(QCOM_ICE_REG_HWKM_TPKEY_RECEIVE_CTL));
+	qcom_ice_hwkm_writel(ice, val, QCOM_ICE_REG_HWKM_TPKEY_RECEIVE_CTL);
 	wmb();
 
 	if (status) {
 		dev_err(ice->dev,
 			"HWKM transport key broadcast failed: %d\n", status);
-		return status;
+		return status < 0 ? status : -EIO;
 	}
 
 	if (!qcom_ice_is_tpkey_set(ice)) {
@@ -429,10 +491,12 @@ static int qcom_ice_program_wrapped_key(struct qcom_ice *ice,
 	err = qcom_hwkm_program_key(ice->base, key, hwkm_slot,
 				data_unit_size, QCOM_SCM_ICE_CIPHER_AES_256_XTS);
 	if (err) {
+		int evict_err;
+
 		pr_err("%s: program key failed with error %d\n", __func__, err);
-		err = qcom_hwkm_invalidate_key(slot);
-		if (err)
-			pr_err("%s: invalidate key failed with error %d\n", __func__, err);
+		evict_err = qcom_hwkm_invalidate_key(slot);
+		if (evict_err)
+			pr_err("%s: invalidate key failed with error %d\n", __func__, evict_err);
 	}
 
 	return err;
@@ -497,24 +561,29 @@ int qcom_ice_program_key_hwkm(struct qcom_ice *ice,
 			      u8 data_unit_size, int slot)
 {
 	struct device *dev = ice->dev;
-	int err = 0;
 
 	/* Only AES-256-XTS has been tested so far. */
 	if (algorithm_id != QCOM_ICE_CRYPTO_ALG_AES_XTS ||
-	    (key_size != QCOM_ICE_CRYPTO_KEY_SIZE_256 &&
-	    key_size != QCOM_ICE_CRYPTO_KEY_SIZE_WRAPPED)) {
+	    key_size != QCOM_ICE_CRYPTO_KEY_SIZE_WRAPPED) {
 		dev_err_ratelimited(dev,
 				    "Unhandled crypto capability; algorithm_id=%d, key_size=%d\n",
 				    algorithm_id, key_size);
 		return -EINVAL;
 	}
 
-	if (bkey->crypto_cfg.key_type == BLK_CRYPTO_KEY_TYPE_HW_WRAPPED) {
-		err = qcom_ice_program_wrapped_key(ice, bkey, data_unit_size,
-						   slot);
-	}
+	if (!bkey || bkey->crypto_cfg.key_type != BLK_CRYPTO_KEY_TYPE_HW_WRAPPED)
+		return -EINVAL;
+	if (!bkey->size || bkey->size > sizeof(bkey->raw) ||
+	    !data_unit_size || (data_unit_size & (data_unit_size - 1)) ||
+	    qcom_ice_validate_keyslot(ice, slot))
+		return -EINVAL;
+	if (ice->use_hwkm && !ice->hwkm_init_complete)
+		return -EINVAL;
+	if (ice->use_hwkm &&
+	    bkey->size != QCOM_ICE_HWKM_WRAPPED_KEY_SIZE(ice->hwkm_version))
+		return -EINVAL;
 
-	return err;
+	return qcom_ice_program_wrapped_key(ice, bkey, data_unit_size, slot);
 }
 EXPORT_SYMBOL_GPL(qcom_ice_program_key_hwkm);
 
@@ -535,12 +604,15 @@ int qcom_ice_program_key(struct qcom_ice *ice,
 
 	/* Only AES-256-XTS has been tested so far. */
 	if (algorithm_id != QCOM_ICE_CRYPTO_ALG_AES_XTS ||
-	    key_size != QCOM_ICE_CRYPTO_KEY_SIZE_256) {
+	    key_size != QCOM_ICE_CRYPTO_KEY_SIZE_256 || ice->use_hwkm) {
 		dev_err_ratelimited(dev,
 				    "Unhandled crypto capability; algorithm_id=%d, key_size=%d\n",
 				    algorithm_id, key_size);
 		return -EINVAL;
 	}
+	if (!crypto_key || !data_unit_size || (data_unit_size & (data_unit_size - 1)) ||
+	    qcom_ice_validate_keyslot(ice, slot))
+		return -EINVAL;
 
 	memcpy(key.bytes, crypto_key, AES_256_XTS_KEY_SIZE);
 
@@ -561,24 +633,39 @@ EXPORT_SYMBOL_GPL(qcom_ice_program_key);
 int qcom_ice_evict_key(struct qcom_ice *ice, int slot)
 {
 	int hwkm_slot = slot;
+	int err;
+
+	if (qcom_ice_validate_keyslot(ice, slot))
+		return -EINVAL;
 
 #if IS_ENABLED(CONFIG_QTI_HW_KEY_MANAGER_V1)
 	return qcom_hwkm_invalidate_key(slot);
 #endif
 
 	if (ice->use_hwkm) {
-		hwkm_slot = translate_hwkm_slot(ice, slot);
-	/*
-	 * Ignore calls to evict key when HWKM is supported and hwkm init
-	 * is not yet done. This is to avoid the clearing all slots call
-	 * during a storage reset when ICE is still in legacy mode. HWKM slave
-	 * in ICE takes care of zeroing out the keytable on reset.
-	 */
-		if (!ice->hwkm_init_complete)
+		/*
+		 * Ignore calls to evict key when HWKM is supported and hwkm init
+		 * is not yet done. This is to avoid the clearing all slots call
+		 * during a storage reset when ICE is still in legacy mode. HWKM slave
+		 * in ICE takes care of zeroing out the keytable on reset.
+		 */
+		if (!ice->hwkm_init_complete) {
+			if (!slot && liuqin_probe_trace)
+				dev_info(ice->dev,
+					 "liuqin-init-trace: HWKM preinit eviction uses hardware-reset keytable clearing; no SCM clear\n");
 			return 0;
+		}
+		hwkm_slot = translate_hwkm_slot(ice, slot);
 	}
 
-	return qcom_scm_clear_ice_key(hwkm_slot, 0);
+	if (liuqin_probe_trace)
+		dev_info(ice->dev, "liuqin-init-trace: enter ice-scm-clear slot=%d hwkm_slot=%d\n",
+			 slot, hwkm_slot);
+	err = qcom_scm_clear_ice_key(hwkm_slot, 0);
+	if (liuqin_probe_trace)
+		dev_info(ice->dev, "liuqin-init-trace: return ice-scm-clear slot=%d errno=%d\n",
+			 slot, err);
+	return err;
 }
 EXPORT_SYMBOL_GPL(qcom_ice_evict_key);
 
@@ -638,25 +725,86 @@ free_key:
 }
 EXPORT_SYMBOL_GPL(qcom_ice_derive_sw_secret);
 
-static struct qcom_ice *qcom_ice_create(struct device *dev,
-					void __iomem *base)
+static bool qcom_ice_is_legacy_ufs(struct device *dev, const struct resource *res)
 {
+	return res->name && !strcmp(res->name, "ufs_ice") &&
+		of_device_is_compatible(dev->of_node, "qcom,ufshc");
+}
+
+static int qcom_ice_init_hwkm_mmio(struct qcom_ice_mmio *mmio,
+				 const struct resource *ice_res)
+{
+	struct qcom_ice *ice = &mmio->ice;
+	struct device *dev = ice->dev;
+	struct resource *res = NULL;
+	void __iomem *base;
+
+	if (!ice->use_hwkm)
+		return 0;
+
+	if (qcom_ice_is_legacy_ufs(dev, ice_res))
+		res = platform_get_resource_byname(to_platform_device(dev),
+						  IORESOURCE_MEM, "ufs_ice_hwkm");
+	if (res) {
+		if (res->end < res->start || (res->start & (sizeof(u32) - 1)) ||
+		    resource_size(res) < QCOM_ICE_HWKM_MMIO_MIN_SIZE ||
+		    (res->start <= ice_res->end && res->end >= ice_res->start)) {
+			dev_err(dev, "Invalid or overlapping HWKM register resource\n");
+			return -EINVAL;
+		}
+
+		base = devm_ioremap_resource(dev, res);
+		if (IS_ERR(base))
+			return PTR_ERR(base);
+		mmio->hwkm_base = base;
+		return 0;
+	}
+
+	/*
+	 * Modern bindings map ICE and HWKM as one sufficiently large region.
+	 * Legacy two-resource bindings must never extend an ioremap by arithmetic.
+	 */
+	if (mmio->ice_size < QCOM_ICE_HWKM_REG_OFFSET + QCOM_ICE_HWKM_MMIO_MIN_SIZE) {
+		dev_err(dev, "HWKM register range is not covered by the ICE mapping\n");
+		return -EINVAL;
+	}
+	mmio->hwkm_base = ice->base + QCOM_ICE_HWKM_REG_OFFSET;
+	return 0;
+}
+
+static struct qcom_ice *qcom_ice_create(struct device *dev,
+					void __iomem *base,
+					const struct resource *res)
+{
+	struct qcom_ice_mmio *mmio;
 	struct qcom_ice *engine;
+	bool available;
+	bool hwkm_requested;
+	int err;
+
+	if (!res || res->end < res->start || (res->start & (sizeof(u32) - 1)) ||
+	    resource_size(res) < QCOM_ICE_MMIO_MIN_SIZE)
+		return ERR_PTR(-EINVAL);
 
 	if (!qcom_scm_is_available())
 		return ERR_PTR(-EPROBE_DEFER);
 
-	if (!qcom_scm_ice_available()) {
+	liuqin_probe_enter(dev, "ice-scm-availability");
+	available = qcom_scm_ice_available();
+	liuqin_probe_return_bool(dev, "ice-scm-availability", available);
+	if (!available) {
 		dev_warn(dev, "ICE SCM interface not found\n");
 		return NULL;
 	}
 
-	engine = devm_kzalloc(dev, sizeof(*engine), GFP_KERNEL);
-	if (!engine)
+	mmio = devm_kzalloc(dev, sizeof(*mmio), GFP_KERNEL);
+	if (!mmio)
 		return ERR_PTR(-ENOMEM);
 
+	engine = &mmio->ice;
 	engine->dev = dev;
 	engine->base = base;
+	mmio->ice_size = resource_size(res);
 
 	engine->handle_clks = false;
 	engine->handle_clks = of_property_read_bool(dev->of_node,
@@ -678,15 +826,42 @@ static struct qcom_ice *qcom_ice_create(struct device *dev,
 			return ERR_CAST(engine->core_clk);
 	}
 
-	engine->use_hwkm = of_property_read_bool(dev->of_node,
-						 "qcom,ice-use-hwkm");
+	hwkm_requested = of_property_read_bool(dev->of_node, "qcom,ice-use-hwkm") ||
+		(legacy_ufs_hwkm && qcom_ice_is_legacy_ufs(dev, res));
+	engine->use_hwkm = hwkm_requested;
 
-	if (!qcom_ice_check_supported(engine))
+	liuqin_probe_enter(dev, "ice-version-fuses");
+	available = qcom_ice_check_supported(engine);
+	liuqin_probe_return_bool(dev, "ice-version-fuses", available);
+	if (!available)
 		return ERR_PTR(-EOPNOTSUPP);
+	if (hwkm_requested && !engine->use_hwkm)
+		return ERR_PTR(-EOPNOTSUPP);
+
+	liuqin_probe_enter(dev, "ice-hwkm-mmio");
+	err = qcom_ice_init_hwkm_mmio(mmio, res);
+	liuqin_probe_return(dev, "ice-hwkm-mmio", err);
+	if (err)
+		return ERR_PTR(err);
+	if (liuqin_probe_trace)
+		dev_info(dev, "liuqin-init-trace: ice use_hwkm=%u handle_clks=%u\n",
+			 engine->use_hwkm ? 1U : 0U, engine->handle_clks ? 1U : 0U);
 
 	dev_dbg(dev, "Registered Qualcomm Inline Crypto Engine\n");
 
 	return engine;
+}
+
+static struct resource *qcom_ice_get_legacy_resource(struct platform_device *pdev)
+{
+	struct resource *res;
+
+	res = platform_get_resource_byname(pdev, IORESOURCE_MEM, "ice");
+	/* Downstream UFS bindings use ufs_ice on the consumer, not a phandle. */
+	if (!res && of_device_is_compatible(pdev->dev.of_node, "qcom,ufshc"))
+		res = platform_get_resource_byname(pdev, IORESOURCE_MEM, "ufs_ice");
+
+	return res;
 }
 
 /**
@@ -694,8 +869,8 @@ static struct qcom_ice *qcom_ice_create(struct device *dev,
  * @dev: device pointer for the consumer device
  *
  * This function will provide an ICE instance either by creating one for the
- * consumer device if its DT node provides the 'ice' reg range and the 'ice'
- * clock (for legacy DT style). On the other hand, if consumer provides a
+ * consumer device if its DT node provides the 'ice' reg range (or 'ufs_ice'
+ * on a legacy qcom,ufshc consumer). On the other hand, if consumer provides a
  * phandle via 'qcom,ice' property to an ICE DT, the ICE instance will already
  * be created and so this function will return that instead.
  *
@@ -704,7 +879,7 @@ static struct qcom_ice *qcom_ice_create(struct device *dev,
  */
 struct qcom_ice *of_qcom_ice_get(struct device *dev)
 {
-	struct platform_device *pdev = to_platform_device(dev);
+	struct platform_device *pdev;
 	struct qcom_ice *ice;
 	struct device_node *node;
 	struct resource *res;
@@ -712,20 +887,21 @@ struct qcom_ice *of_qcom_ice_get(struct device *dev)
 
 	if (!dev || !dev->of_node)
 		return ERR_PTR(-ENODEV);
+	pdev = to_platform_device(dev);
 
 	/*
 	 * In order to support legacy style devicetree bindings, we need
 	 * to create the ICE instance using the consumer device and the reg
 	 * range called 'ice' it provides.
 	 */
-	res = platform_get_resource_byname(pdev, IORESOURCE_MEM, "ice");
+	res = qcom_ice_get_legacy_resource(pdev);
 	if (res) {
 		base = devm_ioremap_resource(&pdev->dev, res);
 		if (IS_ERR(base))
 			return ERR_CAST(base);
 
 		/* create ICE instance using consumer dev */
-		return qcom_ice_create(&pdev->dev, base);
+		return qcom_ice_create(&pdev->dev, base, res);
 	}
 
 	guard(mutex)(&ice_mutex);
@@ -774,7 +950,7 @@ static void qcom_ice_put(const struct qcom_ice *ice)
 {
 	struct platform_device *pdev = to_platform_device(ice->dev);
 
-	if (!platform_get_resource_byname(pdev, IORESOURCE_MEM, "ice"))
+	if (!qcom_ice_get_legacy_resource(pdev))
 		platform_device_put(pdev);
 }
 
@@ -821,6 +997,7 @@ static int qcom_ice_probe(struct platform_device *pdev)
 {
 	unsigned long phandle = pdev->dev.of_node->phandle;
 	struct qcom_ice *engine;
+	struct resource *res;
 	void __iomem *base;
 
 	guard(mutex)(&ice_mutex);
@@ -833,7 +1010,8 @@ static int qcom_ice_probe(struct platform_device *pdev)
 		return PTR_ERR(base);
 	}
 
-	engine = qcom_ice_create(&pdev->dev, base);
+	res = platform_get_resource(pdev, IORESOURCE_MEM, 0);
+	engine = qcom_ice_create(&pdev->dev, base, res);
 	if (IS_ERR(engine)) {
 		/* Store the error pointer for devm_of_qcom_ice_get() */
 		xa_store(&ice_handles, phandle, engine, GFP_KERNEL);

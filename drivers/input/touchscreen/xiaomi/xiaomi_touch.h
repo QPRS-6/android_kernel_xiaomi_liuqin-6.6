@@ -78,4 +78,27 @@ enum oneshot_sensor_type {
  */
 int notify_oneshot_sensor(enum oneshot_sensor_type sensor_type, int value);
 
+/*
+ * Vendor-compatible bridge for the MIUI TouchFeatureV2 HAL.
+ *
+ * The vendor /dev/xiaomi-touch ABI is a three-word request
+ * {touch_id, mode, value} and uses mode ids above 20000.  It is separate
+ * from the seven-mode UAPI above and is only wired to a touch driver that
+ * explicitly registers here.
+ */
+struct xiaomi_touch_modedata {
+	int (*set_mode_value)(int mode, int value);
+	int (*get_mode_value)(int mode, int value_type);
+};
+
+int xiaomitouch_register_modedata(struct xiaomi_touch_modedata *data);
+void xiaomitouch_unregister_modedata(struct xiaomi_touch_modedata *data);
+
+/*
+ * Publish the touch controller's pen connect strategy.  The MIUI pencil
+ * service reads /sys/class/touch/touch_dev/pen_connect_strategy and waits
+ * for the change notification before enabling pen streaming.
+ */
+int update_pen_connect_strategy_value(int enable);
+
 #endif

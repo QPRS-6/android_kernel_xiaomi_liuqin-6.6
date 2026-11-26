@@ -8,6 +8,7 @@
 #include <linux/of_device.h>
 #include <linux/platform_device.h>
 #include <linux/pinctrl/pinctrl.h>
+#include <linux/slab.h>
 
 #include "pinctrl-msm.h"
 
@@ -1925,20 +1926,82 @@ static const struct msm_pinctrl_soc_data waipio_vm_pinctrl = {
 	.egpio_func = 9,
 };
 
+/* Cape shares the pad/register and wake maps, but not every mux selection. */
+static const char * const cape_pll_clk_groups[] = { "gpio98", "gpio107" };
+static const struct msm_pingroup cape_gpio98 =
+	PINGROUP(98, pcie1_clkreqn, phase_flag13, pll_clk, NA, NA, NA, NA, NA,
+		 NA, 0xD2010, 5);
+
+static const struct msm_pinctrl_soc_data *cape_pinctrl_data(struct device *dev)
+{
+	struct msm_pinctrl_soc_data *data;
+	struct msm_pingroup *groups;
+	struct pinfunction *functions;
+	unsigned int i;
+
+	data = devm_kmemdup(dev, &waipio_pinctrl, sizeof(*data), GFP_KERNEL);
+	groups = devm_kmemdup(dev, waipio_groups, sizeof(waipio_groups), GFP_KERNEL);
+	functions = devm_kmemdup(dev, waipio_functions,
+				 sizeof(waipio_functions), GFP_KERNEL);
+	if (!data || !groups || !functions)
+		return ERR_PTR(-ENOMEM);
+
+	groups[98] = cape_gpio98;
+	functions[msm_mux_pll_clk].groups = cape_pll_clk_groups;
+	functions[msm_mux_pll_clk].ngroups = ARRAY_SIZE(cape_pll_clk_groups);
+
+	/* The stock Cape table has no selectable eGPIO mux on GPIO165..209. */
+	for (i = 165; i <= 209; i++) {
+		groups[i].funcs = devm_kmemdup(dev, waipio_groups[i].funcs,
+					     groups[i].nfuncs * sizeof(*groups[i].funcs),
+					     GFP_KERNEL);
+		if (!groups[i].funcs)
+			return ERR_PTR(-ENOMEM);
+		groups[i].funcs[9] = msm_mux_NA;
+	}
+	functions[msm_mux_egpio].groups = NULL;
+	functions[msm_mux_egpio].ngroups = 0;
+
+	/*
+	 * Keep egpio_func for normal mux ownership: the 5.10 Cape driver always
+	 * claimed egpio_enable when egpio_present was set. The 6.6 common code
+	 * gates that same ownership update on egpio_func, even for GPIO mode.
+	 * The unsupported virtual mux is unreachable through the groups above.
+	 */
+	data->groups = groups;
+	data->functions = functions;
+	return data;
+}
+
 static int waipio_pinctrl_probe(struct platform_device *pdev)
 {
 	const struct msm_pinctrl_soc_data *pinctrl_data;
+	int ret;
 
 	pinctrl_data = of_device_get_match_data(&pdev->dev);
 	if (!pinctrl_data)
 		return -EINVAL;
 
-	return msm_pinctrl_probe(pdev, pinctrl_data);
+	if (of_device_is_compatible(pdev->dev.of_node, "qcom,cape-pinctrl")) {
+		pinctrl_data = cape_pinctrl_data(&pdev->dev);
+		if (IS_ERR(pinctrl_data))
+			return PTR_ERR(pinctrl_data);
+	}
+
+	dev_info(&pdev->dev, "liuqin: tlmm probe start\n");
+	ret = msm_pinctrl_probe(pdev, pinctrl_data);
+	if (ret)
+		dev_err(&pdev->dev, "liuqin: tlmm probe err %d\n", ret);
+	else
+		dev_info(&pdev->dev, "liuqin: tlmm probe ready %u GPIOs\n",
+			 pinctrl_data->ngpios);
+	return ret;
 }
 
 static const struct of_device_id waipio_pinctrl_of_match[] = {
 	{ .compatible = "qcom,waipio-pinctrl", .data = &waipio_pinctrl},
 	{ .compatible = "qcom,waipio-vm-pinctrl", .data = &waipio_vm_pinctrl},
+	{ .compatible = "qcom,cape-pinctrl", .data = &waipio_pinctrl},
 	{ },
 };
 

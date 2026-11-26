@@ -65,6 +65,7 @@ void *panel_event_notifier_register(enum panel_event_notifier_tag tag,
 		struct drm_panel *panel,
 		panel_event_notifier_handler notif_handler, void *pvt_data);
 void panel_event_notifier_unregister(void *cookie);
+void panel_event_notifier_unregister_sync(void *cookie);
 void panel_event_notification_trigger(enum panel_event_notifier_tag tag,
 		 struct panel_event_notification *notification);
 
@@ -78,6 +79,9 @@ static inline void *panel_event_notifier_register(enum panel_event_notifier_tag 
 }
 
 static inline void panel_event_notifier_unregister(void *cookie)
+{
+}
+static inline void panel_event_notifier_unregister_sync(void *cookie)
 {
 }
 static inline void panel_event_notification_trigger(

@@ -3209,21 +3209,38 @@ static void dwc3_msm_set_clk_sel(struct dwc3_msm *mdwc)
 		dwc3_msm_switch_utmi(mdwc, 1);
 }
 
-static void *gadget_get_drvdata(struct usb_gadget *g)
+static struct usb_composite_dev *dwc3_msm_get_composite_dev(struct usb_gadget *g)
 {
-	return g->ep0->driver_data;
+	struct usb_composite_dev *cdev;
+
+	if (!g || !g->ep0)
+		return NULL;
+	/* Composite bind publishes cdev in both slots. EP0 alone can be absent
+	 * before bind, or retain an old pointer after gadget data is cleared.
+	 */
+	cdev = get_gadget_data(g);
+	if (!cdev || g->ep0->driver_data != cdev)
+		return NULL;
+	return cdev;
 }
 
 static int is_diag_enabled(struct usb_composite_dev *cdev)
 {
 	struct usb_configuration	*c;
+	struct usb_function *f;
+	const char *name;
+
+	if (!cdev)
+		return 0;
 
 	list_for_each_entry(c, &cdev->configs, list) {
-		struct usb_function *f;
-
-		f = c->interface[0];
-		if (!strcmp(f->fi->group.cg_item.ci_name, "ffs.diag"))
-			return 1;
+		list_for_each_entry(f, &c->functions, list) {
+			if (!f->fi)
+				continue;
+			name = f->fi->group.cg_item.ci_name;
+			if (name && !strcmp(name, "ffs.diag"))
+				return 1;
+		}
 	}
 
 	return 0;
@@ -3234,18 +3251,24 @@ static void dwc3_msm_update_imem_pid(struct dwc3 *dwc)
 	struct usb_composite_dev	*cdev = NULL;
 	struct dload_struct		local_diag_dload = { 0 };
 
-	if (!diag_dload || !dwc->gadget) {
-		pr_err("%s: diag_dload mem region not defined\n", __func__);
+	if (!diag_dload || !dwc || !dwc->gadget) {
+		pr_debug("%s: diagnostic cookie or gadget unavailable\n", __func__);
 		return;
 	}
 
-	cdev = gadget_get_drvdata(dwc->gadget);
+	cdev = dwc3_msm_get_composite_dev(dwc->gadget);
+	if (!cdev) {
+		/* Pullup callbacks can run before a composite gadget has bound. */
+		dev_info_ratelimited(dwc->dev,
+			"liuqin: usb diag cookie: composite context not ready\n");
+		return;
+	}
 
-	if (cdev->desc.idVendor == 0x05c6 && is_diag_enabled(cdev)) {
+	if (le16_to_cpu(cdev->desc.idVendor) == 0x05c6 && is_diag_enabled(cdev)) {
 		struct usb_gadget_string_container *uc;
 		struct usb_string *s;
 
-		local_diag_dload.pid = cdev->desc.idProduct;
+		local_diag_dload.pid = le16_to_cpu(cdev->desc.idProduct);
 		local_diag_dload.pid_magic = PID_MAGIC_ID;
 		local_diag_dload.serial_magic = SERIAL_NUM_MAGIC_ID;
 
@@ -3253,7 +3276,7 @@ static void dwc3_msm_update_imem_pid(struct dwc3 *dwc)
 			struct usb_gadget_strings **table;
 
 			table = (struct usb_gadget_strings **)uc->stash;
-			if (!table) {
+			if (!table || !*table) {
 				pr_err("%s: can't update dload cookie\n", __func__);
 				return;
 			}
@@ -6160,6 +6183,22 @@ static int dwc3_msm_parse_params(struct dwc3_msm *mdwc, struct device_node *node
 	struct device_node *diag_node, *wcd_node;
 	struct device	*dev = mdwc->dev;
 	int size = 0, i, ret = 0;
+	const __be32 *icc_raw;
+	int icc_bytes, k, n;
+	u32 icc_cells[6];
+
+	/* Capture the bootloader's live DT rather than guessing a NoC topology. */
+	icc_raw = of_get_property(dev->of_node, "interconnects", &icc_bytes);
+	if (icc_raw && !(icc_bytes % sizeof(*icc_raw))) {
+		for (k = 0; k < icc_bytes / sizeof(*icc_raw) && k < 18; k += 6) {
+			memset(icc_cells, 0, sizeof(icc_cells));
+			for (n = 0; n < 6 && k + n < icc_bytes / sizeof(*icc_raw); n++)
+				icc_cells[n] = be32_to_cpu(icc_raw[k + n]);
+			dev_info(dev, "liuqin: usb ICC raw%d %x %x %x %x %x %x\n", k,
+				 icc_cells[0], icc_cells[1], icc_cells[2], icc_cells[3],
+				 icc_cells[4], icc_cells[5]);
+		}
+	}
 
 	of_property_read_u32(node, "qcom,num-gsi-evt-buffs",
 				&mdwc->num_gsi_event_buffers);
@@ -6379,46 +6418,6 @@ static int vbus_regulator_get(struct dwc3_msm *mdwc)
 	mdwc->vbus_reg = NULL;
 
 	return 0;
-}
-
-/*
- * LIUQIN bring-up: a host disables the port after a failed enumeration and
- * only re-tries after a real detach. Our gadget comes up long after the boot,
- * so a cable that stayed plugged all along is never re-detected. Do a clean
- * detach/attach cycle a few times after probe so the host sees a fresh device.
- */
-static struct delayed_work liuqin_replug_work;
-static struct dwc3_msm *liuqin_replug_mdwc;
-static int liuqin_replug_left = 3;
-
-static void liuqin_replug(struct work_struct *w)
-{
-	struct dwc3 *dwc;
-
-	if (!liuqin_replug_mdwc || !liuqin_replug_mdwc->dwc3)
-		return;
-
-	dwc = platform_get_drvdata(liuqin_replug_mdwc->dwc3);
-	if (!dwc || !dwc->gadget)
-		goto again;
-
-	/*
-	 * Drive the pullup directly instead of going through
-	 * usb_udc_vbus_handler(): the UDC core refuses to reconnect while
-	 * udc->allow_connect is 0, which leaves the device detached for good.
-	 */
-	dev_err(dwc->dev, "liuqin: replug %d detach\n", liuqin_replug_left);
-	dwc->gadget->ops->pullup(dwc->gadget, 0);
-	msleep(500);
-	dev_err(dwc->dev, "liuqin: replug %d attach, run %d\n", liuqin_replug_left,
-		dwc->gadget->ops->pullup(dwc->gadget, 1));
-	msleep(50);
-	dev_err(dwc->dev, "liuqin: replug %d state run %d\n", liuqin_replug_left,
-		!!(dwc3_readl(dwc->regs, DWC3_DCTL) & DWC3_DCTL_RUN_STOP));
-
-again:
-	if (--liuqin_replug_left > 0)
-		schedule_delayed_work(&liuqin_replug_work, msecs_to_jiffies(12000));
 }
 
 static int dwc3_msm_probe(struct platform_device *pdev)
@@ -6706,11 +6705,6 @@ static int dwc3_msm_probe(struct platform_device *pdev)
 		dev_err(dev, "liuqin: role set device (%d), vbus_active %d\n",
 			ret, mdwc->vbus_active);
 	}
-
-	/* LIUQIN bring-up: give the host a fresh attach after the boot. */
-	liuqin_replug_mdwc = mdwc;
-	INIT_DELAYED_WORK(&liuqin_replug_work, liuqin_replug);
-	schedule_delayed_work(&liuqin_replug_work, msecs_to_jiffies(12000));
 
 	/* Add pm_qos with default mode intially */
 	if (mdwc->pm_qos_latency)

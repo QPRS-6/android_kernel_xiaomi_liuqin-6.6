@@ -743,6 +743,12 @@ static int pmic_glink_remove(struct platform_device *pdev)
 }
 
 static const struct of_device_id pmic_glink_of_match[] = {
+	/* LIUQIN: the vendor DT names the ADSP charger glink node
+	 * "qcom,pmic-glink"; match it so the 5.10-proven QTI charger protocol
+	 * (qti_battery_charger) is used instead of the upstream battmgr one,
+	 * which mis-decodes this older charger firmware.
+	 */
+	{ .compatible = "qcom,pmic-glink" },
 	{ .compatible = "qcom,qti-pmic-glink" },
 	{}
 };

@@ -13,6 +13,7 @@
 #include <linux/module.h>
 #include <linux/slab.h>
 #include <linux/qcom-iommu-util.h>
+#include <linux/qcom-dma-mapping.h>
 #include <linux/iova.h>
 #include <linux/qcom-io-pgtable.h>
 #include <trace/hooks/iommu.h>
@@ -767,7 +768,10 @@ static void init_iovad_attr(void *unused, struct device *dev,
 	u32 shift;
 
 	node = dev->of_node;
-	if (of_property_read_bool(node, "qcom,iova-best-fit"))
+	/* Stock Cape VIDC enabled best-fit before its first DMA map. */
+	if (of_property_read_bool(node, "qcom,iova-best-fit") ||
+	    (of_machine_is_compatible("qcom,cape") &&
+	     of_device_is_compatible(node, "qcom,msm-vidc,context-bank")))
 		iovad_set_best_fit_iova(iovad);
 
 	if (!of_property_read_u32(node, "qcom,iova-max-align-shift", &shift))
@@ -913,6 +917,21 @@ static void __qcom_limit_align_shift(void *data, struct iova_domain *iovad,
 #if (defined(CONFIG_TRACEPOINTS) && defined(CONFIG_ANDROID_VENDOR_HOOKS) && \
 	defined(CONFIG_ANDROID_VENDOR_OEM_DATA)) && \
 	!IS_ENABLED(CONFIG_QTVM_IOMMU_TRACE_HOOKS)
+static void qcom_iommu_dma_info_to_prot(void *unused, unsigned long attrs,
+		int *prot)
+{
+	if (attrs & DMA_ATTR_SYS_CACHE)
+		*prot |= IOMMU_SYS_CACHE;
+	if (attrs & DMA_ATTR_SYS_CACHE_NWA)
+		*prot |= IOMMU_SYS_CACHE_NWA;
+}
+
+static int register_iommu_dma_info_to_prot_vh(void)
+{
+	return register_trace_android_rvh_iommu_dma_info_to_prot(
+			qcom_iommu_dma_info_to_prot, NULL);
+}
+
 static void register_iommu_iovad_init_alloc_algo_vh(void)
 {
 	if (register_trace_android_rvh_iommu_iovad_init_alloc_algo(
@@ -936,6 +955,11 @@ static void register_iommu_limit_align_shift(void)
 	}
 }
 #else
+static int register_iommu_dma_info_to_prot_vh(void)
+{
+	return 0;
+}
+
 static void register_iommu_iovad_init_alloc_algo_vh(void)
 {
 }
@@ -1017,6 +1041,12 @@ static int __init qcom_iommu_util_init(void)
 		}
 	}
 
+	/* Register this fallible hook before the existing permanent hooks. */
+	ret = register_iommu_dma_info_to_prot_vh();
+	if (ret) {
+		pr_err("qcom-iommu-util: DMA protection hook failed: %d\n", ret);
+		goto out_undo;
+	}
 	register_iommu_iovad_init_alloc_algo_vh();
 	register_iommu_alloc_insert_iova_vh();
 	register_iommu_limit_align_shift();
