@@ -59,3 +59,14 @@
 触摸 proc 警告、UFS -22 刷屏、音频 IRQ 警告、相机/视频/EVA 误报和
 RSC 清理警告。PMIC/SPMI、AOSS mailbox、DSI devm_clk_put 和 SELinux
 策略属于下一层问题，需要单独证据和 DT/策略改动，不能用降日志级别掩盖。
+
+## 后续验证：首屏偶发灰屏（2026-11-26）
+
+v03 与 release 都会偶发“第一屏整屏变灰再恢复”，系统进入后完全正常。
+用同一个 release Image 构建了仅关闭 `CONFIG_DRM_SIMPLEDRM` / `CONFIG_FB_SIMPLE`
+的测试 boot，灰屏**仍然存在**，因此不是 simpledrm 清屏/退出造成的。
+
+剩余最可能来源是 vendor `msm_drm` / DSI panel 初始化时的 panel reset 或
+backlight 交接。该路径属于冻结的 vendor display 模块，本轮不为外观问题修改，
+也不通过关闭 ESD/背光/显示保护来掩盖。结论：属于 6.6 显示交接的既有外观
+问题，不是 release 回归，不影响启动和系统使用。
