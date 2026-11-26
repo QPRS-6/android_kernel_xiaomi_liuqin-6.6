@@ -15,7 +15,6 @@
 /* #define VERBOSE_DEBUG */
 
 #include <linux/blkdev.h>
-#include <linux/delay.h>
 #include <linux/pagemap.h>
 #include <linux/export.h>
 #include <linux/fs_parser.h>
@@ -385,9 +384,6 @@ static ssize_t ffs_ep0_write(struct file *file, const char __user *buf,
 			ffs->state = FFS_ACTIVE;
 			mutex_unlock(&ffs->mutex);
 
-			/* LIUQIN bring-up: from here on the UDC write can bind. */
-			pr_err("liuqin: ffs %s active\n", ffs->dev_name ?: "?");
-
 			ret = ffs_ready(ffs);
 			if (ret < 0) {
 				ffs->state = FFS_CLOSING;
@@ -614,9 +610,6 @@ static int ffs_ep0_open(struct inode *inode, struct file *file)
 
 	if (ffs->state == FFS_CLOSING)
 		return -EBUSY;
-
-	pr_err("liuqin: ffs %s ep0 opened by %s\n",
-	       ffs->dev_name ?: "?", current->comm);
 
 	file->private_data = ffs;
 	ffs_data_opened(ffs);
@@ -1567,14 +1560,9 @@ static int ffs_fs_get_tree(struct fs_context *fc)
 
 	ret = ffs_acquire_dev(ffs->dev_name, ffs);
 	if (ret) {
-		/* LIUQIN bring-up: this is what "mount functionfs adb ..." hits
-		 * when the configfs instance is missing. */
-		pr_err("liuqin: ffs mount %s failed: %d\n", ffs->dev_name, ret);
 		ffs_data_put(ffs);
 		return ret;
 	}
-
-	pr_err("liuqin: ffs %s mounted\n", ffs->dev_name);
 
 	ctx->ffs_data = ffs;
 	return get_tree_nodev(fc, ffs_sb_fill);
@@ -3049,26 +3037,6 @@ static inline struct f_fs_opts *ffs_do_functionfs_bind(struct usb_function *f,
 	func->gadget = c->cdev->gadget;
 
 	/*
-	 * LIUQIN bring-up: Android writes the UDC as soon as the gadget exists,
-	 * which is usually before adbd has pushed its descriptors into ep0.
-	 * functionfs_bind() then fails with -EBADFD and init never retries, so
-	 * wait here (process context) for the daemon to finish.
-	 */
-	if (ffs_data->state != FFS_ACTIVE) {
-		int i;
-
-		pr_err("liuqin: ffs bind %s waiting, state %d desc_ready %d refcnt %d\n",
-		       ffs_data->dev_name ?: "?", ffs_data->state,
-		       ffs_opts->dev->desc_ready, ffs_opts->refcnt);
-
-		for (i = 0; i < 100 && ffs_data->state != FFS_ACTIVE; i++)
-			msleep(100);
-
-		pr_err("liuqin: ffs bind %s waited %d ms, state %d\n",
-		       ffs_data->dev_name ?: "?", i * 100, ffs_data->state);
-	}
-
-	/*
 	 * in drivers/usb/gadget/configfs.c:configfs_composite_bind()
 	 * configurations are bound in sequence with list_for_each_entry,
 	 * in each configuration its functions are bound in sequence
@@ -3077,12 +3045,8 @@ static inline struct f_fs_opts *ffs_do_functionfs_bind(struct usb_function *f,
 	 */
 	if (!ffs_opts->refcnt) {
 		ret = functionfs_bind(func->ffs, c->cdev);
-		if (ret) {
-			pr_err("liuqin: ffs bind %s functionfs_bind -> %d (state %d, bound %d)\n",
-			       func->ffs->dev_name ?: "?", ret, func->ffs->state,
-			       test_bit(FFS_FL_BOUND, &func->ffs->flags));
+		if (ret)
 			return ERR_PTR(ret);
-		}
 	}
 	ffs_opts->refcnt++;
 	func->function.strings = func->ffs->stringtabs;
@@ -3095,13 +3059,6 @@ static int _ffs_func_bind(struct usb_configuration *c,
 {
 	struct ffs_function *func = ffs_func_from_usb(f);
 	struct ffs_data *ffs = func->ffs;
-
-	/*
-	 * LIUQIN bring-up: -EBADFD used to come out of here, so keep reporting
-	 * what the daemon had managed to write at bind time.
-	 */
-	pr_err("liuqin: ffs func_bind %s state %d eps %d\n",
-	       ffs->dev_name ?: "?", ffs->state, ffs->eps_count);
 
 	const int full = !!func->ffs->fs_descs_count;
 	const int high = !!func->ffs->hs_descs_count;
@@ -3270,8 +3227,6 @@ static int ffs_func_bind(struct usb_configuration *c,
 		return PTR_ERR(ffs_opts);
 
 	ret = _ffs_func_bind(c, f);
-	pr_err("liuqin: ffs %s _ffs_func_bind -> %d\n",
-	       func->ffs ? (func->ffs->dev_name ?: "?") : "?", ret);
 	if (ret && !--ffs_opts->refcnt)
 		functionfs_unbind(func->ffs);
 
