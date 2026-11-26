@@ -384,13 +384,13 @@ PLATFORM_DTB=/tmp/v03-vb/dtb ./pack-liuqin.sh --no-vendor-dlkm
 
 ### 7.2 vendor_dlkm 说明
 
-liuqin 的 `vendor_dlkm` 只有 27 MiB，模块实际放在 vendor_boot ramdisk 中。因此 release 打包使用：
+liuqin 的 `vendor_dlkm` 只有 27 MiB，6.6 模块由 `vendor_boot` ramdisk 提供。因此 release 无需单独生成 `vendor_dlkm.img`：
 
 ```bash
 ./pack-liuqin.sh --no-vendor-dlkm
 ```
 
-不要为了“多放模块”去改分区大小或把模块塞进 `vendor_dlkm`。
+**不要删除平板上的 `vendor_dlkm_a` 逻辑分区。** HyperOS 的 `fstab.qcom` 仍要求首阶段按 slot 和 AVB 挂载它。实机 `/proc/1/mountinfo` 显示底层是只读 EROFS，随后 `/dev/liuqin-module-handoff/modules` 的 tmpfs 目录绑定到 `/vendor_dlkm/lib/modules`；`/vendor/lib/modules` 也链接到这个目录。运行中在此看到的是交接后的 6.6 模块，不能据此认定底层分区为空。省略主机生成的镜像即可，不需要改分区或 fstab。
 
 ### 7.3 复现当前 release 的 ramdisk
 
