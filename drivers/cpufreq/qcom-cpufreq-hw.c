@@ -566,6 +566,8 @@ static const struct qcom_cpufreq_soc_data epss_pdmem_soc_data = {
 
 static const struct of_device_id qcom_cpufreq_hw_match[] = {
 	{ .compatible = "qcom,cpufreq-hw", .data = &qcom_soc_data },
+	/* Stock Qualcomm DTs (including liuqin) use the downstream spelling. */
+	{ .compatible = "qcom,cpufreq-hw-epss", .data = &epss_soc_data },
 	{ .compatible = "qcom,cpufreq-epss", .data = &epss_soc_data },
 	{ .compatible = "qcom,cpufreq-epss-pdmem", .data = &epss_pdmem_soc_data },
 	{}
