@@ -54,6 +54,42 @@
  */
 static DEFINE_MUTEX(deferred_probe_mutex);
 static LIST_HEAD(deferred_probe_pending_list);
+
+/**
+ * deferred_probe_dump - log every device still waiting for its supplier.
+ *
+ * liuqin: audio/camera platform devices never bind on the 6.6 port; dumping
+ * the pending list tells us which supplier never shows up.
+ */
+int deferred_probe_names(char *buf, size_t len)
+{
+	struct device_private *private;
+	size_t off = 0;
+	int count = 0;
+
+	if (!buf || !len)
+		return 0;
+
+	mutex_lock(&deferred_probe_mutex);
+	list_for_each_entry(private, &deferred_probe_pending_list, deferred_probe) {
+		struct device *dev = private->device;
+		int written;
+
+		written = scnprintf(buf + off, len - off, "%s%s%s\n",
+				    dev_name(dev),
+				    private->deferred_probe_reason ? " | " : "",
+				    private->deferred_probe_reason ?: "");
+		if (!written)
+			break;
+		off += written;
+		count++;
+		if (off >= len)
+			break;
+	}
+	mutex_unlock(&deferred_probe_mutex);
+	return count;
+}
+EXPORT_SYMBOL_GPL(deferred_probe_names);
 static LIST_HEAD(deferred_probe_active_list);
 static atomic_t deferred_trigger_count = ATOMIC_INIT(0);
 static bool initcalls_done;

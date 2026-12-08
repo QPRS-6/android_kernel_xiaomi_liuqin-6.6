@@ -716,6 +716,13 @@ config HID_MONTEREY
 	help
 	Support for Monterey Genius KB29E.
 
+config HID_NANOSIC
+	tristate "Nanosic WN8030 magnetic keyboard bridge"
+	depends on I2C && GPIOLIB && OF
+	help
+	  Support the Nanosic WN8030 I2C bridge for the detachable magnetic
+	  keyboard and touchpad on the Xiaomi Pad 6 Pro.
+
 config HID_MULTITOUCH
 	tristate "HID Multitouch panels"
 	help

@@ -76,6 +76,20 @@ if [ -n "${BOOT_RAMDISK:-}" ]; then
 	msg "using explicit test boot ramdisk: ${SELECTED_BOOT_RAMDISK}"
 fi
 
+# The 6.6 first boot can spend >60 s in ART's first-boot dexopt under I/O
+# pressure; the framework watchdog then kills and restarts system_server before
+# the package update can finish.  Scale the framework timeouts exactly like a
+# slow emulator.  Set BOOT_TIMEOUT_MULTIPLIER=0 only for a controlled test that
+# deliberately wants the stock 1x timeout.
+BOOT_TIMEOUT_MULTIPLIER="${BOOT_TIMEOUT_MULTIPLIER:-10}"
+if [ "${BOOT_TIMEOUT_MULTIPLIER}" != 0 ]; then
+	msg "scaling framework watchdog timeouts: ro.hw_timeout_multiplier=${BOOT_TIMEOUT_MULTIPLIER}"
+	python3 "${TOOLS}/add_boot_prop.py" \
+		"${SELECTED_BOOT_RAMDISK}" "${WORK_DIR}/boot/ramdisk.timeout" \
+		"ro.hw_timeout_multiplier=${BOOT_TIMEOUT_MULTIPLIER}"
+	SELECTED_BOOT_RAMDISK="${WORK_DIR}/boot/ramdisk.timeout"
+fi
+
 # unpack_bootimg prints the arguments needed to rebuild the image; reuse the
 # version fields and build the rest ourselves (the stock cmdline is empty and
 # quoting its empty value through the shell is fragile)

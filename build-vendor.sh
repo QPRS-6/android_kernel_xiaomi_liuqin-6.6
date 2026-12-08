@@ -73,14 +73,25 @@ build_camera() {
 	msg "camera-kernel -> camera"
 	"${KMAKE[@]}" M="${QCOM}/camera-kernel" \
 		CAMERA_KERNEL_ROOT="${QCOM}/camera-kernel" \
+		SYNX_ROOT="${QCOM}/synx-kernel" \
 		KERNEL_ROOT="${KERNEL_DIR}" MODNAME=camera \
-		KBUILD_EXTRA_SYMBOLS="${QCOM}/mmrm-driver/Module.symvers"
+		KBUILD_EXTRA_SYMBOLS="${QCOM}/mmrm-driver/Module.symvers ${QCOM}/synx-kernel/Module.symvers"
 }
 
 build_cvp() {
 	msg "cvp-kernel"
 	"${KMAKE[@]}" M="${QCOM}/cvp-kernel" \
 		KBUILD_EXTRA_SYMBOLS="${QCOM}/mmrm-driver/Module.symvers"
+}
+
+build_launch_boost() {
+	msg "launch-boost"
+	"${KMAKE[@]}" M="${QCOM}/launch-boost" KBUILD_EXTRA_SYMBOLS=
+}
+
+build_smcinvoke() {
+	msg "smcinvoke"
+	"${KMAKE[@]}" M="${QCOM}/smcinvoke" KBUILD_EXTRA_SYMBOLS=
 }
 
 build_synx() {
@@ -140,9 +151,11 @@ build_vendor_ramdisk() {
 	# loses them and init exits before it can mount /system, even if every
 	# module loads correctly. Never copy the stock 5.10 modules themselves.
 	local restore_args=()
-	# A failed mount during bring-up must not format metadata/userdata (and
-	# erase encryption keys) just because the stock fstab says formattable.
-	[ "${ALLOW_FORMAT:-0}" = 1 ] || restore_args+=(--no-format)
+	# Keep the stock 5.10 formattable flags. fs_mgr only formats a partition
+	# that has no usable filesystem; removing the flags makes a clean first
+	# boot (erased metadata/userdata) fail instead. ALLOW_FORMAT=0 is a
+	# bring-up-only opt-out that must not be used for release images.
+	[ "${ALLOW_FORMAT:-1}" = 1 ] || restore_args+=(--no-format)
 	python3 "${KERNEL_DIR}/tools/liuqin/restore_vendor_ramdisk.py" \
 		"${restore_args[@]}" "${STOCK_DIR}/vendor_boot.img" "${RAMDISK_STAGE}"
 
@@ -238,8 +251,10 @@ all)
 	build_display
 	build_audio
 	build_video
-	build_camera
 	build_synx
+	build_smcinvoke
+	build_launch_boost
+	build_camera
 	build_eva
 	collect
 	;;
@@ -247,11 +262,13 @@ mmrm) build_mmrm ;;
 display) build_display ;;
 audio) build_audio ;;
 video) build_video ;;
-camera) build_camera ;;
+camera) build_synx; build_camera ;;
 cvp) build_cvp ;;
 synx) build_synx ;;
+smcinvoke) build_smcinvoke ;;
+launch-boost) build_launch_boost ;;
 eva) build_eva ;;
 collect) collect ;;
 ramdisk) build_vendor_ramdisk ;;
-*) die "usage: $0 [all|mmrm|display|audio|video|camera|cvp|eva|collect|ramdisk]" ;;
+*) die "usage: $0 [all|mmrm|display|audio|video|camera|cvp|synx|smcinvoke|launch-boost|eva|collect|ramdisk]" ;;
 esac

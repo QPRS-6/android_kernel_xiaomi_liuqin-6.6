@@ -118,7 +118,7 @@ static int ispv3_mmap(struct file *file, struct vm_area_struct *vma)
 		return -EINVAL;
 
 	vma->vm_page_prot = pgprot_noncached(vma->vm_page_prot);
-	vma->vm_flags |= VM_IO | VM_DONTEXPAND | VM_DONTDUMP;
+	vm_flags_set(vma, VM_IO | VM_DONTEXPAND | VM_DONTDUMP);
 
 	ret = io_remap_pfn_range(vma, vma->vm_start, paddr >> PAGE_SHIFT,
 				 vsize, vma->vm_page_prot);

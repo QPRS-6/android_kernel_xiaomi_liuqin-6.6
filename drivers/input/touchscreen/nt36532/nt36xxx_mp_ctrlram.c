@@ -2808,7 +2808,6 @@ return:
 *******************************************************/
 int32_t nvt_mp_proc_init(void)
 {
-	remove_proc_entry("nvt_selftest", NULL);
 	NVT_proc_selftest_entry = proc_create("nvt_selftest", 0444, NULL, &nvt_selftest_fops);
 	if (NVT_proc_selftest_entry == NULL) {
 		NVT_ERR("create /proc/nvt_selftest Failed!\n");
@@ -2817,7 +2816,6 @@ int32_t nvt_mp_proc_init(void)
 		NVT_LOG("create /proc/nvt_selftest Succeeded!\n");
 	}
 
-	remove_proc_entry("tp_selftest", NULL);
 	NVT_proc_aftersales_test_entry = proc_create("tp_selftest", 0644, NULL, &nvt_aftersales_test_ops);
 	if (NVT_proc_aftersales_test_entry == NULL) {
 		NVT_ERR("create /proc/tp_selftest Failed!\n");

@@ -1379,6 +1379,7 @@ int switch_pen_input_device(void)
 /* MIUI TouchFeatureV2 mode ids used by the pen service. */
 #define NVT_VENDOR_MODE_STYLUS_POSTURE 20036
 #define NVT_VENDOR_MODE_PEN 20
+#define NVT_PEN_ID_OS4 3
 
 static int nvt_vendor_set_mode_value(int mode, int value)
 {
@@ -1409,19 +1410,17 @@ static int nvt_vendor_set_mode_value(int mode, int value)
 	case NVT_VENDOR_MODE_PEN:
 		/* Vendor value: bit4 = connected, low nibble = pen generation. */
 		id = value & 0x0f;
-		if (id != 1 && id != 2)
+		if (value < 0 || (id != 1 && id != 2 && id != NVT_PEN_ID_OS4))
 			return -EINVAL;
 		mutex_lock(&ts->lock);
-		if (value >> 4) {
+		/* Match the legacy connection strategy: generation one shields the pen. */
+		if (id == 1) {
+			ts->pen_shield_flag = !!(value >> 4);
+		} else if (value >> 4) {
 			if (ts->pen_count < 100)
 				ts->pen_count++;
-			if (id == 2)
-				ts->pen_shield_flag = true;
-		} else {
-			if (ts->pen_count > 0)
-				ts->pen_count--;
-			if (id == 2)
-				ts->pen_shield_flag = false;
+		} else if (ts->pen_count > 0) {
+			ts->pen_count--;
 		}
 		ts->pen_bluetooth_connect = ts->pen_shield_flag ?
 					    false : (ts->pen_count > 0);
@@ -2828,19 +2827,22 @@ static int nvt_set_cur_value(int nvt_mode, int nvt_value)
 		return 0;
 	} else if (nvt_mode == Touch_Pen_ENABLE && ts && nvt_value >= 0) {
 #if defined(NVT_PEN_CONNECT_STRATEGY)
+		int pen_id = nvt_value & 0x0f;
+
+		/* HyperOS 4 uses 0x13/0x03 for connect/disconnect. */
 		if(!!(nvt_value >> 4)) {
 			/* connect logic */
-			if((nvt_value & 0x0F) == 2){
+			if (pen_id == 2 || pen_id == NVT_PEN_ID_OS4) {
 				ts->pen_count ++ ;
-			} else if((nvt_value & 0x0F) == 1) {
+			} else if (pen_id == 1) {
 				ts->pen_shield_flag = 1;//shield K81P
 				NVT_LOG("Xiaomi stylus Generation one connect, sheild pen connection");
 			}
 		} else {
 			/* disconnect logic */
-			if((nvt_value & 0x0F) == 2){
+			if (pen_id == 2 || pen_id == NVT_PEN_ID_OS4) {
 				ts->pen_count -- ;
-			} else if((nvt_value & 0x0F) == 1) {
+			} else if (pen_id == 1) {
 				ts->pen_shield_flag = 0;//open it
 				NVT_LOG("Xiaomi stylus Generation one disconnect, open pen connection");
 			}
@@ -4210,12 +4212,12 @@ err_create_set_touchfeature_work_queue:
 err_alloc_work_thread_failed:
 
 #if NVT_TOUCH_MP
-	nvt_mp_proc_deinit();
 err_mp_proc_init_failed:
+	nvt_mp_proc_deinit();
 #endif
 #if NVT_TOUCH_EXT_PROC
-	nvt_extra_proc_deinit();
 err_extra_proc_init_failed:
+	nvt_extra_proc_deinit();
 #endif
 #if NVT_TOUCH_PROC
 	nvt_flash_proc_deinit();

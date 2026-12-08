@@ -51,6 +51,8 @@ import /product/etc/init
 
 # This action is registered before imported actions, not an override service.
 on early-init
+    write /proc/sys/vm/watermark_scale_factor 100
+    setprop ro.lmk.delay_monitors_until_boot true
     mount none /vendor /dev/liuqin-module-handoff/vendor-original bind
     mount overlay overlay /vendor ro lowerdir=/dev/liuqin-module-handoff/vendor-lower:/dev/liuqin-module-handoff/vendor-original
     mount none /dev/liuqin-module-handoff/modules /vendor_dlkm/lib/modules bind
@@ -62,6 +64,17 @@ on property:vendor.all.modules.ready=1
 
 on early-fs
     write /dev/kmsg "liuqin-module-handoff: genuine early-fs action reached"
+
+# OrangeFox/TWRP creates an empty root-owned locksettings.db when it mounts
+# /data.  system_server (uid 1000) then cannot open it and crash-loops at
+# TrustManagerService.  Change the owner only; never delete a valid database.
+on post-fs-data
+    chown system system /data/system/locksettings.db
+
+# First boot under the 6.6 kernel can spend longer than the framework's
+# default watchdog window in ART's first-boot dexopt.  Do not reduce dexopt
+# concurrency here: the stock value finishes sooner, and pack-liuqin.sh scales
+# ro.hw_timeout_multiplier so system_server is not killed while it waits.
 
 # Keep the diagnostic safety gate closed unless this build explicitly requests
 # release. New builds do not inherit a previous trial's fs authorization.
@@ -257,7 +270,8 @@ def dependency_rows(data):
 
 
 def make_plan(module_dir, vendor_source, handoff_module=None, kernel_copy=False,
-              extra_modules=(), release_fs_guard=False, second_stage_requests=None):
+              extra_modules=(), release_fs_guard=False, second_stage_requests=None,
+              no_format=False):
     """Hash/copy the entire genuine inventory, independently of loader requests.
 
     None keeps the previous single-request compatibility behavior. An explicit
@@ -294,9 +308,17 @@ def make_plan(module_dir, vendor_source, handoff_module=None, kernel_copy=False,
         raise ValueError("unexpected original vendor load list/order")
     for line in load.decode("ascii").splitlines():
         module_basename(line)
-    protected, changes = disable_format_flags(ordinary_bytes(vendor_source / "fstab.qcom"))
+    installed_fstab = ordinary_bytes(vendor_source / "fstab.qcom")
+    stripped_fstab, changes = disable_format_flags(installed_fstab)
     if changes != 3:
         raise ValueError("unexpected installed fstab format flags; investigate before packing")
+    if no_format:
+        protected = stripped_fstab
+    else:
+        # Keep the stock 5.10 formattable flags.  fs_mgr only formats a
+        # partition when it has no usable filesystem; dropping the flags
+        # prevents a first boot after /metadata or /data was erased.
+        protected = installed_fstab
     # Only matching 6.6 files are provided; there is no fallback to hidden 5.10
     # files. The original stock request list remains in vendor_source for audit.
     files = [File(f"/lib/modules/{path.name}", f"modules/{path.name}",
@@ -359,7 +381,7 @@ def manifest_header(files, release="6.6.144-4k+", build=164):
     for file in files:
         entry = file.entry()
         if (re.fullmatch(r"/lib/modules/[A-Za-z0-9_-]+\.ko|/" + PREFIX + r"/[A-Za-z0-9_.-]+", file.source) is None or
-                file.destination in seen or re.fullmatch(r"(?:modules/)?[A-Za-z0-9_.-]+|vendor-lower/etc/fstab\.qcom", file.destination) is None):
+                file.destination in seen or re.fullmatch(r"(?:modules/)?[A-Za-z0-9_.-]+|vendor-lower/etc/(?:fstab\.qcom|wifi/WCNSS_qcom_cfg\.ini)", file.destination) is None):
             raise ValueError("unsafe/duplicate fixed helper manifest path")
         expected_labels = ((ROOT_LABEL, CONFIG_LABEL) if file.destination == "init.rc" else
                            (CONFIG_LABEL,) if file.destination in ("fstab.qcom", "vendor-lower/etc/fstab.qcom") else
@@ -691,6 +713,8 @@ def main():
     parser.add_argument("--kernel-config", type=Path, help="matching config; required for --kernel-copy")
     parser.add_argument("--release-fs-guard", action="store_true",
                         help="explicitly approved fs trial only; allow installed mount_all (default: stopped)")
+    parser.add_argument("--no-format", action="store_true",
+                        help="strip fs_mgr formattable flags (bring-up only; breaks first boot on erased metadata/data)")
     parser.add_argument("--extra-module", type=Path, action="append", default=[],
                         help="additional genuine 6.6 module to add to the ramdisk/plan")
     parser.add_argument("--expected-build", type=int, default=164)
@@ -700,7 +724,7 @@ def main():
             parser.error("--kernel-copy requires --kernel-config and refuses --helper")
         validate_kernel_copy_config(ordinary_bytes(args.kernel_config).decode())
     files = make_plan(args.module_dir, args.vendor_source, args.handoff_module, args.kernel_copy,
-                      args.extra_module, args.release_fs_guard)
+                      args.extra_module, args.release_fs_guard, no_format=args.no_format)
     if not any((args.input_ramdisk, args.helper, args.output_ramdisk)):
         write_plan(files, args.plan_dir, build=args.expected_build)
         print(f"Prepared fixed {len(files)}-file helper manifest; no image/flash/device operations")

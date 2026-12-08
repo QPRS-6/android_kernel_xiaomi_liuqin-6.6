@@ -1002,7 +1002,7 @@ component_empty:
 	return -EINVAL;
 
 component_not_found:
-	dev_dbg(card->dev, "ASoC: Component %s not found for link %s\n", dlc->name, link->name);
+	dev_err(card->dev, "ASoC: Component %s (node %pOF) not found for link %s\n", dlc->name, dlc->of_node, link->name);
 	return -EPROBE_DEFER;
 
 dai_empty:

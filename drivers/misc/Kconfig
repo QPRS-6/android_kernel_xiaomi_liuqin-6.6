@@ -626,4 +626,10 @@ source "drivers/misc/uacce/Kconfig"
 source "drivers/misc/pvpanic/Kconfig"
 source "drivers/misc/mchp_pci1xxxx/Kconfig"
 source "drivers/misc/hwid/Kconfig"
+config NTSYNC
+	tristate "NT synchronization primitive emulation"
+	help
+	  This driver provides in-kernel emulation of Windows NT synchronization
+	  primitives. Wine can use it through /dev/ntsync.
+
 endmenu

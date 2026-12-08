@@ -1472,6 +1472,15 @@ static int ufs_qcom_set_dme_vs_core_clk_ctrl_max_freq_mode(struct ufs_hba *hba)
 	case 150000000:
 		err = ufs_qcom_set_dme_vs_core_clk_ctrl_clear_div(hba, 150, 6, true);
 		break;
+	case 850000000:
+		/*
+		 * liuqin's UFS clock driver reports 850 MHz, which the mainline
+		 * 6.6 table did not cover.  The stock 5.10 vendor driver uses
+		 * (213, 9) for this rate; without it the DME max-frequency
+		 * workaround is skipped and the link stays at a low gear.
+		 */
+		err = ufs_qcom_set_dme_vs_core_clk_ctrl_clear_div(hba, 213, 9, true);
+		break;
 	case 100000000:
 		err = ufs_qcom_set_dme_vs_core_clk_ctrl_clear_div(hba, 100, 4, true);
 		break;
@@ -2678,6 +2687,10 @@ static void ufs_qcom_advertise_quirks(struct ufs_hba *hba)
 #endif
 }
 
+static bool disable_clk_scaling;
+module_param(disable_clk_scaling, bool, 0444);
+MODULE_PARM_DESC(disable_clk_scaling, "Disable runtime UFS clock and gear scaling");
+
 static void ufs_qcom_set_caps(struct ufs_hba *hba)
 {
 	struct ufs_qcom_host *host = ufshcd_get_variant(hba);
@@ -2685,10 +2698,11 @@ static void ufs_qcom_set_caps(struct ufs_hba *hba)
 	if (!host->disable_lpm) {
 		hba->caps |= UFSHCD_CAP_CLK_GATING |
 			UFSHCD_CAP_HIBERN8_WITH_CLK_GATING |
-			UFSHCD_CAP_CLK_SCALING |
 			UFSHCD_CAP_AUTO_BKOPS_SUSPEND |
-			UFSHCD_CAP_AGGR_POWER_COLLAPSE |
-			UFSHCD_CAP_WB_WITH_CLK_SCALING;
+			UFSHCD_CAP_AGGR_POWER_COLLAPSE;
+		if (!disable_clk_scaling)
+			hba->caps |= UFSHCD_CAP_CLK_SCALING |
+				     UFSHCD_CAP_WB_WITH_CLK_SCALING;
 		if (!host->disable_wb_support)
 			hba->caps |= UFSHCD_CAP_WB_EN;
 	}

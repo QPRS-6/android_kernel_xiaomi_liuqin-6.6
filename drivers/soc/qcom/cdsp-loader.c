@@ -84,6 +84,10 @@ out:
 	return count;
 }
 
+static bool boot_on_load = true;
+module_param(boot_on_load, bool, 0444);
+MODULE_PARM_DESC(boot_on_load, "Boot the CDSP as soon as the loader is probed");
+
 static struct kobj_attribute cdsp_boot_attribute =
 	__ATTR(boot, 0220, NULL, cdsp_boot_store);
 
@@ -137,7 +141,12 @@ static int cdsp_loader_probe(struct platform_device *pdev)
 	platform_set_drvdata(pdev, loader);
 	cdsp_loader_owner = loader;
 	mutex_unlock(&cdsp_loader_lock);
-	dev_info(dev, "CDSP vendor boot interface registered; no automatic boot\n");
+	dev_info(dev, "CDSP vendor boot interface registered\n");
+	if (boot_on_load) {
+		ret = cdsp_loader_set_boot(loader, 1);
+		if (ret)
+			dev_warn(dev, "automatic CDSP boot failed: %d\n", ret);
+	}
 	return 0;
 unlock:
 	mutex_unlock(&cdsp_loader_lock);

@@ -585,7 +585,7 @@ static void ondemand_readahead(struct readahead_control *ractl,
 	struct backing_dev_info *bdi = inode_to_bdi(ractl->mapping->host);
 	struct file_ra_state *ra = ractl->ra;
 	unsigned long max_pages = ra->ra_pages;
-	unsigned long add_pages;
+	unsigned long add_pages, original_max_pages;
 	pgoff_t index = readahead_index(ractl);
 	pgoff_t expected, prev_index;
 	unsigned int order = folio ? folio_order(folio) : 0;
@@ -597,7 +597,10 @@ static void ondemand_readahead(struct readahead_control *ractl,
 	if (req_size > max_pages && bdi->io_pages > max_pages)
 		max_pages = min(req_size, bdi->io_pages);
 
+	original_max_pages = max_pages;
 	trace_android_vh_ra_tuning_max_page(ractl, &max_pages);
+	if (max_pages < original_max_pages)
+		max_pages = max(max_pages, min(req_size, original_max_pages));
 
 	/*
 	 * start of file
@@ -618,6 +621,8 @@ static void ondemand_readahead(struct readahead_control *ractl,
 		 * the readahead window.
 		 */
 		ra->size = max(ra->size, get_next_ra_size(ra, max_pages));
+		if (max_pages < original_max_pages)
+			ra->size = min_t(unsigned int, ra->size, max_pages);
 		ra->async_size = ra->size;
 		goto readit;
 	}

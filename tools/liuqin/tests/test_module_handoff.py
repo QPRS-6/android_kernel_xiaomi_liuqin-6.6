@@ -82,12 +82,16 @@ class ModuleHandoffTests(unittest.TestCase):
         self.assertEqual(files["modules/modules.blocklist"].data, (self.vendor / "vendor.modules.blocklist").read_bytes())
         self.assertFalse(any(file.source.startswith("/vendor/") for file in files.values()))
 
-    def test_only_formattable_tokens_removed_without_encryption_changes(self):
+    def test_formattable_flags_kept_by_default_and_only_removed_on_request(self):
         protected = next(file.data for file in self.plan() if file.destination == "vendor-lower/etc/fstab.qcom")
-        self.assertEqual(protected, self.fstab.replace(b",formattable", b""))
-        self.assertIn(b"fileencryption=wrappedkey_v0", protected)
-        self.assertIn(b"inlinecrypt", protected)
-        self.assertIn(b"latemount", protected)
+        self.assertEqual(protected, self.fstab)
+        stopped = next(file.data for file in handoff.make_plan(
+            self.modules, self.vendor, self.extra, no_format=True)
+            if file.destination == "vendor-lower/etc/fstab.qcom")
+        self.assertEqual(stopped, self.fstab.replace(b",formattable", b""))
+        self.assertIn(b"fileencryption=wrappedkey_v0", stopped)
+        self.assertIn(b"inlinecrypt", stopped)
+        self.assertIn(b"latemount", stopped)
 
     def test_actual_6_6_dependencies_not_the_installed_kgsl_chain(self):
         dep = next(file.data for file in self.plan() if file.destination == "modules/modules.dep")
@@ -174,8 +178,8 @@ class ModuleHandoffTests(unittest.TestCase):
                          "/system_ext/etc/init", "/vendor/etc/init", "/odm/etc/init", "/product/etc/init")])
         self.assertIn("on early-init", rc)
         # New diagnostic builds must not inherit a previous trial's fs release.
-        setprops = [line.strip() for line in rc.splitlines() if line.strip().startswith("setprop")]
-        self.assertEqual(setprops, [])
+        self.assertNotIn("setprop sys.liuqin.fs_guard_release 1", rc)
+        self.assertNotIn("pm.dexopt.first-boot.concurrency", rc)
         self.assertNotIn("modules.ready", rc.replace("on property:vendor.all.modules.ready=1", ""))
         self.assertNotIn("service ", rc)
         self.assertNotIn("override", rc.replace("not an override service", ""))
@@ -206,7 +210,7 @@ class ModuleHandoffTests(unittest.TestCase):
         self.assertEqual(before.trailer.raw, after.trailer.raw)
         self.assertEqual(before.padding, after.padding)
         self.assertEqual(edited["liuqin_module_handoff/prepare"].header.mode, stat.S_IFREG | 0o755)
-        self.assertEqual(edited["liuqin_module_handoff/fstab.qcom"].data, self.fstab.replace(b",formattable", b""))
+        self.assertEqual(edited["liuqin_module_handoff/fstab.qcom"].data, self.fstab)
         self.assertEqual(edited["liuqin_module_handoff/modules.load"].data, b"msm_sysstats.ko\n")
         self.assertIn(b"enabled=1", edited["lib/modules/modules.options"].data)
 
@@ -327,7 +331,8 @@ class ModuleHandoffTests(unittest.TestCase):
         self.assertIn(b"remount bind ro nosuid nodev noexec", rc)
         self.assertIn(b"wait_for_prop sys.liuqin.fs_guard_release 1", rc)
         setprops = [line.strip() for line in rc.splitlines() if line.strip().startswith(b"setprop")]
-        self.assertEqual(setprops, [])
+        self.assertNotIn(b"setprop sys.liuqin.fs_guard_release 1", setprops)
+        self.assertNotIn(b"setprop pm.dexopt.first-boot.concurrency 1", setprops)
         self.assertNotIn(b"modules.ready", rc.replace(b"on property:vendor.all.modules.ready=1", b""))
         header = handoff.manifest_header(files, build=165)
         self.assertIn(b'#define HANDOFF_KERNEL_BUILD "#165"', header)
@@ -360,10 +365,11 @@ class ModuleHandoffTests(unittest.TestCase):
                                              release_fs_guard=True)
                 original_rc = next(file.data for file in stopped if file.destination == "init.rc")
                 released_rc = next(file.data for file in released if file.destination == "init.rc")
-                self.assertNotIn(b"setprop", original_rc)
+                self.assertNotIn(b"setprop sys.liuqin.fs_guard_release 1", original_rc)
                 properties = [line.strip() for line in released_rc.splitlines()
                               if line.strip().startswith(b"setprop")]
-                self.assertEqual(properties, [b"setprop sys.liuqin.fs_guard_release 1"])
+                self.assertEqual(properties.count(b"setprop sys.liuqin.fs_guard_release 1"), 1)
+                self.assertNotIn(b"setprop pm.dexopt.first-boot.concurrency 1", properties)
                 self.assertNotIn(b"setprop vendor.all.modules.ready", released_rc)
                 self.assertNotIn(b"persist.sys.usb.config", released_rc)
                 self.assertLess(released_rc.index(b"setprop sys.liuqin.fs_guard_release 1"),

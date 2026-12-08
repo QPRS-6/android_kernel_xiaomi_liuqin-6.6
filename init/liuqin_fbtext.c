@@ -66,7 +66,32 @@ struct liuqin_board_slot {
 	char line[LIUQIN_TXT_COLS + 1];
 };
 
+#define LIUQIN_BOARD_TAIL_SLOTS 16
 static struct liuqin_board_slot liuqin_board[] = {
+	{ "Received sys.powerctl" },
+	{ "suggested recovery" },
+	{ "Command 'mount_all" },
+	{ "Failed to set bootloader message" },
+	{ "Got shutdown_command" },
+	{ "Failed to mount" },
+	{ "Failed to set policy" },
+	{ "enablefilecrypto" },
+	{ "sys.powerctl" },
+	{ "Reboot ending" },
+	{ "Shutdown/Reboot" },
+	{ "reboot_on_failure" },
+	{ "reboot,recovery" },
+	{ "fs_mgr_mount_all" },
+	{ "cryptfs encryptFstab" },
+	{ " /data,type=f2fs" },
+	{ "target=/data" },
+	{ "cryptfs mountFstab" },
+	{ "Failed to set encryption policy" },
+	{ "Failed to open decompression destination" },
+	{ "installkey" },
+	{ "/data/apex/decompressed" },
+	{ "F2FS-fs (" },
+	{ "avc:  denied" },
 	{ "liuqin: build" },		/* which image is actually running */
 	{ "init: " },			/* the last thing init did before it died */
 	{ "segfault" },			/* userspace crash of init or a service */
@@ -134,7 +159,9 @@ static void liuqin_board_note(const char *line)
 			continue;
 		}
 
-		strscpy(liuqin_board[i].line, line, LIUQIN_TXT_COLS + 1);
+		const char *value = i >= 8 && i < 8 + LIUQIN_BOARD_TAIL_SLOTS && strcmp(key, "reboot_on_failure") ? strstr(line, key) : NULL;
+		strscpy(liuqin_board[i].line, value ? value : line,
+			LIUQIN_TXT_COLS + 1);
 		/* A line can carry both an init message and a specific failure. */
 	}
 }
@@ -293,7 +320,6 @@ static void liuqin_store_line(const char *line)
 	if (liuqin_count < LIUQIN_TXT_LINES)
 		liuqin_count++;
 	strscpy(liuqin_last_line, dst, LIUQIN_TXT_COLS + 1);
-	liuqin_board_note(dst);
 	if (!strncmp(line, "Kernel panic", 12))
 		liuqin_panic_seen = true;
 }
@@ -301,6 +327,7 @@ static void liuqin_store_line(const char *line)
 static void liuqin_push_line(const char *text, int len)
 {
 	char line[LIUQIN_TXT_COLS + 1];
+	char full[512];
 	const char *src;
 	int i, width, n = len;
 	bool wrap;
@@ -313,6 +340,12 @@ static void liuqin_push_line(const char *text, int len)
 		n--;
 	if (!n)
 		return;
+
+	i = min_t(int, n, sizeof(full) - 1);
+	memcpy(full, src, i);
+	full[i] = '\0';
+	if (!liuqin_panic_seen)
+		liuqin_board_note(full);
 
 	width = min(n, LIUQIN_TXT_COLS);
 	for (i = 0; i < width; i++)
@@ -332,11 +365,13 @@ static void liuqin_push_line(const char *text, int len)
 		return;
 	}
 
-	if (liuqin_is_noise(line))
+	if (liuqin_is_noise(line) || strstr(full, "comm=\"df\""))
 		return;
 
 	/* Init's C++ function signature can consume a row before partition names. */
-	wrap = !strncmp(line, "init: ", 6);
+	wrap = !strncmp(line, "init: ", 6) ||
+	       !strncmp(line, "vold: ", 6) ||
+	       !strncmp(line, "apexd: Failed to activate packages", 34);
 	for (;;) {
 		liuqin_store_line(line);
 		src += width;
@@ -613,23 +648,23 @@ static struct kmsg_dumper liuqin_dumper;
 static struct delayed_work liuqin_dump_work;
 
 /*
- * Snapshot the log every few seconds. A hang never triggers the panic path, so
- * without this the panel would keep showing the boot-time indicators and we
- * would have no idea where userspace or the kernel got stuck.
+ * Periodic on-screen log rendering. Off by default so the panel only carries
+ * a panic/oops dump; enable with liuqin_fbtext.periodic=1 on the cmdline.
  */
+static bool liuqin_fbtext_periodic;
+module_param_named(periodic, liuqin_fbtext_periodic, bool, 0644);
+
+#define LIUQIN_FB_DUMP_INTERVAL_MS 300
+
 static void liuqin_periodic_dump(struct work_struct *work)
 {
-	static int snapshots;
-
-	/* The raw splash logger is only a fallback, not a second display owner. */
+	/* Stop when the normal display driver takes ownership. */
 	if (READ_ONCE(liuqin_fb_fbdev))
 		return;
-	liuqin_kmsg_dump(NULL, KMSG_DUMP_OOPS);
 
-	/* A few snapshots are enough to show where things stall; after that the
-	 * screen stays put so it can actually be read. */
-	if (++snapshots < 3)
-		schedule_delayed_work(&liuqin_dump_work, msecs_to_jiffies(8000));
+	liuqin_kmsg_dump(NULL, KMSG_DUMP_OOPS);
+	schedule_delayed_work(&liuqin_dump_work,
+			      msecs_to_jiffies(LIUQIN_FB_DUMP_INTERVAL_MS));
 }
 
 static int __init liuqin_fbtext_init(void)
@@ -651,8 +686,9 @@ static int __init liuqin_fbtext_init(void)
 	kmsg_dump_register(&liuqin_dumper);
 
 	INIT_DELAYED_WORK(&liuqin_dump_work, liuqin_periodic_dump);
-	/* Keep panic/oops dumps only: periodic painting overwrote the bootloader
-	 * splash and made the whole first screen look gray. */
+	if (liuqin_fbtext_periodic)
+		schedule_delayed_work(&liuqin_dump_work,
+				      msecs_to_jiffies(LIUQIN_FB_DUMP_INTERVAL_MS));
 
 	return 0;
 }

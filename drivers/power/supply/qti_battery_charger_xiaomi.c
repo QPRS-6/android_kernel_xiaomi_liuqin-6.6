@@ -4960,7 +4960,25 @@ static ssize_t thermal_board_temp_show(const struct class *c,
 static CLASS_ATTR_RW(thermal_board_temp);
 #endif /* !CONFIG_MI_CHARGER_M81 */
 
+static ssize_t charge_full_design_show(const struct class *c,
+				      const struct class_attribute *attr, char *buf)
+{
+	struct battery_chg_dev *bcdev = container_of(c, struct battery_chg_dev,
+						    battery_class);
+	union power_supply_propval val;
+	int ret;
+
+	ret = power_supply_get_property(bcdev->psy_list[PSY_TYPE_BATTERY].psy,
+					POWER_SUPPLY_PROP_CHARGE_FULL_DESIGN, &val);
+	if (ret)
+		return ret;
+
+	return sysfs_emit(buf, "%d\n", val.intval);
+}
+static CLASS_ATTR_RO(charge_full_design);
+
 static struct attribute *xiaomi_battery_class_attrs[] = {
+	&class_attr_charge_full_design.attr,
 	&class_attr_real_type.attr,
 	&class_attr_resistance_id.attr,
 	&class_attr_verify_digest.attr,

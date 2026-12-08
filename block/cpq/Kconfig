@@ -1,0 +1,8 @@
+# SPDX-License-Identifier: GPL-2.0-only
+config CPQ_IOSCHED
+	tristate "CPQ I/O scheduler"
+	depends on BLK_CGROUP && CPUSETS
+	select MQ_IOSCHED_DEADLINE
+	help
+	  Xiaomi's command priority queueing scheduler for block multiqueue
+	  devices. A queue must explicitly select cpq to use it.

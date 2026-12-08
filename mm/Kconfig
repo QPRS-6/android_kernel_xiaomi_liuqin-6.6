@@ -1356,4 +1356,25 @@ config LOCK_MM_AND_FIND_VMA
 
 source "mm/damon/Kconfig"
 
+config KSHRINK_SLABD
+	tristate "Asynchronous slab reclaim"
+	depends on ANDROID_VENDOR_HOOKS && MEMCG
+	help
+	  Offload occasional first-pass slab shrink requests from direct
+	  reclaim to a dedicated worker. Reclaim retries stay synchronous.
+
+config MI_DYNAMIC_READAHEAD
+	bool "Low-memory background readahead tuning"
+	depends on ANDROID_VENDOR_HOOKS && CPUSETS
+	help
+	  Reduce speculative file reads for background tasks when free
+	  pages fall below the combined high watermarks.
+
+config MI_SCENE_SWAPPINESS
+	bool "Separate direct reclaim and kswapd swappiness"
+	depends on ANDROID_VENDOR_HOOKS && SWAP
+	help
+	  Use separate swappiness values for direct reclaim and kswapd,
+	  and prefer file reclaim when swap space is running low.
+
 endmenu

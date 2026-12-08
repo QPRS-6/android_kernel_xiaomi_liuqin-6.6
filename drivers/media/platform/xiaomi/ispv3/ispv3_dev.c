@@ -5,6 +5,7 @@
 #include <linux/kernel.h>
 #include <linux/module.h>
 #include <linux/platform_device.h>
+#include <linux/pinctrl/consumer.h>
 #include <linux/of.h>
 #include <linux/of_gpio.h>
 #include <linux/of_device.h>
@@ -298,7 +299,6 @@ static int ispv3_pci_probe(struct pci_dev *pdev,
 		}
 	}
 
-	pci_enable_pcie_error_reporting(pdev);
 	pci_set_master(pdev);
 
 	priv->pci = pdev;
@@ -352,7 +352,6 @@ static void ispv3_pci_remove(struct pci_dev *pdev)
 		pci_load_and_free_saved_state(pdev, &priv->saved_state);
 	pci_load_and_free_saved_state(pdev, &priv->default_state);
 	mfd_remove_devices(&pdev->dev);
-	pci_disable_pcie_error_reporting(pdev);
 	pci_release_selected_regions(pdev, ((1 << 1) - 1));
 	pci_disable_device(pdev);
 }
@@ -674,33 +673,6 @@ static int ispv3_conf_gpio(struct ispv3_data *data)
 	return 0;
 }
 
-static void ispv3_free_gpio(struct ispv3_data *data)
-{
-	if (data->gpio_sys_reset)
-		devm_gpio_free(data->dev, data->gpio_sys_reset);
-	data->gpio_sys_reset = 0;
-
-	if (data->gpio_isolation)
-		devm_gpio_free(data->dev, data->gpio_isolation);
-	data->gpio_isolation = 0;
-
-	if (data->gpio_swcr_reset)
-		devm_gpio_free(data->dev, data->gpio_swcr_reset);
-	data->gpio_swcr_reset = 0;
-
-	if (data->gpio_int0)
-		devm_gpio_free(data->dev, data->gpio_int0);
-	data->gpio_int0 = 0;
-
-	if (data->gpio_int1)
-		devm_gpio_free(data->dev, data->gpio_int1);
-	data->gpio_int1 = 0;
-
-	if (data->gpio_fan_en)
-		devm_gpio_free(data->dev, data->gpio_fan_en);
-	data->gpio_fan_en = 0;
-}
-
 static int ispv3_get_dt_data(struct ispv3_data *data)
 {
 	int ret = 0;
@@ -838,7 +810,6 @@ static int ispv3_spi_probe(struct spi_device *spi)
 power_off:
 	ispv3_power_off(data);
 remove_pin:
-	ispv3_free_gpio(data);
 free_data:
 	devm_kfree(dev, data);
 	ispv3_set_plat_priv(NULL);
@@ -848,16 +819,12 @@ out:
 
 static void ispv3_spi_remove(struct spi_device *spi)
 {
-	struct ispv3_data *data = spi_get_drvdata(spi);
-	int ret = 0;
-
-	ispv3_free_gpio(data);
 #ifdef CONFIG_ZISP_OCRAM_AON
-	ret = ispv3_power_off(data);
+	struct ispv3_data *data = spi_get_drvdata(spi);
+	ispv3_power_off(data);
 #endif
 	dev_info(&spi->dev, "ispv3 remove success !\n");
 
-	return ret;
 }
 
 static const struct of_device_id ispv3_spi_of_match[] = {
