@@ -1,5 +1,27 @@
 # liuqin 6.6 内核移植笔记（Xiaomi Pad 6 Pro / SM8475 "cape"）
 
+> **2026-12-08 00:30：清数据首启卡点的定位纠正。**
+> `OrangeFox/TWRP` 每次启动都会在 `/data/system/locksettings.db` 创建一个
+> 0 字节、`root:root 0600` 的文件；已用“删除→重启 Recovery→文件重新出现”实机复现。
+> 6.6 的 `system_server`（uid 1000）随后在 `TrustManagerService` 打不开该库而崩溃，
+> 这不是 5.10/6.6 内核差异，而是 Recovery 残留。修复：`post-fs-data` 只
+> `chown system system /data/system/locksettings.db`，不删除有效数据库；清数据验收时
+> 不要在首次 Android 启动前再进 Recovery，或进过 Recovery 后先删/改属主再启动。
+> 同时把原厂 5.10 `formattable` 恢复为构建默认值：`/metadata`、`/data`、
+> `/mnt/vendor/qmcs` 被擦除时 `fs_mgr` 需要这些标志才能格式化；`ALLOW_FORMAT=0`
+> 仅保留为 bring-up 例外。首启 dexopt 仍按已验证配置限 1 并发。
+> 本设备 pstore 不可用，后续证据只走 `/metadata` 落盘日志，不依赖 `/sys/fs/pstore`。
+> 真正的首启卡点是 `system_server` 在 ART first-boot dexopt 期间被框架 Watchdog
+> 以 63s 超时杀死并循环；5.10 同一段 dexopt 92s 但未被杀。现在 `pack-liuqin.sh`
+> 默认向 boot ramdisk 写入 `ro.hw_timeout_multiplier=10`，并停止把首启 dexopt
+> 并发压到 1；`BOOT_TIMEOUT_MULTIPLIER=0` 可复现原厂 1x 超时。
+> 同时确认测试镜像的 `modules.options` 写死了 `options ufs_qcom disable_clk_scaling=1`，
+> 这会把 UFS 运行时升频/升档关掉，首启 dexopt 的 io some avg10 达 60%；正式镜像
+> 不得携带该参数（它只是早期 bring-up 的诊断开关）。
+> 同时补上 6.6 UFS DME 表缺失的 850 MHz 项（5.10 原厂为 `(213, 9)`）：否则
+> `unipro max_freq=850000000 has no DME VS core clk entry; skipping`，链路停在
+> 低档，`disable_clk_scaling=1` 下首启 I/O 仍然极慢。
+
 > **2026-11-22 11:20：display/GPU/MMRM已进fs-release v3（主机侧），EXCLUDED去掉三模块，模块长期留vendor_boot。**
 > msm_drm/msm_kgsl/msm-mmrm三模块ABI已核(vermagic/layout1408/imports)，dep/softdep/preserve manifest重建，672 host tests过。
 > boot/Image/371驱动不变；未实机验证GMU/DPU/composer运行期。crypto链已通/data，display为下一实机验证点。
@@ -630,7 +652,8 @@ stock init 的普通 ELF/字符串检查也可见 fstab/default-fstab/first-stag
 - `build-vendor.sh` 从 `STOCK_DIR` 的原厂 vendor_boot 保留这些资源，CPIO owner 设为 0:0。
 - 原厂 fstab 对 `/metadata`、`/data`、`/mnt/vendor/qmcs` 带有 `formattable`。
   开发内核挂载失败不能触发格式化，更不能清空 metadata 中的加密密钥，因此
-  构建脚本默认使用 `--no-format`，**仅移除这 3 个 fs_mgr 自动格式化标志**。
+  构建脚本**默认保留**原厂 `formattable`（与 5.10 一致），只有 bring-up 显式设置
+  `ALLOW_FORMAT=0` 才用 `--no-format` 移除这 3 个 fs_mgr 自动格式化标志。
   其余挂载、加密、slotselect、AVB 参数不变，原厂输入文件未改。
 
 ### 验证与产物

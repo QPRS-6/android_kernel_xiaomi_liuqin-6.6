@@ -16,6 +16,7 @@ place where this information is gathered.
 .. toctree::
    :maxdepth: 2
 
+   ntsync
    no_new_privs
    seccomp_filter
    landlock

@@ -43,6 +43,20 @@ fastboot reboot
 Do **not** flash `boot_b`, `vendor_boot_b`, `dtbo_b`, `super`, `userdata` or
 the vendor partitions from this repository.
 
+## Current verified images (2026-12-09)
+
+Kernel `6.6.144-4k+ #176`, built-in KernelSU, DroidSpaces options on:
+
+```
+boot.img         490db906344e83fcc9da675d5feb6b077b8c0132bd91675c8957b604e40cec4a
+vendor_boot.img  65bf77b661e6e21dbc0f5fb7d934b65c94e5d658ed50598a1b4a81a3cca411b3
+```
+
+`boot.img` carries the kernel (with the stock ramdisk and cmdline);
+`vendor_boot.img` carries the 6.6 modules and the handoff `init.rc`.  Only these
+two images change between kernel/Wi-Fi iterations; the rollback is the previous
+pair of files.
+
 ## Before flashing
 
 - Keep the previous `boot.img`/`vendor_boot.img`/`dtbo.img` and their SHA-256
@@ -53,6 +67,12 @@ the vendor partitions from this repository.
   overrides.
 - The charging touch dropout in the middle of the screen is a stock hardware
   issue; do not “fix” it by weakening the touch noise/thermal settings.
+- **Do not flash a Magisk-patched `boot.img`.**  Magisk's 2SI layout selection
+  conflicts with this init (`/sdcard` mount move fails, init panics) and its
+  second stage does not start `magiskd`; use the built-in KernelSU instead.
+- Wi-Fi depends on the `vendor_boot` ramdisk: it provides
+  `/vendor_dlkm/lib/modules` and the `WCNSS_qcom_cfg.ini` copies (including the
+  `qca6490` symlink target).  Flash `boot` and `vendor_boot` as a pair.
 
 ## After flashing
 

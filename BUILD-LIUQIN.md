@@ -224,19 +224,36 @@ scripts/diffconfig "$CONFIG_SEED" "$OUT_DIR/embedded.config"
 
 用相同 clang 和 pahole，从 clean3 种子、不启用可选功能构建，最后一条命令只应显示 `+KSU n`（新增了默认关闭的选项）。QSEECOM、音频、触摸、`TMPFS_XATTR` 与原版保持一致。
 
-### 4.4 可选：KernelSU 与 DroidSpaces
+### 4.4 KernelSU 与 DroidSpaces（seed 已默认启用）
 
-两个开关可独立使用，设为 `0` 或不设置表示沿用种子。下面复现已实机运行的 KernelSU + DroidSpaces/userns 配置；在仓库根目录使用独立输出目录：
+`arch/arm64/configs/liuqin_clean3_defconfig` 现在直接包含内建 KernelSU 和
+DroidSpaces 所需的全部容器选项，正常构建即可：
 
 ```bash
 CONFIG_SEED=$PWD/arch/arm64/configs/liuqin_clean3_defconfig \
-OUT_DIR=/tmp/opencode/liuqin-userns-rebuild-out DIST_DIR=$PWD/dist/liuqin-userns-rebuild \
-LIUQIN_KERNELSU=1 LIUQIN_DROIDSPACES=1 LOCALVERSION=+ JOBS=12 ./build-liuqin.sh
+OUT_DIR=/tmp/opencode/liuqin-release-out DIST_DIR=$PWD/dist \
+LOCALVERSION=+ JOBS=12 ./build-liuqin.sh
 ```
 
-- KernelSU 内建源码来自 [`tiann/KernelSU` v3.3.1](https://github.com/tiann/KernelSU/tree/0c0fdb960178fa12d80d6cbcfdcb6ad8be6a865d)，含配套 UAPI；无需运行安装脚本。保留上游 Manager 包名及签名校验。
-- DroidSpaces 开启 SysV IPC、POSIX 消息队列、IPC/PID/用户命名空间、devtmpfs 和 `xt_addrtype`。SysV IPC 的两个任务字段使用原有的 Android KABI 保留槽，避免移动 vendor 模块依赖的 `task_struct` 字段。
-- 两个开关全开、使用本教程工具版本时，输出 `kernel.config` 的 SHA-256 为 `c47af109f382fcfd7c61d976540187f2281c45f1f416b3161faaa8f9f3df10e4`。已验证的 userns `boot.img` 为 `29d1d58b0120cf55d29ad56ac2af063fbca2c3a6dd28063490678bcbbf770749`，配套的是 **clean3** 的 `vendor_boot.selfdt.img`（见 §13）。该 boot 哈希标识已有镜像，不是对新构建的逐字节承诺。
+- KernelSU：内核内建（`CONFIG_KSU=y`，`KSU_VERSION=32680`），源码在
+  `drivers/kernelsu`。实机验证的管理器是 **KernelSU-Next v3.4.2（build
+  33355）**，状态卡显示 `BUILT-IN (GKI)`；其中 `GKI` 只是管理器按内核版本
+  ≥5.10 生成的显示标签，不代表内核是 GKI 或使用了 LKM。
+- DroidSpaces：`SYSVIPC`、`POSIX_MQUEUE`、`IPC_NS`、`PID_NS`、`USER_NS`、
+  `DEVTMPFS`、`NETFILTER_XT_MATCH_ADDRTYPE` 均为 `y`；实机在 KSU root 下
+  `unshare -Ur id` 成功（`max_user_namespaces=11971`）。`shell` 域本身仍被
+  SELinux 禁止 `unshare`，容器请通过 `su` 运行。
+- 旧的 `LIUQIN_KERNELSU=1` / `LIUQIN_DROIDSPACES=1` 开关保留，用于在自定义
+  种子上强制打开这些选项；使用 clean3 种子时可以省略。
+- 内核在 `boot.img` 中：只改内核时重打 `boot.img` 即可（保留原 ramdisk、
+  cmdline 和 header），`vendor_boot` 不需要重刷。当前验证包的哈希见
+  `README-LIUQIN.md` 的 *Verified build* 与 `FLASH-LIUQIN.md`。
+- **Magisk 不适用于本移植**：Magisk 用 `config.force_normal_boot` 选择 2SI
+  注入布局，本机该属性为 0 而小米 init 总是切到 `/first_stage_ramdisk`，
+  `switch_root` 会把 `/sdcard` 的文件挂载搬到目录上，`MS_MOVE` 返回 `EINVAL`
+  → init FATAL → panic；去掉 cmdline 里的 `force_normal_boot=1` 后系统能到
+  zygote/SurfaceFlinger，但 `magiskd` 不会启动、`sys.boot_completed` 不置位。
+  请使用内建 KernelSU。
 
 ---
 
@@ -329,7 +346,9 @@ STOCK_DIR=/path/to/incoming/liuqin ./build-vendor.sh ramdisk
 dist/vendor_ramdisk.lz4
 ```
 
-该步骤会从 stock `vendor_boot.img` 恢复首阶段 fstab / AVB 等必需文件，只替换模块。默认禁止自动格式化（`--no-format`）；只有明确知道会清空数据时才设置 `ALLOW_FORMAT=1`。
+该步骤会从 stock `vendor_boot.img` 恢复首阶段 fstab / AVB 等必需文件，只替换模块。默认保留原厂 `formattable` 标志（与 5.10 一致）；只有 bring-up 明确不希望自动格式化时才设置 `ALLOW_FORMAT=0`，正式镜像不要使用。
+
+`pack-liuqin.sh` 默认向 boot ramdisk 写入 `ro.hw_timeout_multiplier=10`：6.6 首启的 ART dexopt 在 I/O 压力下会超过框架默认 60 秒 watchdog 窗口，`system_server` 被杀死并重启，表现为一直卡开机动画。需要复现原厂 1x 超时可设置 `BOOT_TIMEOUT_MULTIPLIER=0`。
 
 ---
 

@@ -27,9 +27,15 @@ Do not mix it with a random vendor image.
 | Camera (sensors, CSIPHY/IFE, ICP, sync) | bring-up validated |
 | Video decode/encode, IOMMU, VB2 dmabuf | works |
 | EVA/CVP + Synx fences | bring-up validated |
-| Audio, Bluetooth, WLAN, USB, thermal | works with the stock vendor modules |
+| Audio, USB, thermal | works with the stock vendor modules |
+| WLAN (QCA6490) | works; see *Wi-Fi bring-up notes* below |
+| Bluetooth | works (`btpower`) |
+| Keyboard / pogo | works (`nanosic_driver`) |
+| Root | **built-in KernelSU** (`CONFIG_KSU=y`) |
+| Containers | DroidSpaces options on; user namespaces verified |
+| Magisk | **not supported**, see *Root and containers* |
 | SELinux | **Enforcing** by default |
-| Serial console / on-screen boot log | off by default (`CONSOLE_TTY0=0`, quiet cmdline) |
+| Serial console / on-screen boot log | off by default; panic log is painted to the panel (`init/liuqin_fbtext.c`) |
 
 Known issue inherited from the stock ROM: **touch drops in the middle of the
 screen while a charger is connected**.  This is charger common-mode noise and
@@ -94,14 +100,15 @@ Useful environment variables:
 | `OUT_DIR` | `./out` | kernel build directory |
 | `DIST_DIR` | `./dist` | staged artifacts |
 | `CONFIG_SEED` | unset | exact `.config` to feed through `olddefconfig`; the clean3 release seed is tracked in this tree |
-| `LIUQIN_KERNELSU` | `0` | set `1` to build in KernelSU v3.3.1 |
-| `LIUQIN_DROIDSPACES` | `0` | set `1` to enable the tested container options, including user namespaces |
+| `LIUQIN_KERNELSU` | `0` | force `CONFIG_KSU=y`; the clean3 seed already enables built-in KernelSU |
+| `LIUQIN_DROIDSPACES` | `0` | force the container options; the clean3 seed already enables them |
 | `KBUILD_BUILD_VERSION` | `176` | must stay `176` for the preserve module guard |
 | `MODULES_DIR` | `../android_kernel_xiaomi_sm8450-modules-6.6` | vendor modules |
 | `SELINUX_PERMISSIVE` | `0` | set to `1` only for policy bring-up |
 | `CONSOLE_TTY0` | `0` | set to `1` to mirror the log to the panel |
 | `DIAG` | `0` | extra early-boot diagnostics |
 | `FORCE_NORMAL_BOOT` | `0` | force Android normal boot |
+| `BOOT_TIMEOUT_MULTIPLIER` | `10` | scale framework watchdog timeouts so first-boot dexopt can finish; `0` keeps the stock 1x value |
 
 `pack-liuqin.sh` strips stock `console=ttyMSM0`, `androidboot.selinux=permissive`
 and `enforcing=0` from the vendor cmdline/bootconfig.  A build with the defaults
@@ -116,6 +123,71 @@ For the optional KernelSU + DroidSpaces profile and the exact matching
 Only slot `_a` is used.  The exact fastboot sequence and rollback hashes are in
 `FLASH-LIUQIN.md`.  Never flash `boot`/`vendor_boot`/`dtbo` from a different
 build; the three must come from the same `DIST_DIR`.
+
+## Verified build (2026-12-09)
+
+Kernel `6.6.144-4k+ #176` with built-in KernelSU and the full container option
+set.  Verified on slot `_a`:
+
+| Item | Value |
+| --- | --- |
+| `boot.img` (new kernel + stock ramdisk/cmdline) | `490db906344e83fcc9da675d5feb6b077b8c0132bd91675c8957b604e40cec4a` |
+| `vendor_boot.img` (modules + handoff `init.rc`) | `65bf77b661e6e21dbc0f5fb7d934b65c94e5d658ed50598a1b4a81a3cca411b3` |
+| `uname -v` | `#176 SMP PREEMPT ...` |
+| SELinux | `Enforcing` |
+| Radios / input | `wlan0` up, Wi-Fi enabled; Bluetooth, camera, keyboard OK |
+| Root | `su -c id` → `uid=0 ... context=u:r:ksu:s0` |
+| Namespaces | `su -c 'unshare -Ur id'` → `uid=0(root)`, `max_user_namespaces=11971` |
+
+The kernel lives in `boot.img`; when only the kernel changes, repack `boot.img`
+with the original ramdisk/cmdline and keep `vendor_boot` as is.
+
+## Root and containers
+
+- **KernelSU** is built into the kernel (`CONFIG_KSU=y`, `KSU_VERSION=32680`,
+  sources under `drivers/kernelsu`).  The matching manager is
+  **KernelSU-Next v3.4.2 (build 33355)**; it reports *installed* and grants
+  root.  Its status card prints `BUILT-IN (GKI)`; the `GKI` part is only the
+  manager's version-based label (kernel >= 5.10 means "GKI"), not an indication
+  of a GKI kernel or of LKM mode.
+- **DroidSpaces**: `SYSVIPC`, `POSIX_MQUEUE`, `IPC_NS`, `PID_NS`, `USER_NS`,
+  `DEVTMPFS` and `NETFILTER_XT_MATCH_ADDRTYPE` are enabled in the seed, together
+  with `NET_NS`, `UTS_NS`, `CGROUPS`/`MEMCG`, `OVERLAY_FS`, `SECCOMP`,
+  `VETH`/`BRIDGE`/`TUN` and `BINFMT_MISC`.  User namespaces were verified from a
+  KSU root shell.  The `shell` domain itself is still denied `unshare` by
+  SELinux, so run containers through `su`.
+- **Magisk is not supported** on this port.  Magisk selects its 2SI injection
+  layout from `config.force_normal_boot` (the `ro.boot.force_normal_boot`
+  property is `0` here), while the Xiaomi init always switches root to
+  `/first_stage_ramdisk`.  The mismatch makes `switch_root` move Magisk's
+  `/sdcard` file mount onto a directory, `MS_MOVE` fails with `EINVAL`, and init
+  dies (`Kernel panic - Attempted to kill init`).  Removing the flag lets the
+  system reach zygote/SurfaceFlinger, but Magisk's second stage never starts
+  `magiskd`, so `sys.boot_completed` never flips.  Use the built-in KernelSU
+  instead; do not flash a Magisk-patched `boot.img`.
+
+## Wi-Fi bring-up notes
+
+Three details cost the most time and are easy to get wrong:
+
+1. **Module directory.**  The 6.6 modules live in
+   `/vendor_dlkm/lib/modules` (the handoff tmpfs), not in
+   `/vendor/lib/modules` (that path is the stock 5.10 vendor tree).  `modprobe`
+   services must use `-d /vendor_dlkm/lib/modules`.
+2. **`modules.dep` must not contain a trailing space on empty dependencies.**
+   Android's `libmodprobe` splits on whitespace, turns the empty field into a
+   module name, and aborts the whole load with no kernel message and no AVC.
+   Emit `cnss_prealloc.ko:` (nothing after the colon) instead of
+   `cnss_prealloc.ko: `.
+3. **`WCNSS_qcom_cfg.ini` must exist at the symlink target too.**  The Wi-Fi
+   stack resolves the config through the `qca6490` directory, so ship the file
+   in both `/vendor/firmware/wlan/qca_cld/` and
+   `/vendor/firmware/wlan/qca_cld/qca6490/`.
+
+`cnss_prealloc` keeps the full QCOM design (per-size mempools plus a reserve).
+6.6 removed the `page -> slab_cache` link that `wcnss_prealloc_put()` used, so
+the port records `buffer -> pool` in a small xarray and frees accordingly; the
+`qcom,wlan` DT check is relaxed to a warning because this DT has no such node.
 
 ## Verification
 

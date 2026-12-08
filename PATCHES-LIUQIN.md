@@ -162,3 +162,34 @@ policy) are listed in the audit with their evidence.
 - Release builds must seed `arch/arm64/configs/liuqin_clean3_defconfig`;
   the default `gki_defconfig`+fragments path does not select QSEECOM, the
   audio modules, the NVT touch driver or `TMPFS_XATTR`.
+
+## 11. CNSS/WLAN, built-in KernelSU and containers (2026-12-09)
+
+- `drivers/net/wireless/cnss2` is a 6.6 port of the downstream driver.  It
+  registers the real `/dev/wlan` misc device (the stock HAL polls
+  `access("/dev/wlan", W_OK)` and writes `ON`), and keeps the stock link-down
+  self-recovery behaviour.
+- `drivers/net/wireless/cnss_prealloc` keeps the full QCOM design: one kmem
+  cache plus mempool per size class, created at boot.  6.6 removed the
+  `page -> slab_cache` link used by the original `wcnss_prealloc_put()`, so the
+  port records `buffer -> pool` in an xarray and returns the buffer to the right
+  pool; the `qcom,wlan` DT check is relaxed to a warning because this DT has no
+  such node.
+- The 6.6 modules are exposed at `/vendor_dlkm/lib/modules` by the handoff
+  ramdisk; `/vendor/lib/modules` is the stock 5.10 vendor tree and must not be
+  used for `modprobe -d`.
+- Android `libmodprobe` parses `modules.dep` by whitespace: an empty
+  dependency row such as `cnss_prealloc.ko: ` (trailing space) becomes an empty
+  module name and silently aborts the whole load — no printk and no AVC.  Empty
+  rows must be emitted as `name.ko:` with nothing after the colon.
+- `WCNSS_qcom_cfg.ini` has to be present at the `qca6490` symlink target as well
+  as the `qca_cld` root; otherwise `ueventd` cannot read it and the interface
+  never comes up.
+- KernelSU is built in (`CONFIG_KSU=y`, `KSU_VERSION=32680`), together with the
+  DroidSpaces option set (`SYSVIPC`, `POSIX_MQUEUE`, `IPC_NS`, `PID_NS`,
+  `USER_NS`, `DEVTMPFS`, `NETFILTER_XT_MATCH_ADDRTYPE`).  User namespaces were
+  verified from a KSU root shell (`unshare -Ur id`).
+- Magisk is intentionally unsupported: its `force_normal_boot` layout selection
+  conflicts with this init's unconditional `/first_stage_ramdisk` switch, so
+  `switch_root` fails to move Magisk's `/sdcard` file mount (`EINVAL`) and init
+  panics.  Use the built-in KernelSU.
