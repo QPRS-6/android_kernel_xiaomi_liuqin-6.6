@@ -55,9 +55,12 @@ static inline int nvt_liuqin_panel_variant(const char *bootargs)
 	return 0;
 }
 
-/* FWINFO may express the extent in pixels or in tenth-pixel wire units. */
+/* FWINFO reports the digitizer extent in the same wire units the report
+ * packets use, so keep the value verbatim (this is what the stock 5.10
+ * driver does).  A landscape extent on a portrait panel is rotated back and
+ * reported through @swap. */
 static inline int nvt_liuqin_fw_extent(const u8 *buf, size_t len,
-				     u16 *width, u16 *height)
+				     u16 *width, u16 *height, bool *swap)
 {
 	u32 x, y;
 
@@ -67,13 +70,16 @@ static inline int nvt_liuqin_fw_extent(const u8 *buf, size_t len,
 		return -EBADMSG;
 	x = ((u32)buf[5] << 8) | buf[6];
 	y = ((u32)buf[7] << 8) | buf[8];
-	if (x == NVT_LIUQIN_WIDTH * NVT_LIUQIN_COORD_SCALE &&
-	    y == NVT_LIUQIN_HEIGHT * NVT_LIUQIN_COORD_SCALE) {
-		x /= NVT_LIUQIN_COORD_SCALE;
-		y /= NVT_LIUQIN_COORD_SCALE;
-	}
-	if (x != NVT_LIUQIN_WIDTH || y != NVT_LIUQIN_HEIGHT)
+	if (!x || !y)
 		return -ERANGE;
+	*swap = false;
+	if (x > y) {
+		u32 tmp = x;
+
+		x = y;
+		y = tmp;
+		*swap = true;
+	}
 	*width = x;
 	*height = y;
 	return 0;
@@ -128,7 +134,8 @@ static inline bool nvt_liuqin_recovery_allowed(bool stopping, bool panel_on,
 }
 
 static inline int nvt_liuqin_contact(const u8 *buf, unsigned int slot,
-				    u16 width, u16 height, u32 *x, u32 *y)
+				    u16 width, u16 height, u32 scale,
+				    u32 *x, u32 *y)
 {
 	unsigned int pos = 1 + 6 * slot;
 	u32 raw_x, raw_y;
@@ -137,8 +144,7 @@ static inline int nvt_liuqin_contact(const u8 *buf, unsigned int slot,
 		return -EINVAL;
 	raw_x = ((u32)buf[pos + 1] << 8) | buf[pos + 2];
 	raw_y = ((u32)buf[pos + 3] << 8) | buf[pos + 4];
-	if (raw_x >= (u32)width * NVT_LIUQIN_COORD_SCALE ||
-	    raw_y >= (u32)height * NVT_LIUQIN_COORD_SCALE)
+	if (raw_x >= (u32)width * scale || raw_y >= (u32)height * scale)
 		return -ERANGE;
 	*x = raw_x;
 	*y = raw_y;

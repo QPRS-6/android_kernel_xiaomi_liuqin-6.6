@@ -193,3 +193,13 @@ policy) are listed in the audit with their evidence.
   conflicts with this init's unconditional `/first_stage_ramdisk` switch, so
   `switch_root` fails to move Magisk's `/sdcard` file mount (`EINVAL`) and init
   panics.  Use the built-in KernelSU.
+- Touch firmware selection follows the stock 5.10 driver: the panel variant is
+  read from the LCD-ID strap (`novatek,lcd_id-gpio`, 0 = CSOT, 1 = Tianma) and
+  only falls back to the bootloader panel name when that GPIO is unavailable.
+  The earlier bootargs-only check left Tianma units with no firmware
+  (`-ENODEV`) or the wrong one.
+- The digitizer extent is taken from FWINFO as-is instead of being forced to
+  1800x2880: a landscape extent is rotated back (`transform` bit 0) and the
+  wire-unit multiplier is derived from the reported size (pixels -> 10x,
+  already-scaled -> 1x).  This keeps CSOT at `0..17999 / 0..28799` and lets
+  Tianma panels report their own extent without dropping contacts.

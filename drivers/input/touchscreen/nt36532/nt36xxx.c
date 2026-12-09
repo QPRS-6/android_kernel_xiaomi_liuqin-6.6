@@ -846,6 +846,13 @@ Description:
 return:
 	Executive outcomes. 0---success. -1---fail.
 *******************************************************/
+static int nvt_transform;
+module_param_named(transform, nvt_transform, int, 0444);
+
+/* Report packets use tenth-pixel wire units while FWINFO usually reports the
+ * extent in pixels; pick the multiplier from the reported extent. */
+static u32 nvt_wire_scale = NVT_LIUQIN_COORD_SCALE;
+
 int32_t nvt_get_fw_info(void)
 {
 	uint8_t buf[64] = {0};
@@ -881,7 +888,18 @@ info_retry:
 			goto out;
 		}
 	}
-	ret = nvt_liuqin_fw_extent(buf, sizeof(buf), &width, &height);
+	{
+		bool swap = false;
+
+		ret = nvt_liuqin_fw_extent(buf, sizeof(buf), &width, &height,
+					   &swap);
+		if (!ret) {
+			nvt_wire_scale = (width <= 4096 && height <= 4096) ?
+					 NVT_LIUQIN_COORD_SCALE : 1;
+			if (swap)
+				nvt_transform |= 1;
+		}
+	}
 	if (ret) {
 		NVT_ERR("unexpected FW extent %u x %u (ret=%d)\n",
 			((u16)buf[5] << 8) | buf[6],
@@ -1525,6 +1543,28 @@ static int32_t nvt_parse_dt(struct device *dev)
 	ts->irq_gpio = nvt_get_named_gpio_flags(np, "novatek,irq-gpio", 0, &ts->irq_flags);
 	NVT_LOG("novatek,irq-gpio=%d\n", ts->irq_gpio);
 
+	/* LIUQIN: the stock 5.10 driver picks the firmware from the LCD-ID
+	 * strap (0 = CSOT, 1 = Tianma).  Keep that source of truth and only
+	 * fall back to the bootloader panel name when the GPIO is missing.
+	 */
+	ts->lcd_id_gpio = of_get_named_gpio(np, "novatek,lcd_id-gpio", 0);
+	if (gpio_is_valid(ts->lcd_id_gpio)) {
+		ret = devm_gpio_request_one(dev, ts->lcd_id_gpio, GPIOF_IN,
+					    "NVT-lcd-id");
+		if (ret) {
+			NVT_ERR("failed to request lcd-id gpio: %d\n", ret);
+			ts->lcd_id_gpio = -EINVAL;
+			ret = 0;
+		} else {
+			ts->lcd_id_value = gpio_get_value(ts->lcd_id_gpio);
+			pr_info("nt36532: lcd_id_value=%d, panel=%s\n",
+				ts->lcd_id_value,
+				ts->lcd_id_value ? "TM" : "CSOT");
+		}
+	} else {
+		NVT_LOG("no valid novatek,lcd_id-gpio (%d)\n", ts->lcd_id_gpio);
+	}
+
 	ts->pen_support = of_property_read_bool(np, "novatek,pen-support");
 	NVT_LOG("novatek,pen-support=%d\n", ts->pen_support);
 
@@ -1707,8 +1747,6 @@ MODULE_PARM_DESC(fw_variant, "Touch firmware variant: 0=auto, 1=CSOT, 2=TM");
  * bit0 = swap X/Y, bit1 = invert X, bit2 = invert Y
  * 1 = swap, 3 = swap+invX, 5 = swap+invY, 7 = swap+inv both
  */
-static int nvt_transform = 0;
-module_param_named(transform, nvt_transform, int, 0444);
 MODULE_PARM_DESC(transform, "Touch orientation: bit0 swap, bit1 invert X, bit2 invert Y");
 
 #define NVT_PANEL_CSOT	1
@@ -1723,6 +1761,14 @@ static int nvt_detect_panel_variant(void)
 	if (variant)
 		return variant == NVT_PANEL_CSOT || variant == NVT_PANEL_TM ?
 			variant : 0;
+
+	/* Stock selection: LCD-ID strap. 0 = CSOT, 1 = Tianma. */
+	if (gpio_is_valid(ts->lcd_id_gpio)) {
+		variant = ts->lcd_id_value ? NVT_PANEL_TM : NVT_PANEL_CSOT;
+		pr_info("nt36532: panel variant=%d from lcd_id (1=csot, 2=tm)\n",
+			variant);
+		return variant;
+	}
 
 	chosen = of_find_node_by_path("/chosen");
 	if (chosen) {
@@ -2218,7 +2264,8 @@ static irqreturn_t nvt_ts_work_func(int irq, void *data)
 #endif /* #if NVT_TOUCH_ESD_PROTECT */
 #if NVT_SUPER_RESOLUTION_N
 			ret = nvt_liuqin_contact(point_data, i, ts->abs_x_max,
-						ts->abs_y_max, &input_x, &input_y);
+						ts->abs_y_max, nvt_wire_scale,
+						&input_x, &input_y);
 			if (ret)
 				continue;
 			input_w = (uint32_t)(point_data[position + 5]);
@@ -2267,12 +2314,12 @@ static irqreturn_t nvt_ts_work_func(int irq, void *data)
 				}
 				if (nvt_transform & 2)
 					dx = ((nvt_transform & 1) ?
-						(ts->abs_y_max * NVT_SUPER_RESOLUTION_N - 1) :
-						(ts->abs_x_max * NVT_SUPER_RESOLUTION_N - 1)) - dx;
+						(ts->abs_y_max * nvt_wire_scale - 1) :
+						(ts->abs_x_max * nvt_wire_scale - 1)) - dx;
 				if (nvt_transform & 4)
 					dy = ((nvt_transform & 1) ?
-						(ts->abs_x_max * NVT_SUPER_RESOLUTION_N - 1) :
-						(ts->abs_y_max * NVT_SUPER_RESOLUTION_N - 1)) - dy;
+						(ts->abs_x_max * nvt_wire_scale - 1) :
+						(ts->abs_y_max * nvt_wire_scale - 1)) - dy;
 
 				input_report_abs(ts->input_dev, ABS_MT_POSITION_X, dx);
 				input_report_abs(ts->input_dev, ABS_MT_POSITION_Y, dy);
@@ -3852,23 +3899,18 @@ static int32_t nvt_ts_probe(struct spi_device *client)
 	input_set_abs_params(ts->input_dev, ABS_MT_TOUCH_MAJOR, 0, 255, 0, 0);    //area = 255
 #endif //CONFIG_TOUCHSCREEN_XIAOMI_TOUCHFEATURE
 
-#if NVT_SUPER_RESOLUTION_N
-	/* LIUQIN: advertise the axis ranges that match the selected
-	 * orientation (portrait identity by default, swap when requested).
+	/* LIUQIN: the extent is already in wire units (stock behaviour);
+	 * advertise it verbatim, swapping when the digitizer is rotated.
 	 */
 	{
 		u32 xmax = (nvt_transform & 1) ? ts->abs_y_max : ts->abs_x_max;
 		u32 ymax = (nvt_transform & 1) ? ts->abs_x_max : ts->abs_y_max;
 
 		input_set_abs_params(ts->input_dev, ABS_MT_POSITION_X, 0,
-				     xmax * NVT_SUPER_RESOLUTION_N - 1, 0, 0);
+				     xmax * nvt_wire_scale - 1, 0, 0);
 		input_set_abs_params(ts->input_dev, ABS_MT_POSITION_Y, 0,
-				     ymax * NVT_SUPER_RESOLUTION_N - 1, 0, 0);
+				     ymax * nvt_wire_scale - 1, 0, 0);
 	}
-#else /* #if NVT_SUPER_RESOLUTION_N */
-	input_set_abs_params(ts->input_dev, ABS_MT_POSITION_X, 0, ts->abs_x_max - 1, 0, 0);
-	input_set_abs_params(ts->input_dev, ABS_MT_POSITION_Y, 0, ts->abs_y_max - 1, 0, 0);
-#endif /* #if NVT_SUPER_RESOLUTION_N */
 #if MT_PROTOCOL_B
 	// no need to set ABS_MT_TRACKING_ID, input_mt_init_slots() already set it
 #else
