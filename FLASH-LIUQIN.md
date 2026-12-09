@@ -48,8 +48,8 @@ the vendor partitions from this repository.
 Kernel `6.6.144-4k+ #176`, built-in KernelSU, DroidSpaces options on:
 
 ```
-boot.img         ce55e24073f35ab9f750b5ed78241aa0937588681ef92826daf705cb9368b906
-vendor_boot.img  65bf77b661e6e21dbc0f5fb7d934b65c94e5d658ed50598a1b4a81a3cca411b3
+boot.img         ec4d4a9c9d24497649730f5529ee842b865755cb75b7ce96b336394d73aac15d
+vendor_boot.img  ed5492afe9d85fd339fcd53f45288b17ae22383285af5bbc06c314f1c35e3f4d
 ```
 
 `boot.img` carries the kernel (with the stock ramdisk and cmdline);

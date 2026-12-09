@@ -211,7 +211,6 @@ available and it depends on KASAN.
   sources under `drivers/kernelsu`).  Use the official manager from
   **tiann/KernelSU v3.3.1 (build 32680)** — it matches `KSU_VERSION` exactly
   and reports *installed*; after a data wipe it has to be installed again.
-  KernelSU-Next is intentionally not used.
 - **DroidSpaces**: `SYSVIPC`, `POSIX_MQUEUE`, `IPC_NS`, `PID_NS`, `USER_NS`,
   `DEVTMPFS` and `NETFILTER_XT_MATCH_ADDRTYPE` are enabled in the seed, together
   with `NET_NS`, `UTS_NS`, `CGROUPS`/`MEMCG`, `OVERLAY_FS`, `SECCOMP`,
