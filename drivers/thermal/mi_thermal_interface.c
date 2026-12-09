@@ -870,7 +870,7 @@ static int thermal_check_panel(struct device_node *np)
 	struct drm_panel *panel;
 
 	count = of_count_phandle_with_args(np, "panel", NULL);
-	printk(KERN_ERR "%s: count of panel in node is: %d\n", __func__, count);
+	pr_debug("%s: count of panel in node is: %d\n", __func__, count);
 	if (count <= 0) {
 #if IS_ENABLED(CONFIG_HAVE_MULTI_SCREEN)
 		goto find_sec_panel;
@@ -880,35 +880,31 @@ static int thermal_check_panel(struct device_node *np)
 
 	for (i = 0; i < count; i++) {
 		node = of_parse_phandle(np, "panel", i);
-		printk(KERN_ERR "%s: try to add of node panel: %pOF\n", __func__,
-		       node);
+		pr_debug("%s: try to add of node panel: %pOF\n", __func__, node);
 		panel = of_drm_find_panel(node);
 		of_node_put(node);
 		if (!IS_ERR(panel)) {
 			prim_panel = panel;
 			break;
-		} else {
-			prim_panel = NULL;
 		}
+		prim_panel = NULL;
 	}
-	if (PTR_ERR(prim_panel) == -EPROBE_DEFER) {
-		pr_err("%s ERROR: Cannot fine prim_panel of node!", __func__);
-	}
-	printk(KERN_ERR
-	       "%s: count of panel in node PTR_ERR_prim_panel  is: %ld\n",
-	       __func__, PTR_ERR(prim_panel));
+	if (IS_ERR(prim_panel))
+		pr_debug("%s: prim_panel not ready (%ld)\n", __func__,
+			 PTR_ERR(prim_panel));
+	else
+		pr_debug("%s: prim_panel %s\n", __func__,
+			 prim_panel ? "found" : "missing");
 #if IS_ENABLED(CONFIG_HAVE_MULTI_SCREEN)
 find_sec_panel:
 	count = of_count_phandle_with_args(np, "panel1", NULL);
-	printk(KERN_ERR "%s: count of panel1 in node is: %d\n", __func__,
-	       count);
+	pr_debug("%s: count of panel1 in node is: %d\n", __func__, count);
 	if (count <= 0) {
 		goto out;
 	}
 	for (i = 0; i < count; i++) {
 		node = of_parse_phandle(np, "panel1", i);
-		printk(KERN_ERR "%s: try to add of node panel1: %pOF\n", __func__,
-		       node);
+		pr_debug("%s: try to add of node panel1: %pOF\n", __func__, node);
 		panel = of_drm_find_panel(node);
 		of_node_put(node);
 		if (!IS_ERR(panel)) {
@@ -916,12 +912,8 @@ find_sec_panel:
 			break;
 		}
 	}
-	if (PTR_ERR(sec_panel) == -EPROBE_DEFER) {
-		pr_err("%s ERROR: Cannot fine sec_panel of node!", __func__);
-	}
-	printk(KERN_ERR
-	       "%s: count of panel1 in node PTR_ERR_sec_panel  is: %ld\n",
-	       __func__, PTR_ERR(sec_panel));
+	pr_debug("%s: sec_panel %s\n", __func__,
+		 IS_ERR_OR_NULL(sec_panel) ? "missing" : "found");
 #endif
 out:
 	return 0;
