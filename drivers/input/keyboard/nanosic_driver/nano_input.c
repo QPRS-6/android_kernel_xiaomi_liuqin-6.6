@@ -21,6 +21,7 @@
 
 #include <linux/module.h>
 #include <linux/input.h>
+#include <linux/input/mt.h>
 #include <linux/hid.h>
 #include <linux/mutex.h>
 #include <linux/rcupdate.h>
@@ -37,6 +38,8 @@ struct nanosic_input_devices {
 
 static DEFINE_MUTEX(gInputDevicesLock);
 static struct nanosic_input_devices __rcu *gInputDevices;
+/* Keep evdev handles valid while the detachable accessory is absent. */
+static struct nanosic_input_devices *gRetainedDevices;
 
 /*定义虚拟化的键盘,鼠标,触摸设备*/
 static struct nano_input_create_dev gConsumerDevice =
@@ -349,6 +352,12 @@ Nanosic_input_register(void)
 	/* Discard reports from any previous input device instance. */
 	Nanosic_cache_clear();
 
+	if (gRetainedDevices) {
+		rcu_assign_pointer(gInputDevices, gRetainedDevices);
+		gRetainedDevices = NULL;
+		goto out_unlock;
+	}
+
 	devices = kzalloc(sizeof(*devices), GFP_KERNEL);
 	if (!devices) {
 		ret = -ENOMEM;
@@ -394,6 +403,48 @@ out_unlock:
 	return ret;
 }
 
+static void nanosic_clear_hid_state(struct hid_device *hid, u8 id, size_t length)
+{
+	struct hid_input *hidinput;
+	u8 report[21] = { id };
+
+	hid_input_report(hid, HID_INPUT_REPORT, report, length, 0);
+	list_for_each_entry(hidinput, &hid->inputs, list) {
+		struct input_dev *input = hidinput->input;
+		int slot;
+
+		if (input->mt) {
+			for (slot = 0; slot < input->mt->num_slots; slot++) {
+				input_mt_slot(input, slot);
+				input_mt_report_slot_state(input, MT_TOOL_FINGER, false);
+			}
+			input_mt_sync_frame(input);
+			input_sync(input);
+		}
+		input_reset_device(input);
+	}
+}
+
+void Nanosic_input_detach(void)
+{
+	struct nanosic_input_devices *devices;
+
+	mutex_lock(&gInputDevicesLock);
+	devices = rcu_dereference_protected(gInputDevices,
+					    lockdep_is_held(&gInputDevicesLock));
+	if (devices) {
+		rcu_assign_pointer(gInputDevices, NULL);
+		synchronize_rcu();
+		Nanosic_cache_clear();
+		nanosic_clear_hid_state(devices->keyboard, 0x05, 9);
+		nanosic_clear_hid_state(devices->consumer, 0x06, 5);
+		nanosic_clear_hid_state(devices->mouse, 0x02, 8);
+		nanosic_clear_hid_state(devices->touch, 0x19, 21);
+		gRetainedDevices = devices;
+	}
+	mutex_unlock(&gInputDevicesLock);
+}
+
 /** ************************************************************************//**
  *  @func Nanosic_input_release
  *
@@ -408,18 +459,13 @@ Nanosic_input_release(void)
 	mutex_lock(&gInputDevicesLock);
 	devices = rcu_dereference_protected(gInputDevices,
 					    lockdep_is_held(&gInputDevicesLock));
-	if (!devices) {
-		Nanosic_cache_clear();
-		goto out_unlock;
-	}
-
 	rcu_assign_pointer(gInputDevices, NULL);
 	synchronize_rcu();
 	Nanosic_cache_clear();
-	Nanosic_input_destroy(devices);
+	Nanosic_input_destroy(devices ? devices : gRetainedDevices);
+	gRetainedDevices = NULL;
 	dbgprint(DEBUG_LEVEL,"input release ok\n");
 
-out_unlock:
 	mutex_unlock(&gInputDevicesLock);
 
 	return 0;

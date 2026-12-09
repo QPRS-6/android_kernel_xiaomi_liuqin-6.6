@@ -117,7 +117,7 @@ Nanosic_i2c_specified_packets_detect(char *packet, size_t packet_len)
                 dbgprint(ERROR_LEVEL,
                          "Could not register attached keyboard: %d\n", ret);
         } else if (!connected && Nanosic_input_enabled()) {
-            Nanosic_input_release();
+            Nanosic_input_detach();
         }
     }
 

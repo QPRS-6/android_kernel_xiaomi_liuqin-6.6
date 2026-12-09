@@ -481,7 +481,7 @@ int Nanosic_GPIO_recovery(struct nano_i2c_client *client, char *data,
 
     Nanosic_GPIO_irq_release();
     Nanosic_workQueue_flush(client->worker);
-    Nanosic_input_release();
+    Nanosic_input_detach();
     WRITE_ONCE(gHallStatus, 0);
 
     mutex_lock(&g_nanosic_hw_lock);
