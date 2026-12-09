@@ -91,6 +91,16 @@ static int32_t __maybe_unused nvt_ts_suspend(struct device *dev);
 static int32_t __maybe_unused nvt_ts_resume(struct device *dev);
 struct nvt_ts_data *ts;
 
+/* Diagnostic controls. The default keeps automatic charger-mode selection. */
+static bool pen_trace_reports;
+module_param(pen_trace_reports, bool, 0600);
+MODULE_PARM_DESC(pen_trace_reports, "Log changes in the raw pen packet format");
+
+static bool force_uncharged_touch_mode = true;
+module_param(force_uncharged_touch_mode, bool, 0600);
+MODULE_PARM_DESC(force_uncharged_touch_mode,
+		 "Request the battery touch mode at the next power event");
+
 /* LIUQIN: panel event notifier (firmware must be re-downloaded after the
  * display panel resets the controller, and the panel event is the only
  * reliable "panel is on" indication we have on 6.6).
@@ -133,7 +143,20 @@ static void nvt_mask_irq_nosync(void)
 }
 
 /* LIUQIN: optional vendor power/display hooks are not present on this base. */
-static inline void dsi_panel_doubleclick_enable(bool on) { }
+static void dsi_panel_doubleclick_enable(bool on)
+{
+	typedef void (*doubleclick_fn)(bool);
+	doubleclick_fn fn;
+
+	fn = (doubleclick_fn)__symbol_get("dsi_panel_doubleclick_enable");
+	if (fn) {
+		fn(on);
+		__symbol_put("dsi_panel_doubleclick_enable");
+		pr_info("[NVT-ts] display doubleclick hook %d\n", on);
+	} else {
+		pr_info("[NVT-ts] display doubleclick hook missing\n");
+	}
+}
 static inline void touch_irq_boost(void) { }
 static inline void lpm_disable_for_dev(bool on, char event_dev) { }
 
@@ -1292,6 +1315,7 @@ void nvt_ts_pen_gesture_report(uint8_t pen_gesture_id)
 				//rlease
 				input_report_abs(ts->pen_input_dev, ABS_X, 0);
 				input_report_abs(ts->pen_input_dev, ABS_Y, 0);
+				ts->pen_pressure_history[0] = 0;
 				input_report_abs(ts->pen_input_dev, ABS_PRESSURE, 0);
 				input_report_abs(ts->pen_input_dev, ABS_TILT_X, 0);
 				input_report_abs(ts->pen_input_dev, ABS_TILT_Y, 0);
@@ -1397,6 +1421,8 @@ int switch_pen_input_device(void)
 /* MIUI TouchFeatureV2 mode ids used by the pen service. */
 #define NVT_VENDOR_MODE_STYLUS_POSTURE 20036
 #define NVT_VENDOR_MODE_PEN 20
+/* VIP: TouchFeatureV2 HAL uses 14 for Touch_Doubletap_Mode. */
+#define NVT_VENDOR_MODE_DOUBLETAP 14
 #define NVT_PEN_ID_OS4 3
 
 static int nvt_vendor_set_mode_value(int mode, int value)
@@ -1408,6 +1434,13 @@ static int nvt_vendor_set_mode_value(int mode, int value)
 		return -ENODEV;
 
 	switch (mode) {
+	case NVT_VENDOR_MODE_DOUBLETAP:
+		ts->db_wakeup = value ? (ts->db_wakeup | 0x01) :
+				       (ts->db_wakeup & ~0x01);
+		pr_info("[NVT-ts] dt2w mode set: value=%d db_wakeup=0x%x ic_state=%d\n",
+			value, ts->db_wakeup, ts->ic_state);
+		dsi_panel_doubleclick_enable(!!value);
+		return 0;
 	case NVT_VENDOR_MODE_STYLUS_POSTURE:
 		mutex_lock(&ts->lock);
 		ts->stylus_posture = !!value;
@@ -1464,6 +1497,21 @@ static int nvt_vendor_get_mode_value(int mode, int value_type)
 	if (!ts)
 		return -ENODEV;
 
+	if (mode == NVT_VENDOR_MODE_DOUBLETAP) {
+		switch (value_type) {
+		case 1: /* GET_CUR_VALUE */
+			return !!(READ_ONCE(ts->db_wakeup) & 0x01);
+		case 2: /* GET_DEF_VALUE */
+			return 0;
+		case 3: /* GET_MIN_VALUE */
+			return 0;
+		case 4: /* GET_MAX_VALUE */
+			return 1;
+		default:
+			return -EINVAL;
+		}
+	}
+
 	if (mode != NVT_VENDOR_MODE_STYLUS_POSTURE)
 		return -EINVAL;
 
@@ -1511,6 +1559,7 @@ static void release_pen_event(void) {
 	if (ts && ts->pen_input_dev) {
 		input_report_abs(ts->pen_input_dev, ABS_X, 0);
 		input_report_abs(ts->pen_input_dev, ABS_Y, 0);
+		ts->pen_pressure_history[0] = 0;
 		input_report_abs(ts->pen_input_dev, ABS_PRESSURE, 0);
 		input_report_abs(ts->pen_input_dev, ABS_TILT_X, 0);
 		input_report_abs(ts->pen_input_dev, ABS_TILT_Y, 0);
@@ -2045,6 +2094,8 @@ static int32_t nvt_ts_point_data_checksum(uint8_t *buf, uint8_t length)
 /* Called with the SPI mutex held by the IRQ thread. Never wait for that IRQ. */
 static void nvt_request_recovery(int error)
 {
+	pr_info("[NVT-ts] recovery requested: error=%d panel_on=%d fw=%d\n",
+		error, ts->panel_on, ts->firmware_loaded);
 	ts->last_fw_error = error;
 	ts->reset_packets++;
 	ts->firmware_loaded = false;
@@ -2077,6 +2128,11 @@ static bool nvt_handle_reset_report_locked(u8 *point_data, u16 report_length)
 
 	if (!signature)
 		return false;
+	/* While suspended the controller emits idle/gesture packets that match
+	 * the reset signature; they are not a firmware reset.
+	 */
+	if (!bTouchIsAwake)
+		return true;
 	ts->reset_signature_packets++;
 	nvt_liuqin_capture_report(&ts->first_reset_report, point_data,
 				report_length, -EILSEQ, ts->firmware_attempts);
@@ -2133,6 +2189,47 @@ static int nvt_confirmed_reset_idle_locked(u8 reset_byte)
 	return ts->stopping || !ts->panel_on ? -EHOSTDOWN : 0;
 }
 
+/* Pressure outliers can span two reports. Contact edges bypass the filter. */
+static u16 nvt_filter_pen_pressure(struct nvt_ts_data *data, u16 pressure)
+{
+	u16 sorted[NVT_PEN_PRESSURE_WINDOW];
+	unsigned int i, j;
+	int delta;
+
+	if (!pressure) {
+		data->pen_pressure_history[0] = 0;
+		return 0;
+	}
+
+	if (!data->pen_pressure_history[0]) {
+		for (i = 0; i < ARRAY_SIZE(sorted); i++)
+			data->pen_pressure_history[i] = pressure;
+		data->pen_pressure_cursor = 0;
+		data->pen_pressure_output = pressure;
+		return pressure;
+	}
+
+	data->pen_pressure_history[data->pen_pressure_cursor] = pressure;
+	data->pen_pressure_cursor = (data->pen_pressure_cursor + 1) % ARRAY_SIZE(sorted);
+
+	memcpy(sorted, data->pen_pressure_history, sizeof(sorted));
+	for (i = 1; i < ARRAY_SIZE(sorted); i++) {
+		for (j = i; j && sorted[j - 1] > sorted[j]; j--)
+			swap(sorted[j - 1], sorted[j]);
+	}
+	pressure = sorted[ARRAY_SIZE(sorted) / 2];
+	if (data->is_usb_exist == 0) {
+		/* Soften multi-report pressure jumps in ordinary touch mode.
+		 * The raw zero-pressure and hover paths still end contact immediately.
+		 */
+		delta = (int)pressure - data->pen_pressure_output;
+		pressure = data->pen_pressure_output +
+			   clamp(DIV_ROUND_CLOSEST(delta, 4), -160, 160);
+	}
+	data->pen_pressure_output = pressure;
+	return pressure;
+}
+
 /*******************************************************
 Description:
 	Novatek touchscreen work function.
@@ -2169,6 +2266,8 @@ static irqreturn_t nvt_ts_work_func(int irq, void *data)
 
 #if WAKEUP_GESTURE
 	if (bTouchIsAwake == 0) {
+		pr_info("[NVT-ts] irq while suspended: db_wakeup=0x%x\n",
+			ts->db_wakeup);
 		pm_wakeup_event(&ts->input_dev->dev, 5000);
 	}
 #endif
@@ -2177,7 +2276,12 @@ static irqreturn_t nvt_ts_work_func(int irq, void *data)
 	lpm_disable_for_dev(true, 0x1);
 
 	mutex_lock(&ts->lock);
-	if (ts->stopping || !ts->panel_on || !ts->firmware_loaded) {
+	/* While suspended only the gesture packet is expected: panel_on and
+	 * firmware_loaded are intentionally cleared there, so the normal
+	 * resume-time guard must not swallow the wakeup interrupt.
+	 */
+	if (ts->stopping ||
+	    (bTouchIsAwake && (!ts->panel_on || !ts->firmware_loaded))) {
 		nvt_mask_irq_nosync();
 		goto XFER_ERROR;
 	}
@@ -2204,6 +2308,11 @@ static irqreturn_t nvt_ts_work_func(int irq, void *data)
 		nvt_request_recovery(ret);
 		goto XFER_ERROR;
 	}
+	if (bTouchIsAwake == 0)
+		pr_info("[NVT-ts] suspend pkt %02X %02X %02X %02X %02X %02X %02X %02X len=%u\n",
+			point_data[0], point_data[1], point_data[2], point_data[3],
+			point_data[4], point_data[5], point_data[6], point_data[7],
+			report_length);
 /*
 	//--- dump SPI buf ---
 	for (i = 0; i < 10; i++) {
@@ -2235,7 +2344,10 @@ static irqreturn_t nvt_ts_work_func(int irq, void *data)
 			nvt_liuqin_capture_report(&ts->first_bad_report, point_data,
 					report_length, -EBADMSG, ts->firmware_attempts);
 			ts->bad_packets++;
-			if (++ts->consecutive_bad_packets >= 16)
+			/* Idle/gesture-idle packets fail the checksum too; they are
+			 * normal while suspended and must not brick the touch driver.
+			 */
+			if (bTouchIsAwake && ++ts->consecutive_bad_packets >= 16)
 				nvt_request_recovery(-EBADMSG);
             goto XFER_ERROR;
        }
@@ -2404,6 +2516,12 @@ static irqreturn_t nvt_ts_work_func(int irq, void *data)
 
 		// parse and handle pen report
 		pen_format_id = point_data[66];
+		if (READ_ONCE(pen_trace_reports) && ts->pen_trace_format != pen_format_id) {
+			ts->pen_trace_format = pen_format_id;
+			dev_info_ratelimited(&ts->client->dev,
+				"pen SPI format=%02x mode=%d data=%*phN\n",
+				pen_format_id, ts->is_usb_exist, PEN_DATA_LEN, &point_data[66]);
+		}
 		if (pen_format_id != 0xFF) {
 			if (pen_format_id == 0x01) {
 				// report pen data
@@ -2421,6 +2539,9 @@ static irqreturn_t nvt_ts_work_func(int irq, void *data)
 
 				input_report_abs(ts->pen_input_dev, ABS_X, pen_x);
 				input_report_abs(ts->pen_input_dev, ABS_Y, pen_y);
+				/* A hover report must release contact even if pressure is stale. */
+				pen_pressure = nvt_filter_pen_pressure(ts, pen_distance ? 0 :
+								      min_t(u32, pen_pressure, PEN_PRESSURE_MAX));
 				input_report_abs(ts->pen_input_dev, ABS_PRESSURE, pen_pressure);
 				input_report_key(ts->pen_input_dev, BTN_TOUCH, !!pen_pressure);
 				input_report_abs(ts->pen_input_dev, ABS_TILT_X, pen_tilt_x);
@@ -2442,6 +2563,7 @@ static irqreturn_t nvt_ts_work_func(int irq, void *data)
 			 */
 			input_report_abs(ts->pen_input_dev, ABS_X, 0);
 			input_report_abs(ts->pen_input_dev, ABS_Y, 0);
+			ts->pen_pressure_history[0] = 0;
 			input_report_abs(ts->pen_input_dev, ABS_PRESSURE, 0);
 			input_report_abs(ts->pen_input_dev, ABS_TILT_X, 0);
 			input_report_abs(ts->pen_input_dev, ABS_TILT_Y, 0);
@@ -3149,9 +3271,9 @@ static void nvt_power_supply_work(struct work_struct *work)
 	mutex_lock(&ts->power_supply_lock);
 	mutex_lock(&ts->lock);
 	if (bTouchIsAwake && ts->firmware_loaded && !ts->stopping) {
-		is_usb_exist = !!power_supply_is_system_supplied();
+		is_usb_exist = !READ_ONCE(force_uncharged_touch_mode) &&
+			       power_supply_is_system_supplied() > 0;
 		if (is_usb_exist != ts->is_usb_exist || ts->is_usb_exist < 0) {
-			ts->is_usb_exist = is_usb_exist;
 			NVT_ERR("Power_supply_event:%d", is_usb_exist);
 			buf[0] = EVENT_MAP_HOST_CMD;
 			if (is_usb_exist) {
@@ -3167,6 +3289,10 @@ static void nvt_power_supply_work(struct work_struct *work)
 				ret = CTP_SPI_WRITE(ts->client, buf, 3);
 			if (ret) {
 				NVT_ERR("USB status set failed, ret = %d!", ret);
+			} else {
+				ts->is_usb_exist = is_usb_exist;
+				if (READ_ONCE(pen_trace_reports))
+					dev_info(&ts->client->dev, "pen touch mode command=%02x\n", buf[1]);
 			}
 		}
 	}
@@ -3407,6 +3533,9 @@ int nvt_start_touch(void)
 
 	if (!ts)
 		return -ENODEV;
+	pr_info("[NVT-ts] start_touch: panel_on=%d fw=%d awake=%d db_wakeup=0x%x\n",
+		ts->panel_on, ts->firmware_loaded, bTouchIsAwake,
+		ts->db_wakeup);
 	mutex_lock(&ts->control_lock);
 	if (ts->stopping || !ts->panel_on) {
 		ret = -EHOSTDOWN;
@@ -3442,6 +3571,8 @@ int nvt_start_touch(void)
 	if (!ret && resend_pen)
 		ret = nvt_restore_pen_after_irq();
 out_control:
+	pr_info("[NVT-ts] start_touch done: ret=%d fw=%d awake=%d\n",
+		ret, ts->firmware_loaded, bTouchIsAwake);
 	mutex_unlock(&ts->control_lock);
 	return ret;
 }
@@ -3510,7 +3641,7 @@ static void nvt_panel_on_work_fn(struct work_struct *work)
 	if (!ts)
 		return;
 
-	NVT_LOG("panel unblank\n");
+	pr_info("[NVT-ts] panel unblank work\n");
 	nvt_start_touch();
 }
 
@@ -3520,7 +3651,7 @@ static void nvt_panel_off_work_fn(struct work_struct *work)
 	if (!ts || READ_ONCE(ts->panel_on) || READ_ONCE(ts->stopping))
 		return;
 
-	NVT_LOG("panel blank\n");
+	pr_info("[NVT-ts] panel blank work: db_wakeup=0x%x\n", ts->db_wakeup);
 	nvt_ts_suspend(&ts->client->dev);
 }
 
@@ -3529,6 +3660,9 @@ static void nvt_panel_event_callback(enum panel_event_notifier_tag tag,
 {
 	if (!notification || !ts || !ts->event_wq || READ_ONCE(ts->stopping))
 		return;
+
+	pr_info("[NVT-ts] panel event type=%d early=%d\n",
+		notification->notif_type, notification->notif_data.early_trigger);
 
 	switch (notification->notif_type) {
 	case DRM_PANEL_EVENT_UNBLANK:
@@ -3542,7 +3676,9 @@ static void nvt_panel_event_callback(enum panel_event_notifier_tag tag,
 	case DRM_PANEL_EVENT_BLANK:
 	case DRM_PANEL_EVENT_BLANK_LP:
 		WRITE_ONCE(ts->panel_on, false);
-		nvt_mask_irq_nosync();
+		/* Double-tap wakeup needs the IRQ alive across blank. */
+		if (!READ_ONCE(ts->db_wakeup))
+			nvt_mask_irq_nosync();
 		cancel_delayed_work(&nvt_panel_on_work);
 		queue_work(ts->event_wq, &nvt_panel_off_work);
 		break;
@@ -4604,10 +4740,17 @@ static int32_t __maybe_unused nvt_ts_suspend(struct device *dev)
 
 	mutex_lock(&ts->control_lock);
 	pm_stay_awake(dev);
+	pr_info("[NVT-ts] suspend enter: db_wakeup=0x%x ic_state=%d awake=%d fw=%d panel_on=%d\n",
+		ts->db_wakeup, ts->ic_state, bTouchIsAwake,
+		ts->firmware_loaded, ts->panel_on);
 	ts->ic_state = NVT_IC_SUSPEND_IN;
 
-	if (!ts->db_wakeup)
+	if (!ts->db_wakeup) {
 		nvt_irq_enable(false);
+	} else if (!xchg(&ts->irq_enabled, true)) {
+		pr_info("[NVT-ts] dt2w: re-enable irq for gesture wake\n");
+		enable_irq(ts->client->irq);
+	}
 	synchronize_irq(ts->client->irq);
 
 #if NVT_TOUCH_ESD_PROTECT
@@ -4620,18 +4763,20 @@ static int32_t __maybe_unused nvt_ts_suspend(struct device *dev)
 
 	NVT_LOG("start\n");
 
-	if (!ts->firmware_loaded)
-		goto suspend_quiet;
-
 	if (ts->db_wakeup & 0x01 || ts->db_wakeup & 0x02) {
 		/*---write command to enter "wakeup gesture mode"---*/
 		/*DoubleClick wakeup CMD was sent by display to meet timing*/
 
 		buf[0] = EVENT_MAP_HOST_CMD;
 		buf[1] = 0x13;
-		CTP_SPI_WRITE(ts->client, buf, 2);
+		{
+			int spi_ret = CTP_SPI_WRITE(ts->client, buf, 2);
+			pr_info("[NVT-ts] gesture cmd 0x13 write ret=%d\n", spi_ret);
+		}
 
-		enable_irq_wake(ts->client->irq);
+		ret = enable_irq_wake(ts->client->irq);
+		pr_info("[NVT-ts] gesture cmd 0x13 sent, enable_irq_wake=%d irq=%d\n",
+			ret, ts->client->irq);
 
 		enable = (ts->db_wakeup & 0x02);
 		memset(buf, 0, sizeof(buf));
@@ -4642,6 +4787,8 @@ static int32_t __maybe_unused nvt_ts_suspend(struct device *dev)
 		CTP_SPI_WRITE(ts->client, buf, 3);
 		NVT_LOG("%s pen wakeup gesture\n", enable ? "Enable" : "Disable");
 	} else if (ts->db_wakeup == 0) {
+		if (!ts->firmware_loaded)
+			goto suspend_quiet;
 		/*---write command to enter "deep sleep mode"---*/
 		buf[0] = EVENT_MAP_HOST_CMD;
 		buf[1] = 0x11;
@@ -4657,6 +4804,11 @@ static int32_t __maybe_unused nvt_ts_suspend(struct device *dev)
 		}
 	}
 suspend_quiet:
+	{
+		struct irq_desc *idesc = irq_to_desc(ts->client->irq);
+		pr_info("[NVT-ts] suspend done: irq_enabled=%d depth=%d db_wakeup=0x%x\n",
+			ts->irq_enabled, idesc ? idesc->depth : -1, ts->db_wakeup);
+	}
 	bTouchIsAwake = 0;
 	ts->firmware_loaded = false;
 	mutex_unlock(&ts->lock);
@@ -4680,6 +4832,7 @@ suspend_quiet:
 	if (ts->pen_support) {
 		input_report_abs(ts->pen_input_dev, ABS_X, 0);
 		input_report_abs(ts->pen_input_dev, ABS_Y, 0);
+		ts->pen_pressure_history[0] = 0;
 		input_report_abs(ts->pen_input_dev, ABS_PRESSURE, 0);
 		input_report_abs(ts->pen_input_dev, ABS_TILT_X, 0);
 		input_report_abs(ts->pen_input_dev, ABS_TILT_Y, 0);

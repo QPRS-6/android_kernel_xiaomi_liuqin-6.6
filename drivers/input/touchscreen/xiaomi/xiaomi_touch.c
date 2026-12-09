@@ -532,6 +532,9 @@ static long xiaomi_touch_legacy_ioctl(unsigned int cmd, unsigned long arg)
 	if (copy_from_user(&request, (void __user *)arg, sizeof(request)))
 		return -EFAULT;
 
+	pr_info("xiaomi-touch: legacy cmd=%u mode=%d value=%d\n",
+		_IOC_NR(cmd), request.mode, request.value);
+
 	mutex_lock(&modedata_lock);
 	if (!vendor_modedata) {
 		ret = -ENODEV;
