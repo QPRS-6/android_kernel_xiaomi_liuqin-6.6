@@ -246,11 +246,17 @@ const char *kgsl_context_type(int type)
 	return "ANY";
 }
 
+/* liuqin: cumulative alloc/free counters, read via sysfs */
+u64 liuqin_cnt[16];
+module_param_array_named(liuqin_cnt, liuqin_cnt, ullong, NULL, 0444);
+MODULE_PARM_DESC(liuqin_cnt, "liuqin kgsl alloc/free counters");
+
 /* Scheduled by kgsl_mem_entry_put_deferred() */
 static void _deferred_put(struct work_struct *work)
 {
 	struct kgsl_mem_entry *entry =
 		container_of(work, struct kgsl_mem_entry, work);
+	liuqin_cnt[14]++;
 
 	kgsl_mem_entry_put(entry);
 }
@@ -388,6 +394,8 @@ kgsl_mem_entry_destroy(struct kref *kref)
 						    struct kgsl_mem_entry,
 						    refcount);
 	unsigned int memtype;
+	liuqin_cnt[10]++;
+	liuqin_cnt[11] += entry->memdesc.size;
 
 	if (entry == NULL)
 		return;
@@ -2367,9 +2375,12 @@ long kgsl_ioctl_drawctxt_destroy(struct kgsl_device_private *dev_priv,
 
 long gpumem_free_entry(struct kgsl_mem_entry *entry)
 {
-	if (!kgsl_mem_entry_set_pend(entry))
+	if (!kgsl_mem_entry_set_pend(entry)) {
+		liuqin_cnt[15]++;
 		return -EBUSY;
+	}
 
+	liuqin_cnt[5]++;
 	trace_kgsl_mem_free(entry);
 	kgsl_memfree_add(pid_nr(entry->priv->pid),
 			entry->memdesc.pagetable ?
@@ -2388,6 +2399,7 @@ static void gpumem_free_func(struct kgsl_device *device,
 	struct kgsl_context *context = group->context;
 	struct kgsl_mem_entry *entry = priv;
 	unsigned int timestamp;
+	liuqin_cnt[7]++;
 
 	kgsl_readtimestamp(device, context, KGSL_TIMESTAMP_RETIRED, &timestamp);
 
@@ -2410,9 +2422,12 @@ static long gpumem_free_entry_on_timestamp(struct kgsl_device *device,
 	int ret;
 	unsigned int temp;
 
-	if (!kgsl_mem_entry_set_pend(entry))
+	if (!kgsl_mem_entry_set_pend(entry)) {
+		liuqin_cnt[15]++;
 		return -EBUSY;
+	}
 
+	liuqin_cnt[6]++;
 	kgsl_readtimestamp(device, context, KGSL_TIMESTAMP_RETIRED, &temp);
 	trace_kgsl_mem_timestamp_queue(device, entry, context->id, temp,
 		timestamp);
@@ -2489,6 +2504,7 @@ static long gpuobj_free_on_timestamp(struct kgsl_device_private *dev_priv,
 static bool gpuobj_free_fence_func(void *priv)
 {
 	struct kgsl_mem_entry *entry = priv;
+	liuqin_cnt[9]++;
 
 	trace_kgsl_mem_free(entry);
 	kgsl_memfree_add(pid_nr(entry->priv->pid),
@@ -2505,6 +2521,7 @@ static bool gpuobj_free_fence_func(void *priv)
 static long gpuobj_free_on_fence(struct kgsl_device_private *dev_priv,
 		struct kgsl_mem_entry *entry, struct kgsl_gpuobj_free *param)
 {
+	liuqin_cnt[8]++;
 	struct kgsl_sync_fence_cb *handle;
 	struct kgsl_gpu_event_fence event;
 
@@ -3006,6 +3023,7 @@ long kgsl_ioctl_gpuobj_import(struct kgsl_device_private *dev_priv,
 	struct kgsl_process_private *private = dev_priv->process_priv;
 	struct kgsl_device *device = dev_priv->device;
 	struct kgsl_gpuobj_import *param = data;
+	liuqin_cnt[12]++;
 	struct kgsl_mem_entry *entry;
 	int ret, fd = -1;
 
@@ -3294,6 +3312,7 @@ long kgsl_ioctl_map_user_mem(struct kgsl_device_private *dev_priv,
 {
 	int result = -EINVAL;
 	struct kgsl_map_user_mem *param = data;
+	liuqin_cnt[13]++;
 	struct kgsl_mem_entry *entry = NULL;
 	struct kgsl_process_private *private = dev_priv->process_priv;
 	struct kgsl_device *device = dev_priv->device;
@@ -4037,6 +4056,9 @@ struct kgsl_mem_entry *gpumem_alloc_entry(
 			kgsl_memdesc_usermem_type(&entry->memdesc),
 			entry->memdesc.size);
 	trace_kgsl_mem_alloc(entry);
+
+	liuqin_cnt[0]++;
+	liuqin_cnt[1] += entry->memdesc.size;
 
 	kgsl_mem_entry_commit_process(entry);
 	return entry;
