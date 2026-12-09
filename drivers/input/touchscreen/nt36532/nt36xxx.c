@@ -1552,10 +1552,19 @@ static int32_t nvt_parse_dt(struct device *dev)
 		ret = devm_gpio_request_one(dev, ts->lcd_id_gpio, GPIOF_IN,
 					    "NVT-lcd-id");
 		if (ret) {
-			NVT_ERR("failed to request lcd-id gpio: %d\n", ret);
-			ts->lcd_id_gpio = -EINVAL;
-			ret = 0;
-		} else {
+			/* The backlight driver references the same strap
+			 * (ktz8866,panelid-gpio).  Borrow it instead of
+			 * dropping panel detection.
+			 */
+			NVT_LOG("lcd-id gpio busy (%d), borrowing\n", ret);
+			ret = gpio_direction_input(ts->lcd_id_gpio);
+			if (ret) {
+				NVT_ERR("failed to read lcd-id gpio: %d\n", ret);
+				ts->lcd_id_gpio = -EINVAL;
+				ret = 0;
+			}
+		}
+		if (gpio_is_valid(ts->lcd_id_gpio)) {
 			ts->lcd_id_value = gpio_get_value(ts->lcd_id_gpio);
 			pr_info("nt36532: lcd_id_value=%d, panel=%s\n",
 				ts->lcd_id_value,
