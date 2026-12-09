@@ -85,7 +85,12 @@
 
 #define QCOM_SLIM_NGD_AUTOSUSPEND	(MSEC_PER_SEC / 10)
 #define SLIM_RX_MSGQ_TIMEOUT_VAL	0x10000
-#define SLIM_QMI_TIMEOUT_MS		1000
+/* The ADSP slimbus QMI service can appear well after the audio_pd PDR UP
+ * event (stock 5.10 waits for it indefinitely).  A 1 s timeout left the NGD
+ * controller permanently DOWN, so WCN3990 never got a logical address and
+ * A2DP PCM writes were dropped.  Allow the service time to come up.
+ */
+#define SLIM_QMI_TIMEOUT_MS		30000
 
 #define SLIM_LA_MGR	0xFF
 #define SLIM_ROOT_FREQ	24576000
@@ -1814,10 +1819,11 @@ static void qcom_slim_ngd_up_worker(struct work_struct *work)
 	/* Make sure qmi service is up before continuing */
 	if (!wait_for_completion_interruptible_timeout(&ctrl->qmi_up,
 		msecs_to_jiffies(SLIM_QMI_TIMEOUT_MS))) {
-		SLIM_INFO(ctrl, "QMI wait timeout\n");
+		SLIM_WARN(ctrl, "QMI wait timeout\n");
 		return;
 	}
 
+	dev_dbg(ctrl->dev, "Slimbus QMI service ready, enabling controller\n");
 	mutex_lock(&ctrl->ssr_lock);
 	qcom_slim_ngd_enable(ctrl, true);
 	mutex_unlock(&ctrl->ssr_lock);
