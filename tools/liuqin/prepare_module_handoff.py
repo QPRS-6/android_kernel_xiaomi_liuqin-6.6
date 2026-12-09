@@ -381,10 +381,11 @@ def manifest_header(files, release="6.6.144-4k+", build=164):
     for file in files:
         entry = file.entry()
         if (re.fullmatch(r"/lib/modules/[A-Za-z0-9_-]+\.ko|/" + PREFIX + r"/[A-Za-z0-9_.-]+", file.source) is None or
-                file.destination in seen or re.fullmatch(r"(?:modules/)?[A-Za-z0-9_.-]+|vendor-lower/etc/(?:fstab\.qcom|wifi/WCNSS_qcom_cfg\.ini)", file.destination) is None):
+                file.destination in seen or re.fullmatch(r"(?:modules/)?[A-Za-z0-9_.-]+|vendor-lower/etc/(?:fstab\.qcom|wifi/WCNSS_qcom_cfg\.ini|audio/sku_cape_qssi/audio_policy_configuration\.xml)", file.destination) is None):
             raise ValueError("unsafe/duplicate fixed helper manifest path")
         expected_labels = ((ROOT_LABEL, CONFIG_LABEL) if file.destination == "init.rc" else
-                           (CONFIG_LABEL,) if file.destination in ("fstab.qcom", "vendor-lower/etc/fstab.qcom") else
+                           (CONFIG_LABEL,) if file.destination in ("fstab.qcom", "vendor-lower/etc/fstab.qcom",
+                                                    "vendor-lower/etc/audio/sku_cape_qssi/audio_policy_configuration.xml") else
                            (VENDOR_LABEL,))
         if file.label not in expected_labels or len(file.data) > 32 * 1024 * 1024:
             raise ValueError("incorrect label or oversized helper manifest file")
