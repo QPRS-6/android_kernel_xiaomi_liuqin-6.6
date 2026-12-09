@@ -236,8 +236,7 @@ static int btfm_slim_dai_hw_params(struct snd_pcm_substream *substream,
 
 	if (!btfmslim || dai->id < 0 || dai->id >= BTFM_SLIM_NUM_CODEC_DAIS ||
 	    params_format(params) != SNDRV_PCM_FORMAT_S16_LE || params_width(params) != 16 ||
-	    !btfm_slim_rate_valid(dai->id, rate) || !channels ||
-	    channels > (dai->id == BTFM_FM_SLIM_TX ? 2 : 1))
+	    !btfm_slim_rate_valid(dai->id, rate) || !channels)
 		return -EINVAL;
 	mutex_lock(&btfmslim->io_lock);
 	data = &btfmslim->dais[dai->id];
@@ -252,7 +251,12 @@ static int btfm_slim_dai_hw_params(struct snd_pcm_substream *substream,
 	else {
 		data->sconfig.rate = rate;
 		data->sconfig.bps = params_width(params);
-		data->sconfig.ch_count = channels;
+		/* The WCN3990 A2DP/SCO slimbus port carries one interleaved
+		 * channel (stock 5.10 also enables nchan = 1 here), even though
+		 * the PCM stream itself is stereo.  Keep the port count at one.
+		 */
+		data->sconfig.ch_count =
+			(dai->id == BTFM_FM_SLIM_TX) ? (channels > 2 ? 2 : channels) : 1;
 		data->sconfig.direction = substream->stream;
 		data->params_set = true;
 	}

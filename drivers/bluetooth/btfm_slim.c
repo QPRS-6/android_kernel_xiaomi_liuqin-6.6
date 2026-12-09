@@ -211,6 +211,27 @@ int btfm_slim_free_stream(struct btfmslim *btfmslim, unsigned int id)
 	return 0;
 }
 
+/* Stock 5.10 retries the logical address for SLIM_SLAVE_PRESENT_TIMEOUT: the
+ * slave may not be reported present yet on the first attempt right after the
+ * controller powers up.  A single attempt (6.6 rewrite) leaves the PGD/IFD
+ * without an address and the A2DP backend silent.
+ */
+static int btfm_slim_get_logical_addr_retry(struct slim_device *slim)
+{
+	unsigned long timeout = jiffies +
+		msecs_to_jiffies(SLIM_SLAVE_PRESENT_TIMEOUT);
+	int ret;
+
+	do {
+		ret = slim_get_logical_addr(slim);
+		if (!ret)
+			return 0;
+		usleep_range(1000, 1100);
+	} while (time_before(jiffies, timeout));
+
+	return ret;
+}
+
 int btfm_slim_hw_init_locked(struct btfmslim *btfmslim)
 {
 	struct slim_device *pgd, *ifd;
@@ -250,12 +271,16 @@ int btfm_slim_hw_init_locked(struct btfmslim *btfmslim)
 	btfm_slim_put_addresses(btfmslim);
 	btfmslim->slim_pgd = pgd;
 	btfmslim->slim_ifd = ifd;
-	ret = slim_get_logical_addr(pgd);
-	if (ret)
+	ret = btfm_slim_get_logical_addr_retry(pgd);
+	if (ret) {
+		dev_err(btfmslim->dev, "PGD logical addr failed: %d\n", ret);
 		return ret;
-	ret = slim_get_logical_addr(ifd);
-	if (ret)
+	}
+	ret = btfm_slim_get_logical_addr_retry(ifd);
+	if (ret) {
+		dev_err(btfmslim->dev, "IFD logical addr failed: %d\n", ret);
 		return ret;
+	}
 
 	/* Reset only physical ports, preserving the machine's channel assignments. */
 	for (i = 0; i < btfmslim->num_tx_port; i++) {
