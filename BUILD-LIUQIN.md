@@ -619,3 +619,19 @@ kernel.config              ed9f62aab90ada29c86573367c45a7379a57cadb37f39e1825310
 ```
 
 这些是实机确认可启动的 clean3 正式包（不含 KernelSU）的哈希，见 `dist/bringup-liuqin-release-20261126-final/release-verification.json`。该包有 416 个模块、403 项加载项、423 个 preserve 清单输入；镜像及 ramdisk 不随源码入库。
+
+---
+
+## 5. 2026-12-10 release（笔/键盘、dt2w、A2DP、thermal、millet）
+
+本版 release 镜像由 `.liuqin-work/build-bt-audio-release.sh` 生成（不是
+`build-vendor.sh` 的默认 ramdisk），它通过 `LIUQIN_HANDOFF_INIT_RC` /
+`LIUQIN_HANDOFF_SCRIPTS` 注入 governor、millet mask、`crash_dump` 规则和
+A2DP audio-policy overlay。完整的改动列表、`boot-final.rc` 追加内容、
+`millet_block`/`millet_mask.sh`/`crash_dump.rule`、单模块重编命令
+（`msm_drm.ko` 的 `mmrm` symvers、`machine_dlkm.ko` 的 `MODNAME`）和刷写
+步骤见：
+
+```text
+docs/RELEASE-20261210.md
+```

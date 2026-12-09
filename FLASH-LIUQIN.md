@@ -43,14 +43,17 @@ fastboot reboot
 Do **not** flash `boot_b`, `vendor_boot_b`, `dtbo_b`, `super`, `userdata` or
 the vendor partitions from this repository.
 
-## Current verified images (2026-12-09)
+## Current verified images (2026-12-10)
 
 Kernel `6.6.144-4k+ #176`, built-in KernelSU, DroidSpaces options on:
 
 ```
 boot.img         ec4d4a9c9d24497649730f5529ee842b865755cb75b7ce96b336394d73aac15d
-vendor_boot.img  ed5492afe9d85fd339fcd53f45288b17ae22383285af5bbc06c314f1c35e3f4d
+vendor_boot.img  5a1817e31b2636642efcabfb384b83db0358efdc25da57157cf78c9ae2a471d2
 ```
+
+Previous pair for rollback (2026-12-09): `vendor_boot.img`
+`ed5492afe9d85fd339fcd53f45288b17ae22383285af5bbc06c314f1c35e3f4d`.
 
 `boot.img` carries the kernel (with the stock ramdisk and cmdline);
 `vendor_boot.img` carries the 6.6 modules and the handoff `init.rc`.  Only these

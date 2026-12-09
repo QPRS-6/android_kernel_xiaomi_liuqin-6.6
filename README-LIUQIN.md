@@ -29,8 +29,9 @@ Do not mix it with a random vendor image.
 | EVA/CVP + Synx fences | bring-up validated |
 | Audio, USB, thermal | works with the stock vendor modules |
 | WLAN (QCA6490) | works; see *Wi-Fi bring-up notes* below |
-| Bluetooth | works (`btpower`) |
-| Keyboard / pogo | works (`nanosic_driver`) |
+| Bluetooth | A2DP works (`btpower`; audio-policy overlay, AIDL software encoding) |
+| Keyboard / pogo | works, detach-safe (`nanosic_driver`) |
+| Double-tap wake | works (`nt36532` + display gesture rails) |
 | Root | **built-in KernelSU** (`CONFIG_KSU=y`) |
 | Containers | DroidSpaces options on; user namespaces verified |
 | Magisk | **not supported**, see *Root and containers* |
@@ -258,6 +259,23 @@ the port records `buffer -> pool` in a small xarray and frees accordingly; the
   `tools/liuqin/module_handoff` checks preserve the module handoff contract.
 - The boot-log audit and the v03 pen result are recorded under
   `dist/boot-log-audit-20261126-01/` and `dist/host-pen-20261126-03/`.
+
+## Release 2026-12-10
+
+Adds the nanosic detach-safe input fix (pen/keyboard/power), double-tap
+wakeup, the A2DP/slimbus/audio-policy bring-up, the thermal log fix and the
+schedutil/millet release-ramdisk changes.  Full change list, build and
+release-ramdisk commands, flashing and known issues:
+**[`docs/RELEASE-20261210.md`](docs/RELEASE-20261210.md)**.
+
+| Item | Value |
+| --- | --- |
+| `boot.img` | `ec4d4a9c9d24497649730f5529ee842b865755cb75b7ce96b336394d73aac15d` |
+| `vendor_boot.img` | `5a1817e31b2636642efcabfb384b83db0358efdc25da57157cf78c9ae2a471d2` |
+| Double-tap wake | works with `settings put secure double_tap_to_wake 1` |
+| Bluetooth A2DP | works; AIDL software encoding (SBC/AAC) |
+| Pen / keyboard | works; input devices survive detach |
+| MiLink | works; the `millet` freeze driver is absent and its monitor is masked |
 
 ## License
 
