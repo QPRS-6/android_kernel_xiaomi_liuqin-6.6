@@ -131,7 +131,7 @@ set.  Verified on slot `_a`:
 
 | Item | Value |
 | --- | --- |
-| `boot.img` (new kernel + stock ramdisk/cmdline) | `490db906344e83fcc9da675d5feb6b077b8c0132bd91675c8957b604e40cec4a` |
+| `boot.img` (new kernel + stock ramdisk/cmdline) | `ce55e24073f35ab9f750b5ed78241aa0937588681ef92826daf705cb9368b906` |
 | `vendor_boot.img` (modules + handoff `init.rc`) | `65bf77b661e6e21dbc0f5fb7d934b65c94e5d658ed50598a1b4a81a3cca411b3` |
 | `uname -v` | `#176 SMP PREEMPT ...` |
 | SELinux | `Enforcing` |
@@ -141,6 +141,13 @@ set.  Verified on slot `_a`:
 
 The kernel lives in `boot.img`; when only the kernel changes, repack `boot.img`
 with the original ramdisk/cmdline and keep `vendor_boot` as is.
+
+**Recovery shares the boot kernel.**  This device has `recovery_a`/`recovery_b`
+ramdisks and boots them with the kernel from `boot.img`, so the boot cmdline
+must **not** contain `androidboot.force_normal_boot=1`; otherwise init ignores
+`boot-recovery` and recovery never starts.  Enter recovery with
+`fastboot reboot recovery` (or Volume-Up + Power) and leave it with
+"reboot to system" so the BCB is cleared for the next normal boot.
 
 ## Root and containers
 
