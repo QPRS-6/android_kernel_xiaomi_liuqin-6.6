@@ -203,3 +203,34 @@ policy) are listed in the audit with their evidence.
   wire-unit multiplier is derived from the reported size (pixels -> 10x,
   already-scaled -> 1x).  This keeps CSOT at `0..17999 / 0..28799` and lets
   Tianma panels report their own extent without dropping contacts.
+
+## 12. Release build and the first-boot animation (2026-12-09)
+
+- Root cause of the "first boot after a wipe never finishes": the ROM's
+  `bootanimation01.zip` is 2136x3200 with 325 frames and MIUI's
+  `playAnimation()` allocates one full-size texture per frame on the first
+  pass (no per-frame `glDeleteTextures`), so the animation holds several GiB
+  of kgsl memory until `sys.boot_completed`.  `bootanimation` runs with
+  `oom_score_adj=-1000`, so the kernel OOM killer picks `system_server`
+  (`-900`) instead and the boot loops forever.  kgsl is not at fault: the
+  ported `kgsl.c`, `kgsl_sync.c` and `kgsl_timeline.c` match the stock 5.10
+  sources apart from the 6.6 API adaptations, and timestamp frees fire
+  normally.
+- `liuqin_clean3_defconfig` is now a release config: `KASAN`, `KFENCE`,
+  `UBSAN`, `SLUB_DEBUG`, `INIT_ON_ALLOC_DEFAULT_ON` and `PM_DEBUG` are off
+  (`SCHED_DEBUG` stays on because WALT references `sched_feat_*`).  This
+  removes the ~0.8 GiB KASAN shadow and roughly halves the package scan;
+  cold boot then completes with `MemAvailable` still ~0.7-1.2 GiB at the
+  animation's 4.3 GiB peak.
+- Every module has to be rebuilt against the release config (KASAN changes
+  the CRCs).  `wlan.ko` must be built with `WLAN_PROFILE=default` and
+  `CONFIG_CNSS_QCA6490=y` (`kiwi_v2` produces the 0x1107 KIWI variant, which
+  the WCN6856 at 0x1103 rejects), plus `CONFIG_QCA_CLD_WLAN=m` to make
+  Kbuild emit the module.
+- `CONFIG_BTFM_SLIM=m` keeps `bt_fm_slim.ko` built from source instead of
+  reusing the cached KASAN binary; `btfm_slim_wcn3990.o` is linked into it
+  again (the Makefile had dropped the object while the source still calls
+  `btfm_wcn3990_*`/`btfm_slim_wcn3990_*`).
+- `drivers/gpu/msm/kgsl.c` carries optional `liuqin_cnt` alloc/free counters
+  exposed at `/sys/module/msm_kgsl/parameters/liuqin_cnt`; they were used to
+  rule out a kernel-side leak and cost a single sysfs attribute.

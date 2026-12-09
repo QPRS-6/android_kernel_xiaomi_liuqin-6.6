@@ -131,12 +131,12 @@ set.  Verified on slot `_a`:
 
 | Item | Value |
 | --- | --- |
-| `boot.img` (new kernel + stock ramdisk/cmdline) | `ce55e24073f35ab9f750b5ed78241aa0937588681ef92826daf705cb9368b906` |
-| `vendor_boot.img` (modules + handoff `init.rc`) | `65bf77b661e6e21dbc0f5fb7d934b65c94e5d658ed50598a1b4a81a3cca411b3` |
+| `boot.img` (release kernel + stock ramdisk/cmdline) | `ec4d4a9c9d24497649730f5529ee842b865755cb75b7ce96b336394d73aac15d` |
+| `vendor_boot.img` (modules + handoff `init.rc`) | `ed5492afe9d85fd339fcd53f45288b17ae22383285af5bbc06c314f1c35e3f4d` |
 | `uname -v` | `#176 SMP PREEMPT ...` |
 | SELinux | `Enforcing` |
 | Radios / input | `wlan0` up, Wi-Fi enabled; Bluetooth, camera, keyboard OK |
-| Root | `su -c id` → `uid=0 ... context=u:r:ksu:s0` |
+| Root | official KernelSU v3.3.1 (32680) manager; `su -c id` → `context=u:r:ksu:s0` |
 | Namespaces | `su -c 'unshare -Ur id'` → `uid=0(root)`, `max_user_namespaces=11971` |
 
 The kernel lives in `boot.img`; when only the kernel changes, repack `boot.img`
@@ -149,14 +149,69 @@ must **not** contain `androidboot.force_normal_boot=1`; otherwise init ignores
 `fastboot reboot recovery` (or Volume-Up + Power) and leave it with
 "reboot to system" so the BCB is cleared for the next normal boot.
 
+## Cold first boot and the boot animation
+
+`/product/media/bootanimation01.zip` (the ROM's 15th-anniversary landscape
+animation) is 2136x3200 with 325 frames.  AOSP/MIUI `bootanimation` allocates
+one full-size GL texture per frame on the first pass of a part (~27 MiB each)
+and only releases them when the part ends or the process exits; `playAnimation`
+contains no per-frame `glDeleteTextures`.  The process lives until
+`sys.boot_completed` and is pinned at `oom_score_adj=-1000`, so on a slow first
+boot the animation grows to ~4.3 GiB of kgsl memory and the OOM killer can
+only pick `system_server` (`-900`) — the boot then never completes.  kgsl
+itself is fine: `kgsl.c`/`kgsl_sync.c`/`kgsl_timeline.c` only differ from the
+stock 5.10 sources by the 6.6 API adaptations, and the timestamp free path
+fires normally (measured `ts_req == ts_cb`).
+
+The fix is to make first boot short enough for the animation to exit before it
+starves the system, which means a release build.  KASAN's shadow alone costs
+~0.8 GiB of the 6.7 GiB and the instrumentation slows the kernel paths used by
+the package scan and module loading.  The seed now disables:
+
+```
+# CONFIG_KASAN is not set
+# CONFIG_KFENCE is not set
+# CONFIG_UBSAN is not set
+# CONFIG_SLUB_DEBUG is not set
+# CONFIG_INIT_ON_ALLOC_DEFAULT_ON is not set
+# CONFIG_PM_DEBUG is not set
+CONFIG_SCHED_DEBUG=y          # WALT references sched_feat_* symbols
+```
+
+Cold boot after `fastboot erase userdata` + `erase metadata`:
+
+| stage | debug kernel | release kernel |
+| --- | --- | --- |
+| `pms_scan_end` | 73.6 s | 29.8 s |
+| `pms_ready` | 76 s | 30.8 s |
+| animation peak (kgsl) | 4.16 GiB | 4.32 GiB |
+| `MemAvailable` at peak | ~0.34 GiB | 0.73–1.2 GiB |
+| `sys.boot_completed` | never (OOM loop) | 110.9 s |
+
+All modules must be rebuilt for the release config because KASAN changes the
+module CRCs.  `wlan.ko` comes from `qcom/opensource/wlan/qcacld-3.0` and must
+be built for the QCA6490 PCIe id (0x1103) of the WCN6856:
+
+```
+make -C <kernel> O=<kernel>/out ARCH=arm64 LLVM=1 KCFLAGS=-Wno-error \
+    M=<modules>/qcom/opensource/wlan/qcacld-3.0 MODNAME=wlan \
+    WLAN_ROOT=<...>/qcacld-3.0 WLAN_PROFILE=default \
+    CONFIG_CNSS_QCA6490=y CONFIG_QCA_CLD_WLAN=m modules
+```
+
+`WLAN_PROFILE=kiwi_v2` builds the KIWI variant (id 0x1107); probing the
+WCN6856 then fails with `reject unsupported driver`.  `bt_fm_slim.ko` also
+needs `CONFIG_BTFM_SLIM=m` and `btfm_slim_wcn3990.o` linked into it (the
+Makefile had lost that object), otherwise the cached copy is the only one
+available and it depends on KASAN.
+
 ## Root and containers
 
 - **KernelSU** is built into the kernel (`CONFIG_KSU=y`, `KSU_VERSION=32680`,
-  sources under `drivers/kernelsu`).  The matching manager is
-  **KernelSU-Next v3.4.2 (build 33355)**; it reports *installed* and grants
-  root.  Its status card prints `BUILT-IN (GKI)`; the `GKI` part is only the
-  manager's version-based label (kernel >= 5.10 means "GKI"), not an indication
-  of a GKI kernel or of LKM mode.
+  sources under `drivers/kernelsu`).  Use the official manager from
+  **tiann/KernelSU v3.3.1 (build 32680)** — it matches `KSU_VERSION` exactly
+  and reports *installed*; after a data wipe it has to be installed again.
+  KernelSU-Next is intentionally not used.
 - **DroidSpaces**: `SYSVIPC`, `POSIX_MQUEUE`, `IPC_NS`, `PID_NS`, `USER_NS`,
   `DEVTMPFS` and `NETFILTER_XT_MATCH_ADDRTYPE` are enabled in the seed, together
   with `NET_NS`, `UTS_NS`, `CGROUPS`/`MEMCG`, `OVERLAY_FS`, `SECCOMP`,
