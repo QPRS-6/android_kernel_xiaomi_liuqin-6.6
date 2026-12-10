@@ -100,7 +100,6 @@ extern const uint16_t touch_key_array[TOUCH_KEY_NUM];
 #define TOUCH_FORCE_NUM 1000
 //---for Pen---
 #define PEN_PRESSURE_MAX (4095)
-#define NVT_PEN_PRESSURE_WINDOW 5
 #define PEN_DISTANCE_MAX (1)
 #define PEN_TILT_MIN (-60)
 #define PEN_TILT_MAX (60)
@@ -273,8 +272,6 @@ struct nvt_ts_data {
 	uint8_t debug_flag;
 	struct input_dev *pen_input_dev;
 	bool pen_input_dev_enable;
-	u16 pen_pressure_history[NVT_PEN_PRESSURE_WINDOW];
-	u8 pen_pressure_cursor;
 	u16 pen_pressure_output;
 	u8 pen_trace_format;
 	bool stylus_posture;

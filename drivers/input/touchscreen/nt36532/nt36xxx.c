@@ -1315,7 +1315,7 @@ void nvt_ts_pen_gesture_report(uint8_t pen_gesture_id)
 				//rlease
 				input_report_abs(ts->pen_input_dev, ABS_X, 0);
 				input_report_abs(ts->pen_input_dev, ABS_Y, 0);
-				ts->pen_pressure_history[0] = 0;
+				ts->pen_pressure_output = 0;
 				input_report_abs(ts->pen_input_dev, ABS_PRESSURE, 0);
 				input_report_abs(ts->pen_input_dev, ABS_TILT_X, 0);
 				input_report_abs(ts->pen_input_dev, ABS_TILT_Y, 0);
@@ -1559,7 +1559,7 @@ static void release_pen_event(void) {
 	if (ts && ts->pen_input_dev) {
 		input_report_abs(ts->pen_input_dev, ABS_X, 0);
 		input_report_abs(ts->pen_input_dev, ABS_Y, 0);
-		ts->pen_pressure_history[0] = 0;
+		ts->pen_pressure_output = 0;
 		input_report_abs(ts->pen_input_dev, ABS_PRESSURE, 0);
 		input_report_abs(ts->pen_input_dev, ABS_TILT_X, 0);
 		input_report_abs(ts->pen_input_dev, ABS_TILT_Y, 0);
@@ -2189,40 +2189,12 @@ static int nvt_confirmed_reset_idle_locked(u8 reset_byte)
 	return ts->stopping || !ts->panel_on ? -EHOSTDOWN : 0;
 }
 
-/* Pressure outliers can span two reports. Contact edges bypass the filter. */
+/* Contact edges bypass smoothing and reset the previous pressure. */
 static u16 nvt_filter_pen_pressure(struct nvt_ts_data *data, u16 pressure)
 {
-	u16 sorted[NVT_PEN_PRESSURE_WINDOW];
-	unsigned int i, j;
-	int delta;
+	if (pressure && data->pen_pressure_output && data->is_usb_exist == 0) {
+		int delta = (int)pressure - data->pen_pressure_output;
 
-	if (!pressure) {
-		data->pen_pressure_history[0] = 0;
-		return 0;
-	}
-
-	if (!data->pen_pressure_history[0]) {
-		for (i = 0; i < ARRAY_SIZE(sorted); i++)
-			data->pen_pressure_history[i] = pressure;
-		data->pen_pressure_cursor = 0;
-		data->pen_pressure_output = pressure;
-		return pressure;
-	}
-
-	data->pen_pressure_history[data->pen_pressure_cursor] = pressure;
-	data->pen_pressure_cursor = (data->pen_pressure_cursor + 1) % ARRAY_SIZE(sorted);
-
-	memcpy(sorted, data->pen_pressure_history, sizeof(sorted));
-	for (i = 1; i < ARRAY_SIZE(sorted); i++) {
-		for (j = i; j && sorted[j - 1] > sorted[j]; j--)
-			swap(sorted[j - 1], sorted[j]);
-	}
-	pressure = sorted[ARRAY_SIZE(sorted) / 2];
-	if (data->is_usb_exist == 0) {
-		/* Soften multi-report pressure jumps in ordinary touch mode.
-		 * The raw zero-pressure and hover paths still end contact immediately.
-		 */
-		delta = (int)pressure - data->pen_pressure_output;
 		pressure = data->pen_pressure_output +
 			   clamp(DIV_ROUND_CLOSEST(delta, 4), -160, 160);
 	}
@@ -2528,8 +2500,8 @@ static irqreturn_t nvt_ts_work_func(int irq, void *data)
 				pen_x = (uint32_t)(point_data[67] << 8) + (uint32_t)(point_data[68]);
 				pen_y = (uint32_t)(point_data[69] << 8) + (uint32_t)(point_data[70]);
 				pen_pressure = (uint32_t)(point_data[71] << 8) + (uint32_t)(point_data[72]);
-				pen_tilt_x = (int32_t)point_data[73];
-				pen_tilt_y = (int32_t)point_data[74];
+				pen_tilt_x = (s8)point_data[73];
+				pen_tilt_y = (s8)point_data[74];
 				pen_distance = (uint32_t)(point_data[75] << 8) + (uint32_t)(point_data[76]);
 				pen_btn1 = (uint32_t)(point_data[77] & 0x01);
 				pen_btn2 = (uint32_t)((point_data[77] >> 1) & 0x01);
@@ -2563,7 +2535,7 @@ static irqreturn_t nvt_ts_work_func(int irq, void *data)
 			 */
 			input_report_abs(ts->pen_input_dev, ABS_X, 0);
 			input_report_abs(ts->pen_input_dev, ABS_Y, 0);
-			ts->pen_pressure_history[0] = 0;
+			ts->pen_pressure_output = 0;
 			input_report_abs(ts->pen_input_dev, ABS_PRESSURE, 0);
 			input_report_abs(ts->pen_input_dev, ABS_TILT_X, 0);
 			input_report_abs(ts->pen_input_dev, ABS_TILT_Y, 0);
@@ -4832,7 +4804,7 @@ suspend_quiet:
 	if (ts->pen_support) {
 		input_report_abs(ts->pen_input_dev, ABS_X, 0);
 		input_report_abs(ts->pen_input_dev, ABS_Y, 0);
-		ts->pen_pressure_history[0] = 0;
+		ts->pen_pressure_output = 0;
 		input_report_abs(ts->pen_input_dev, ABS_PRESSURE, 0);
 		input_report_abs(ts->pen_input_dev, ABS_TILT_X, 0);
 		input_report_abs(ts->pen_input_dev, ABS_TILT_Y, 0);
