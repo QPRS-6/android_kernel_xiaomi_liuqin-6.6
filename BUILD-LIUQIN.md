@@ -649,6 +649,9 @@ make -C android_kernel_xiaomi_liuqin-6.6 \
   M=drivers/power/supply ARCH=arm64 LLVM=1 modules
 ```
 
+同一个模块还包含电量小数修复：固件 `XM_PROP_SOC_DECIMAL` 为 0 时，
+用 `battery/charge_counter / charge_full` 计算 `0.01%` 的小数位。
+
 本版重新打包后的 `vendor_boot.img` 为
-`3c683145c9bf5519ce6e3ea8cf67c3e6f0680cd5ed7f653c13a3f62e4e0daced`，
+`07cbcad222f25e1297931e81e60cede284f1061a0f869b78afe49ce048f4e5c5`，
 `boot.img` 未变（`ec4d4a9c...`）。

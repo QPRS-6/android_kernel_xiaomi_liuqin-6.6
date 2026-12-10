@@ -263,21 +263,22 @@ the port records `buffer -> pool` in a small xarray and frees accordingly; the
 ## Release 2026-12-10
 
 Adds the nanosic detach-safe input fix (pen/keyboard/power), the pen tilt
-sign fix, the 67W charging badge fix, double-tap wakeup, the
-A2DP/slimbus/audio-policy bring-up, the thermal log fix and the
-schedutil/millet release-ramdisk changes.  Full change list, build and
+sign fix, the 67W charging badge and battery-decimal fixes, double-tap
+wakeup, the A2DP/slimbus/audio-policy bring-up, the thermal log fix and
+the schedutil/millet release-ramdisk changes.  Full change list, build and
 release-ramdisk commands, flashing and known issues:
 **[`docs/RELEASE-20261210.md`](docs/RELEASE-20261210.md)**.
 
 | Item | Value |
 | --- | --- |
 | `boot.img` | `ec4d4a9c9d24497649730f5529ee842b865755cb75b7ce96b336394d73aac15d` |
-| `vendor_boot.img` | `3c683145c9bf5519ce6e3ea8cf67c3e6f0680cd5ed7f653c13a3f62e4e0daced` |
+| `vendor_boot.img` | `07cbcad222f25e1297931e81e60cede284f1061a0f869b78afe49ce048f4e5c5` |
 | Double-tap wake | works with `settings put secure double_tap_to_wake 1` |
 | Bluetooth A2DP | works; AIDL software encoding (SBC/AAC) |
 | Pen / keyboard | works; input devices survive detach |
 | Pen tilt | works; tilt decoded as signed 8-bit (-60..60) |
 | Charging badge | 67W gold badge works; falls back to UCSI PD source caps |
+| Battery decimal | works; derived from charge_counter when firmware reports 0 |
 | MiLink | works; the `millet` freeze driver is absent and its monitor is masked |
 
 ## License
