@@ -653,5 +653,5 @@ make -C android_kernel_xiaomi_liuqin-6.6 \
 用 `battery/charge_counter / charge_full` 计算 `0.01%` 的小数位。
 
 本版重新打包后的 `vendor_boot.img` 为
-`07cbcad222f25e1297931e81e60cede284f1061a0f869b78afe49ce048f4e5c5`，
+`c0313410748f5e50186c05afaf7917ce780cd3fc82ac7e7c9c4be38b5e5d471f`，
 `boot.img` 未变（`ec4d4a9c...`）。

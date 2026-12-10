@@ -272,9 +272,9 @@ release-ramdisk commands, flashing and known issues:
 | Item | Value |
 | --- | --- |
 | `boot.img` | `ec4d4a9c9d24497649730f5529ee842b865755cb75b7ce96b336394d73aac15d` |
-| `vendor_boot.img` | `07cbcad222f25e1297931e81e60cede284f1061a0f869b78afe49ce048f4e5c5` |
+| `vendor_boot.img` | `c0313410748f5e50186c05afaf7917ce780cd3fc82ac7e7c9c4be38b5e5d471f` |
 | Double-tap wake | works with `settings put secure double_tap_to_wake 1` |
-| Bluetooth A2DP | works; AIDL software encoding (SBC/AAC) |
+| Bluetooth A2DP | works; AIDL software encoding (SBC/AAC/LDAC; offload disabled) |
 | Pen / keyboard | works; input devices survive detach |
 | Pen tilt | works; tilt decoded as signed 8-bit (-60..60) |
 | Charging badge | 67W gold badge works; falls back to UCSI PD source caps |
