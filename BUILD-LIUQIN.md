@@ -622,7 +622,7 @@ kernel.config              ed9f62aab90ada29c86573367c45a7379a57cadb37f39e1825310
 
 ---
 
-## 5. 2026-12-10 release（笔/键盘、dt2w、A2DP、thermal、millet）
+## 5. 2026-12-10 release（笔/键盘、笔倾角、dt2w、A2DP、thermal、millet）
 
 本版 release 镜像由 `.liuqin-work/build-bt-audio-release.sh` 生成（不是
 `build-vendor.sh` 的默认 ramdisk），它通过 `LIUQIN_HANDOFF_INIT_RC` /
@@ -635,3 +635,8 @@ A2DP audio-policy overlay。完整的改动列表、`boot-final.rc` 追加内容
 ```text
 docs/RELEASE-20261210.md
 ```
+
+其中 `nt36532.ko` 还包含笔倾角修复：`point_data[73]/[74]` 按有符号
+8 位（`s8`）解码，负倾角不再被当成 196..255 而顶到 +60；压力滤波改为
+单帧限幅平滑。只改了这一处时，按本文的单模块命令重编 `nt36532.ko`
+（或在根目录 `make modules`）即可。
