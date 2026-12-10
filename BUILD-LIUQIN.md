@@ -640,3 +640,15 @@ docs/RELEASE-20261210.md
 8 位（`s8`）解码，负倾角不再被当成 196..255 而顶到 +60；压力滤波改为
 单帧限幅平滑。只改了这一处时，按本文的单模块命令重编 `nt36532.ko`
 （或在根目录 `make modules`）即可。
+
+67W 金标修复在 `qti_battery_charger_main.ko`（`drivers/power/supply`）：
+
+```bash
+make -C android_kernel_xiaomi_liuqin-6.6 \
+  O=android_kernel_xiaomi_liuqin-6.6/out \
+  M=drivers/power/supply ARCH=arm64 LLVM=1 modules
+```
+
+本版重新打包后的 `vendor_boot.img` 为
+`3c683145c9bf5519ce6e3ea8cf67c3e6f0680cd5ed7f653c13a3f62e4e0daced`，
+`boot.img` 未变（`ec4d4a9c...`）。
