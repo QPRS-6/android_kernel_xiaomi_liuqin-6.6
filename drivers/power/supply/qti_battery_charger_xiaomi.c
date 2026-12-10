@@ -242,6 +242,83 @@ struct quick_charge adapter_cap[11] = {
 #define ADAPTER_XIAOMI_PD_50W     0xe
 #define ADAPTER_XIAOMI_PD_60W     0xf
 #define ADAPTER_XIAOMI_PD_100W    0x10
+
+struct xm_pd_power_ctx {
+	u32 watt;
+};
+
+static int xm_pd_power_cb(struct device *dev, void *data)
+{
+	struct xm_pd_power_ctx *ctx = (struct xm_pd_power_ctx *)data;
+	struct power_supply *psy;
+	union power_supply_propval vmax = { 0 };
+	union power_supply_propval imax = { 0 };
+	u64 watt;
+
+	psy = dev_get_drvdata(dev);
+	if (!psy || !psy->desc ||
+	    strncmp(psy->desc->name, "ucsi-source-psy-", 16))
+		return 0;
+
+	if (power_supply_get_property(psy, POWER_SUPPLY_PROP_VOLTAGE_MAX, &vmax) ||
+	    power_supply_get_property(psy, POWER_SUPPLY_PROP_CURRENT_MAX, &imax))
+		return 0;
+
+	if (vmax.intval <= 0 || imax.intval <= 0)
+		return 0;
+
+	watt = (u64)vmax.intval * imax.intval / 1000000000000ULL;
+	if (watt > ctx->watt)
+		ctx->watt = watt;
+
+	return 0;
+}
+
+static u32 xm_pd_adapter_power_max(void)
+{
+	struct xm_pd_power_ctx ctx = { 0 };
+
+	class_for_each_device(power_supply_class, NULL, &ctx, xm_pd_power_cb);
+	return ctx.watt;
+}
+
+/*
+ * Keep the same watt buckets as xm_get_adapter_power_max(): the PMIC
+ * firmware reports an adapter class, not the instantaneous contract.
+ */
+static u32 xm_adapter_power_class(u32 watt)
+{
+	if (watt == 65)
+		return 65;
+	if (watt >= 60)
+		return 67;
+	if (watt >= 55)
+		return 55;
+	if (watt >= 50)
+		return 50;
+	return watt;
+}
+
+/*
+ * The charger firmware on this port leaves XM_PROP_POWER_MAX at zero, so
+ * quick_charge_type never reaches SUPER and MIUI hides the 67W badge.
+ * Fall back to the UCSI source capabilities (max fixed PDO voltage and
+ * current) when the firmware value is missing.
+ */
+static u32 xm_power_max(struct battery_chg_dev *bcdev)
+{
+	struct psy_state *pst = &bcdev->psy_list[PSY_TYPE_XM];
+	u32 power_max = 0;
+
+	if (!read_property_id(bcdev, pst, XM_PROP_POWER_MAX))
+		power_max = pst->prop[XM_PROP_POWER_MAX];
+
+	if (!power_max)
+		power_max = xm_adapter_power_class(xm_pd_adapter_power_max());
+
+	return power_max;
+}
+
 static ssize_t quick_charge_type_show(const struct class *c,
 					const struct class_attribute *attr, char *buf)
 {
@@ -285,8 +362,7 @@ static ssize_t quick_charge_type_show(const struct class *c,
 		rc = read_property_id(bcdev, pst, XM_PROP_PD_VERIFED);
 		verify_digiest = pst->prop[XM_PROP_PD_VERIFED];
 
-		rc = read_property_id(bcdev, pst, XM_PROP_POWER_MAX);
-		power_max = pst->prop[XM_PROP_POWER_MAX];
+		power_max = xm_power_max(bcdev);
 
 		if (real_charger_type == POWER_SUPPLY_USB_TYPE_PD_PPS && verify_digiest ==1) {
 			if(power_max >= 50)
@@ -4650,7 +4726,6 @@ static ssize_t power_max_show(const struct class *c,
 {
 	struct battery_chg_dev *bcdev = container_of(c, struct battery_chg_dev,
 				battery_class);
-	struct psy_state *xm_pst = &bcdev->psy_list[PSY_TYPE_XM];
 	union power_supply_propval val = {0, };
 	struct power_supply *usb_psy = NULL;
 	struct power_supply *wls_psy = NULL;
@@ -4672,12 +4747,8 @@ static ssize_t power_max_show(const struct class *c,
 		else
 		      wls_present = 0;
 	}
-	if (usb_present || wls_present) {
-		rc = read_property_id(bcdev, xm_pst, XM_PROP_POWER_MAX);
-		if (rc < 0)
-		      return rc;
-		return scnprintf(buf, PAGE_SIZE, "%u", xm_pst->prop[XM_PROP_POWER_MAX]);
-	}
+	if (usb_present || wls_present)
+		return scnprintf(buf, PAGE_SIZE, "%u", xm_power_max(bcdev));
 
 	return scnprintf(buf, PAGE_SIZE, "%u", 0);
 }
