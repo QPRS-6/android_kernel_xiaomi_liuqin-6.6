@@ -1351,6 +1351,33 @@ static ssize_t verify_process_show(const struct class *c,
 }
 static CLASS_ATTR_RW(verify_process);
 
+/*
+ * The PMIC firmware reports XM_PROP_SOC_DECIMAL as zero on this port, so
+ * MIUI always shows the battery level with ".00".  Derive the fractional
+ * hundredths from the coulomb counter instead; the HAL combines this with
+ * battery/capacity, matching the stock bq27z561 "raw_soc % 100" value.
+ */
+static u32 xm_soc_decimal(struct battery_chg_dev *bcdev)
+{
+	struct power_supply *batt = bcdev->psy_list[PSY_TYPE_BATTERY].psy;
+	union power_supply_propval cc = { 0 };
+	union power_supply_propval cf = { 0 };
+	u64 soc;
+
+	if (!batt)
+		return 0;
+
+	if (power_supply_get_property(batt, POWER_SUPPLY_PROP_CHARGE_COUNTER, &cc) ||
+	    power_supply_get_property(batt, POWER_SUPPLY_PROP_CHARGE_FULL, &cf))
+		return 0;
+
+	if (cc.intval <= 0 || cf.intval <= 0)
+		return 0;
+
+	soc = (u64)cc.intval * 10000 / cf.intval;
+	return soc % 100;
+}
+
 static ssize_t soc_decimal_show(const struct class *c,
 					const struct class_attribute *attr, char *buf)
 {
@@ -1362,6 +1389,9 @@ static ssize_t soc_decimal_show(const struct class *c,
 	rc = read_property_id(bcdev, pst, XM_PROP_SOC_DECIMAL);
 	if (rc < 0)
 		return rc;
+
+	if (!pst->prop[XM_PROP_SOC_DECIMAL])
+		return scnprintf(buf, PAGE_SIZE, "%u", xm_soc_decimal(bcdev));
 
 	return scnprintf(buf, PAGE_SIZE, "%u", pst->prop[XM_PROP_SOC_DECIMAL]);
 }
