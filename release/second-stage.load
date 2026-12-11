@@ -1,0 +1,7 @@
+qrtr-mhi.ko
+msm_sysstats.ko
+mhi_dev_uci.ko
+machine_dlkm.ko
+cnss2.ko
+cnss_utils.ko
+cnss_nl.ko

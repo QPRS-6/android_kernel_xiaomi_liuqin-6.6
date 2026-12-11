@@ -1,0 +1,123 @@
+import /system/etc/init/hw/init.rc
+import /system/etc/init
+import /system_ext/etc/init
+import /vendor/etc/init
+import /odm/etc/init
+import /product/etc/init
+
+# The vendor_modprobe domain may only exec /vendor/bin/modprobe, and the stock
+# 5.10 form (-a -d /vendor_dlkm/lib/modules) is what that tool accepts on this image.
+
+service liuqin_wlan_load /vendor/bin/modprobe -a -d /vendor_dlkm/lib/modules cnss_prealloc wlan
+    class main
+    user root
+    group root system
+    disabled
+    oneshot
+    seclabel u:r:vendor_modprobe:s0
+
+service liuqin_cdsp_load /vendor/bin/modprobe -a -d /vendor_dlkm/lib/modules cdsp-loader
+    class main
+    user root
+    group root system
+    disabled
+    oneshot
+    seclabel u:r:vendor_modprobe:s0
+
+service liuqin_cam_load /vendor/bin/modprobe -a -d /vendor_dlkm/lib/modules ispv3_mfd_dev ispv3_cam_dev camera
+    class main
+    user root
+    group root system
+    disabled
+    oneshot
+    seclabel u:r:vendor_modprobe:s0
+
+service liuqin_kbd_load /vendor/bin/modprobe -a -d /vendor_dlkm/lib/modules nanosic_driver
+    class main
+    user root
+    group root system
+    disabled
+    oneshot
+    seclabel u:r:vendor_modprobe:s0
+
+service liuqin_bt_load /vendor/bin/modprobe -a -d /vendor_dlkm/lib/modules btpower
+    class main
+    user root
+    group root system
+    disabled
+    oneshot
+    seclabel u:r:vendor_modprobe:s0
+
+
+service liuqin_lb_load /vendor/bin/modprobe -a -d /vendor_dlkm/lib/modules lb
+    class main
+    user root
+    group root system
+    disabled
+    oneshot
+    seclabel u:r:vendor_modprobe:s0
+
+on early-init
+    stop iorapd
+    stop minetd
+    # Keep A2DP on the AIDL software path.  The 6.6 QTI/AGM offload path
+    # does not start, and keeping offload enabled makes the stack pick
+    # LDAC/LHDC and then fall back to the speaker.
+    setprop persist.bluetooth.a2dp_offload.disabled true
+    setprop persist.bluetooth.a2dp_offload.cap "sbc-aac-aptx-aptxhd-ldac-lhdc"
+    mount tmpfs none /vendor/firmware/wlan/qca_cld
+    mkdir /vendor/firmware/wlan/qca_cld/qca6490 0755
+    copy /dev/liuqin-module-handoff/WCNSS_qcom_cfg.ini /vendor/firmware/wlan/qca_cld/WCNSS_qcom_cfg.ini
+    copy /dev/liuqin-module-handoff/WCNSS_qcom_cfg.ini /vendor/firmware/wlan/qca_cld/qca6490/WCNSS_qcom_cfg.ini
+    chmod 0644 /vendor/firmware/wlan/qca_cld/WCNSS_qcom_cfg.ini
+    chmod 0644 /vendor/firmware/wlan/qca_cld/qca6490/WCNSS_qcom_cfg.ini
+    write /proc/sys/kernel/printk 1
+    setprop ro.lmk.delay_monitors_until_boot true
+    mount none /dev/liuqin-module-handoff /dev/liuqin-module-handoff bind
+    mount none none /dev/liuqin-module-handoff remount bind ro nosuid nodev noexec
+    mount none /vendor /dev/liuqin-module-handoff/vendor-original bind
+    mount overlay overlay /vendor ro lowerdir=/dev/liuqin-module-handoff/vendor-lower:/dev/liuqin-module-handoff/vendor-original
+    mount none /dev/liuqin-module-handoff/modules /vendor_dlkm/lib/modules bind
+
+on zygote-start
+    start liuqin_wlan_load
+    start liuqin_cdsp_load
+    start liuqin_cam_load
+    start liuqin_kbd_load
+    start liuqin_bt_load
+    start liuqin_lb_load
+
+# Bootloader default cmdline sets cpufreq.default_governor=performance for fast
+# first boot. The stock ROM later switches to the "walt" governor, which this
+# kernel does not provide, leaving the CPUs pinned at max forever. Reproduce the
+# intended behaviour: keep performance during boot, settle on schedutil after.
+on property:sys.boot_completed=1
+    write /sys/devices/system/cpu/cpufreq/policy0/scaling_governor schedutil
+    write /sys/devices/system/cpu/cpufreq/policy4/scaling_governor schedutil
+    write /sys/devices/system/cpu/cpufreq/policy7/scaling_governor schedutil
+    start liuqin_sepolicy
+
+# millet_monitor is the Xiaomi "millet" freeze/handshake monitor.  The 6.6
+# port has no millet driver (vendor binary only; donor module is 6.18), so it
+# exits at once and init restarts it every ~5 s.  The user's MiLink works
+# without it, so replace the binary with a blocking stub early (before the
+# vendor trigger starts it).  Pure ramdisk/init fix, no KernelSU module.
+service liuqin_millet_mask /system/bin/sh /dev/liuqin-module-handoff/millet_mask.sh
+    class main
+    user root
+    group root system
+    disabled
+    oneshot
+    seclabel u:r:ksu:s0
+
+on late-init
+    start liuqin_millet_mask
+
+# Apply the crash_dump ptrace allow rule without a KernelSU module.
+service liuqin_sepolicy /data/adb/ksud sepolicy apply /dev/liuqin-module-handoff/crash_dump.rule
+    class main
+    user root
+    group root system
+    disabled
+    oneshot
+    seclabel u:r:ksu:s0

@@ -1,0 +1,5 @@
+options ufs_qcom probe_trace=1 disable_clk_scaling=1
+options ufshcd_crypto_qti probe_trace=1
+options qcom_ice probe_trace=1 legacy_ufs_hwkm=1
+options qcom_scm qseecom_listener_trace=1
+options qseecom_mod listener_trace=1

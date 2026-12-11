@@ -1,0 +1,8 @@
+inputs/
+out/
+dist/
+preserve/
+reference-modules/
+vendor-rebuilt.cpio
+*.log
+__pycache__/
