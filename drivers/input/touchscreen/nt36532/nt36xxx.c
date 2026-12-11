@@ -96,6 +96,14 @@ static bool pen_trace_reports;
 module_param(pen_trace_reports, bool, 0600);
 MODULE_PARM_DESC(pen_trace_reports, "Log changes in the raw pen packet format");
 
+static bool pen_trace_packets;
+module_param(pen_trace_packets, bool, 0600);
+MODULE_PARM_DESC(pen_trace_packets, "Log the raw pen report at 10 Hz");
+
+static int pen_pressure_threshold = 1152;
+module_param(pen_pressure_threshold, int, 0600);
+MODULE_PARM_DESC(pen_pressure_threshold, "Pen pressure at or below this value is treated as hover");
+
 static bool force_uncharged_touch_mode = true;
 module_param(force_uncharged_touch_mode, bool, 0600);
 MODULE_PARM_DESC(force_uncharged_touch_mode,
@@ -2506,11 +2514,27 @@ static irqreturn_t nvt_ts_work_func(int irq, void *data)
 				pen_btn1 = (uint32_t)(point_data[77] & 0x01);
 				pen_btn2 = (uint32_t)((point_data[77] >> 1) & 0x01);
 				pen_battery = (uint32_t)point_data[78];
-//				printk("x=%d,y=%d,p=%d,tx=%d,ty=%d,d=%d,b1=%d,b2=%d,bat=%d\n", pen_x, pen_y, pen_pressure,
-//						pen_tilt_x, pen_tilt_y, pen_distance, pen_btn1, pen_btn2, pen_battery);
+				if (READ_ONCE(pen_trace_packets)) {
+					static unsigned long pen_pkt_last;
+					if (time_after(jiffies, pen_pkt_last + HZ / 10)) {
+						pen_pkt_last = jiffies;
+						dev_err(&ts->client->dev,
+							"PENPKT %*phN x=%u y=%u p=%u d=%u b=%02x bat=%u\n",
+							PEN_DATA_LEN, &point_data[66],
+							pen_x, pen_y, pen_pressure,
+							pen_distance, point_data[77],
+							point_data[78]);
+					}
+				}
 
 				input_report_abs(ts->pen_input_dev, ABS_X, pen_x);
 				input_report_abs(ts->pen_input_dev, ABS_Y, pen_y);
+				/* The digitizer reports a ~0x400 pressure plateau while the
+				 * pen is only hovering close to the panel.  Treat that
+				 * plateau as hover so the stroke ends when the tip lifts.
+				 */
+				if (pen_pressure <= READ_ONCE(pen_pressure_threshold))
+					pen_pressure = 0;
 				/* A hover report must release contact even if pressure is stale. */
 				pen_pressure = nvt_filter_pen_pressure(ts, pen_distance ? 0 :
 								      min_t(u32, pen_pressure, PEN_PRESSURE_MAX));
