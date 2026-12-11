@@ -2,6 +2,8 @@
 
 本文面向当前仓库的 `liuqin-6.6` 分支和配套 vendor 模块树，说明从零安装工具、准备输入、构建内核 / vendor 模块、打包和刷写检查的完整流程。
 
+当前 release 的 ramdisk overlay、init.rc、A2DP policy、millet/crash_dump 输入和一键重建脚本已经收进 `release/`，从 GitHub 重新克隆后的完整重建步骤见 [`REBUILD.md`](REBUILD.md)。
+
 > 设备与范围：`2e5e4cfd`、product `liuqin`、slot `_a`。  
 > 只使用同一批 `boot` / `vendor_boot` / `dtbo` / `vbmeta`，不要和旧包混刷。  
 > 刷写必须单独授权；本文的命令不会自动执行。

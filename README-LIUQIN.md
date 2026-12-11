@@ -268,6 +268,8 @@ wakeup, the A2DP/slimbus/audio-policy bring-up, the thermal log fix and
 the schedutil/millet release-ramdisk changes.  Full change list, build and
 release-ramdisk commands, flashing and known issues:
 **[`docs/RELEASE-20261210.md`](docs/RELEASE-20261210.md)**.
+The release-only overlay/scripts are in `release/`; a fresh-clone rebuild is
+documented in **[`REBUILD.md`](REBUILD.md)**.
 
 | Item | Value |
 | --- | --- |
