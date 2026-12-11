@@ -56,7 +56,7 @@ MODULES_DIR=../android_kernel_xiaomi_liuqin-modules \
 
 脚本依次做：
 
-1. `build-liuqin.sh config`（首次）
+1. `build-liuqin.sh config`，从仓库内的 `liuqin_clean3_defconfig`（固定 #176 release 配置）重新生成 `.config`
 2. 关闭 KASAN/KFENCE/UBSAN/SLUB_DEBUG/INIT_ON_ALLOC/PM_DEBUG，保留 `SCHED_DEBUG`（WALT 需要）
 3. 编译 `Image` + in-tree 模块
 4. `build-vendor.sh` 编译 display/camera/audio/video/wlan 等 vendor 模块
@@ -73,6 +73,8 @@ MODULES_DIR=../android_kernel_xiaomi_liuqin-modules \
 如果某一步失败，可以按同样顺序单独执行：
 
 ```bash
+export CONFIG_SEED="$PWD/arch/arm64/configs/liuqin_clean3_defconfig"
+sha256sum "$CONFIG_SEED"   # ed9f62aab90ada29c86573367c45a7379a57cadb37f39e18253108b3b9b4bbc5
 ./build-liuqin.sh config
 
 for opt in KASAN KFENCE UBSAN SLUB_DEBUG SLUB_DEBUG_ON \

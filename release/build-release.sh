@@ -40,10 +40,12 @@ die() { printf '\033[1;31m!!!\033[0m %s\n' "$*" >&2; exit 1; }
 
 mkdir -p "${DIST_DIR}" "${RELEASE_DIR}/inputs"
 
-if [ ! -f "${OUT_DIR}/.config" ]; then
-	msg "creating the base configuration"
-	"${KERNEL_DIR}/build-liuqin.sh" config
-fi
+# Always seed from the tracked #176 release config, not from whatever an
+# earlier development build left in out/.config. The seed already enables
+# QSEECOM, the Qualcomm audio stack, NT36532, TMPFS_XATTR and KernelSU.
+export CONFIG_SEED="${CONFIG_SEED:-${KERNEL_DIR}/arch/arm64/configs/liuqin_clean3_defconfig}"
+msg "seeding the release configuration from ${CONFIG_SEED}"
+"${KERNEL_DIR}/build-liuqin.sh" config
 
 msg "release config: drop runtime debug options, keep SCHED_DEBUG for WALT"
 for opt in KASAN KFENCE UBSAN SLUB_DEBUG SLUB_DEBUG_ON INIT_ON_ALLOC_DEFAULT_ON \
