@@ -89,6 +89,8 @@ msg "rebuilding the release vendor ramdisk (preserve module + init.rc)"
 export LIUQIN_IMAGE_DIST="${DIST_DIR}"
 export LIUQIN_RELEASE_INPUTS="${RELEASE_DIR}/inputs"
 export LIUQIN_MODULE_STAGE="${DIST_DIR}/stage"
+export LIUQIN_EXTERNAL_MODULES="${MODULES_DIR}"
+export LIUQIN_TOOLCHAIN="${TOOLCHAIN}"
 export LIUQIN_HANDOFF_INIT_RC="${RELEASE_DIR}/boot-final.rc"
 export LIUQIN_HANDOFF_SCRIPTS="${RELEASE_DIR}/WCNSS_qcom_cfg.ini:${RELEASE_DIR}/vendor-overlay/audio_policy_configuration.xml:${RELEASE_DIR}/millet_block:${RELEASE_DIR}/millet_mask.sh:${RELEASE_DIR}/crash_dump.rule"
 export LIUQIN_ENABLE_SMCINVOKE=1 LIUQIN_ENABLE_LAUNCH_BOOST=1
