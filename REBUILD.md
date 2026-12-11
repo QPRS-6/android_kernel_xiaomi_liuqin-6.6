@@ -26,6 +26,25 @@ kernel/
 
 工具安装、clang 下载和基础配置详见 `BUILD-LIUQIN.md` 第 2–4 节。本文只补 release 专用步骤。
 
+### 1.1 没有 OS3 原厂镜像时
+
+当前 release 的 `vendor_boot.img` 已经保留了原厂的 `first_stage_ramdisk/fstab.qcom`、AVB 资产、平台 DTB 和 bootconfig，`boot.img` 也保留了原厂 ramdisk 和 cmdline。因此可以把**上一版 release 镜像当作输入**：
+
+```bash
+mkdir -p incoming/liuqin
+cp /path/to/liuqin-release-20261210/{boot.img,vendor_boot.img,dtbo.img} incoming/liuqin/
+```
+
+`build-vendor.sh ramdisk` 会从 `vendor_boot.img` 恢复非模块文件，`pack-liuqin.sh` 会从同一份 `vendor_boot.img` 取平台 DTB/bootconfig，从 `boot.img` 取 boot ramdisk。上一版镜像哈希：
+
+```text
+ec4d4a9c9d24497649730f5529ee842b865755cb75b7ce96b336394d73aac15d  boot.img
+c0313410748f5e50186c05afaf7917ce780cd3fc82ac7e7c9c4be38b5e5d471f  vendor_boot.img
+21376daf2630560a1b791b639703b4c9614b19ead265a3ab2e6866858dd5e2c0  dtbo.img
+```
+
+这样即使原厂 OS3 包已不在本地，也能从源码和上一版镜像重建。
+
 ## 2. 一条命令
 
 ```bash
