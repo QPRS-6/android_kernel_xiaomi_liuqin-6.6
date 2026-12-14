@@ -123,7 +123,7 @@ STOCK_DIR=../incoming/liuqin ./pack-liuqin.sh --no-vendor-dlkm
 - **首启**：关闭 KASAN/KFENCE/UBSAN/SLUB_DEBUG/INIT_ON_ALLOC，保留 `SCHED_DEBUG`；`sys.boot_completed=1` 后 `policy0/4/7` 从 `performance` 切到 `schedutil`。
 - **A2DP**：`vendor-overlay/audio_policy_configuration.xml` 只保留 `bluetooth_qti` 软件编码，`encodedFormats` 覆盖 SBC/AAC/aptX/aptX HD/LDAC/CELT/aptX Adaptive/aptX TWSP/LC3/LHDC；`boot-final.rc` 设 `persist.bluetooth.a2dp_offload.disabled=true`。LDAC 已实测。
 - **充电**：67W 金标、电量小数（`charge_counter/charge_full`）。
-- **笔**：`point_data[73]/[74]` 用 `s8` 修倾角；压力 ≤ `pen_pressure_threshold`（默认 1152）视为悬停，避免近悬停黏连；保留 `pen_trace_packets` 调试开关。
+- **笔**：`point_data[73]/[74]` 用 `s8` 修倾角；不设压感阈值，压力为 0 或 `distance != 0` 才结束接触；保留 `pen_trace_packets` 调试开关。
 - **MiLink/millet**：`millet_monitor` 用 ramdisk stub 替换，`millet_mask.sh` 由 init 执行；MiLink 主互联保留。
 - **crash_dump**：`crash_dump.rule` 通过 `ksud sepolicy apply` 加载，不依赖 KernelSU 模块。
 - **display/audio/camera/wlan**：vendor 模块全部来自 6.6 源码树，ABI/CRC 在 `rebuild-ramdisk.py` 中校验。
