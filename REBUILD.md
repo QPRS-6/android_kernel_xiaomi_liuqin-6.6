@@ -68,6 +68,22 @@ MODULES_DIR=../android_kernel_xiaomi_liuqin-modules \
 
 产物在 `dist/`，哈希在 `dist/SHA256SUMS.release`。
 
+### 2.1 只更新 nt36532/msm_drm 的增量一键构建
+
+已有可用的 6.6 release `vendor_boot.img` 和已构建的 `out/` 时，可以用
+`release/build-vendor-update.sh` 只重编 `nt36532.ko`、`msm_drm.ko`、
+更新 preserve manifest 并重打包 `vendor_boot.img`（不改 `boot.img`、DTB、
+bootconfig 和其他模块）：
+
+```bash
+BASE_VENDOR_BOOT=/path/to/previous/vendor_boot.img \
+  ./release/build-vendor-update.sh
+```
+
+产物在 `dist/vendor_boot.img`、`dist/vendor_ramdisk.lz4` 和
+`dist/SHA256SUMS.update`；详见
+[`docs/FIXES-20261215.md`](docs/FIXES-20261215.md#4-一键构建脚本)。
+
 ## 3. 手动分步
 
 如果某一步失败，可以按同样顺序单独执行：

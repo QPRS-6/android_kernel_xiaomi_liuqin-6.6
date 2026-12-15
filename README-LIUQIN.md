@@ -292,7 +292,8 @@ and the press-to-unlock side-fingerprint hover fix: `msm_drm` no longer
 restores a stale nonzero brightness during early-screen unblank, so a hovering
 finger no longer lights the backlight before the power key is pressed.
 
-Full root cause, verification and image hashes:
+Full root cause, verification, image hashes and one-command incremental build
+(`release/build-vendor-update.sh`):
 **[`docs/FIXES-20261215.md`](docs/FIXES-20261215.md)**.
 
 | Item | Value |
