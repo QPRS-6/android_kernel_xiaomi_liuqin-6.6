@@ -21,7 +21,8 @@
 #include <linux/workqueue.h>
 
 #define LIUQIN_PS_MAX_READ	(4 * 1024 * 1024)
-#define LIUQIN_PS_MAX_TRIES	120
+#define LIUQIN_PS_RETRY_MS	10000
+#define LIUQIN_PS_MAX_TRIES	12
 
 static const char *const liuqin_ps_sources[] = {
 	"/sys/fs/pstore/console-ramoops-0",
@@ -124,7 +125,8 @@ static void liuqin_ps_work_fn(struct work_struct *work)
 
 retry:
 	if (++liuqin_ps_tries < LIUQIN_PS_MAX_TRIES)
-		schedule_delayed_work(&liuqin_ps_work, msecs_to_jiffies(1000));
+		schedule_delayed_work(&liuqin_ps_work,
+				      msecs_to_jiffies(LIUQIN_PS_RETRY_MS));
 	else
 		pr_debug("liuqin: gave up, tries=%d buf=%d written=%d\n",
 		       liuqin_ps_tries, liuqin_ps_buf != NULL,

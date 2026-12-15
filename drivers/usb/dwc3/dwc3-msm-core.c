@@ -3259,8 +3259,7 @@ static void dwc3_msm_update_imem_pid(struct dwc3 *dwc)
 	cdev = dwc3_msm_get_composite_dev(dwc->gadget);
 	if (!cdev) {
 		/* Pullup callbacks can run before a composite gadget has bound. */
-		dev_info_ratelimited(dwc->dev,
-			"liuqin: usb diag cookie: composite context not ready\n");
+		dev_dbg(dwc->dev, "liuqin: usb diag cookie: composite context not ready\n");
 		return;
 	}
 
@@ -6670,36 +6669,17 @@ static int dwc3_msm_probe(struct platform_device *pdev)
 	mdwc->force_disconnect = false;
 
 	/*
-	 * LIUQIN bring-up: nothing on this port reports vbus or a role change, so
-	 * the glue state machine suspends the core shortly after probe. A
-	 * suspended dwc3 makes dwc3_gadget_run_stop() return early, which turns
-	 * the D+ pullup into a no-op: the gadget reports "started" while DCTL
-	 * stays 0 and the host never enumerates. Hold a reference so the core
-	 * stays runtime-active until vbus/extcon detection works.
+	 * LIUQIN: keep the USB glue runtime-active so the gadget stays
+	 * enumerated on this port while the stock vbus/extcon provider is
+	 * unavailable.  This also prevents an unstable system suspend on the
+	 * current bring-up.
 	 */
 	if (mdwc->dwc3) {
 		ret = pm_runtime_get_sync(&mdwc->dwc3->dev);
 		dev_dbg(dev, "liuqin: dwc3 core pinned active (%d)\n", ret);
 	}
-
-	/*
-	 * LIUQIN bring-up: the glue state machine also suspends *itself* after a
-	 * disconnect ("Not in LPM after disconnect, forcing suspend..."), which
-	 * kills the clocks and the USB gdsc, so the PHY loses power and the
-	 * device falls off the bus. No vbus/typec notification exists on this
-	 * kernel yet, so keep the glue active as well.
-	 */
 	ret = pm_runtime_get_sync(dev);
 	dev_dbg(dev, "liuqin: dwc3 glue pinned active (%d)\n", ret);
-
-	/*
-	 * LIUQIN bring-up: nothing on this port reports vbus, so the state
-	 * machine believes the cable is unplugged. It then runs its "Force
-	 * Pulldown" path and calls usb_gadget_disconnect() right after the
-	 * gadget came up, which clears DCTL.RUN_STOP - the pullup exists for a
-	 * few milliseconds and adb never enumerates. Tell the glue we are a
-	 * connected device; this sets vbus_active and kicks the state machine.
-	 */
 	if (mdwc->role_switch) {
 		ret = usb_role_switch_set_role(mdwc->role_switch, USB_ROLE_DEVICE);
 		dev_dbg(dev, "liuqin: role set device (%d), vbus_active %d\n",

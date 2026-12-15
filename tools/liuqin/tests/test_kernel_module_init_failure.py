@@ -37,7 +37,6 @@ static void kfree(void *p){assert(p&&alloc_count);alloc_count--;free(p);event('f
 static int init_callback(void){init_calls++;return init_errno;}
 static int do_one_initcall(int (*fn)(void)){return fn();}
 static void do_mod_ctors(struct module *m){assert(m->state==MODULE_STATE_COMING);ctors++;}
-static bool liuqin_usbmod_interesting(const char *name){return !strcmp(name,"vendor_probe");}
 static void liuqin_fb_note_module(const char *name,int err){assert(!strcmp(name,"vendor_probe")&&err==init_errno&&err<0);notes++;}
 static void synchronize_rcu(void){assert(!live_notifications);event('r');}
 static void module_put(struct module *m){assert(m);module_puts++;event('p');}

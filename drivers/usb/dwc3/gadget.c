@@ -3027,9 +3027,8 @@ static int __dwc3_gadget_start(struct dwc3 *dwc)
 		dwc3_readl(dwc->regs, DWC3_GUSB3PIPECTL(0)));
 
 	/*
-	 * LIUQIN bring-up: the glue owns the clocks that make the device command
-	 * engine tick. If it is runtime-suspended here, every endpoint command
-	 * stays busy forever (-110), so pull it back up before programming ep0.
+	 * LIUQIN: the glue owns the clocks that make the device command engine
+	 * tick; bring it back up before programming ep0.
 	 */
 	if (dwc->dev->parent) {
 		int pr = pm_runtime_get_sync(dwc->dev->parent);
@@ -4568,26 +4567,6 @@ static void dwc3_gadget_suspend_interrupt(struct dwc3 *dwc,
 static void dwc3_gadget_interrupt(struct dwc3 *dwc,
 		const struct dwc3_event_devt *event)
 {
-	/*
-	 * LIUQIN bring-up: without a serial console these events are the only way
-	 * to see how far host enumeration gets: RESET -> CONNECT_DONE -> SETUP
-	 * (SETUP is an endpoint event, printed by dwc3_ep0_interrupt).
-	 */
-	if (event->type != DWC3_DEVICE_EVENT_SOF)
-		dev_dbg(dwc->dev, "liuqin: dev event %d info %#x\n",
-			event->type, event->event_info);
-	else {
-		/*
-		 * LIUQIN bring-up: SOF packets only exist while the host is
-		 * actively driving the bus. Seeing them proves the electrical
-		 * link is alive even when no control request arrives.
-		 */
-		static int sof;
-
-		if ((++sof % 100) == 0)
-			dev_dbg(dwc->dev, "liuqin: sof seen %d\n", sof);
-	}
-
 	switch (event->type) {
 	case DWC3_DEVICE_EVENT_DISCONNECT:
 		dwc3_gadget_disconnect_interrupt(dwc);

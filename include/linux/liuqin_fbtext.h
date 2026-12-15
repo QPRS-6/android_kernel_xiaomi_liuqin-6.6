@@ -19,7 +19,6 @@ void liuqin_fb_dump_log(void);
 void liuqin_fb_note_fault(unsigned long pc, unsigned long lr);
 void liuqin_fb_note_syscall(int scno, long ret);
 void liuqin_fb_stash_module(const char *name);
-const char *liuqin_fb_module_name(void);
 void liuqin_fb_note_module(const char *name, int err);
 void liuqin_fb_panic_banner(const char *msg);
 #else
@@ -28,7 +27,6 @@ static inline void liuqin_fb_dump_log(void) { }
 static inline void liuqin_fb_note_fault(unsigned long pc, unsigned long lr) { }
 static inline void liuqin_fb_note_syscall(int scno, long ret) { }
 static inline void liuqin_fb_stash_module(const char *name) { }
-static inline const char *liuqin_fb_module_name(void) { return ""; }
 static inline void liuqin_fb_note_module(const char *name, int err) { }
 static inline void liuqin_fb_panic_banner(const char *msg) { }
 #endif

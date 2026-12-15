@@ -2558,8 +2558,6 @@ module_param(async_probe, bool, 0644);
  * Keep it uninlined to provide a reliable breakpoint target, e.g. for the gdb
  * helper command 'lx-symbols'.
  */
-static bool liuqin_usbmod_interesting(const char *name);
-
 static noinline int do_init_module(struct module *mod)
 {
 	int ret = 0;
@@ -2594,11 +2592,8 @@ static noinline int do_init_module(struct module *mod)
 		/* Keep the actual error visible without publishing an uninitialized
 		 * provider as LIVE. Normal teardown must withdraw its exports.
 		 */
-		pr_debug("liuqin: usbfail %s init failed (%d)\n", mod->name, ret);
 		liuqin_fb_note_module(mod->name, ret);
 		goto fail_free_freeinit;
-	} else if (liuqin_usbmod_interesting(mod->name)) {
-		pr_debug("liuqin: usbmod %s init ok\n", mod->name);
 	}
 	if (ret > 0) {
 		pr_warn("%s: '%s'->init suspiciously returned %d, it should "
@@ -3222,20 +3217,6 @@ static int idempotent_wait_for_completion(struct idempotent *u)
 	return u->ret;
 }
 
-/*
- * LIUQIN bring-up: the USB stack is what we are chasing, and a module that was
- * never loaded is indistinguishable from one whose probe deferred. Report the
- * few that matter by name; init_module_from_file() reports the rest.
- */
-static bool liuqin_usbmod_interesting(const char *name)
-{
-	/* NOTE: the kernel module name uses underscores (i2c_msm_geni) while the
-	 * file is i2c-msm-geni.ko, so match on the distinctive part only. */
-	return strstr(name, "eusb2") || strstr(name, "repeater") ||
-	       strstr(name, "dwc3") || strstr(name, "geni") ||
-	       strstr(name, "rpmh") || strstr(name, "cmd");
-}
-
 static int init_module_from_file(struct file *f, const char __user * uargs, int flags)
 {
 	struct load_info info = { };
@@ -3280,28 +3261,8 @@ static int init_module_from_file(struct file *f, const char __user * uargs, int 
 		 */
 		int err = load_module(&info, uargs, flags);
 
-		/*
-		 * LIUQIN bring-up: report the USB modules by name, and make a
-		 * failed load visible at all - it used to print nothing, so it
-		 * looked exactly like a deferred probe.
-		 */
-		/*
-		 * LIUQIN bring-up: report the USB modules by name. "loading" is
-		 * printed before load_module() because that call runs the module
-		 * init itself, so anything printed after it would overwrite the
-		 * init result in the status board.
-		 */
-		{
-			if (liuqin_usbmod_interesting(liuqin_fb_module_name()))
-				pr_debug("liuqin: usbmod %s loading\n",
-				       liuqin_fb_module_name());
-		}
-
-		if (err < 0) {
-			pr_debug("liuqin: usbfail %s load failed (%d)\n",
-			       module_file_name, err);
+		if (err < 0)
 			liuqin_fb_note_module(module_file_name, err);
-		}
 		return err;
 	}
 }

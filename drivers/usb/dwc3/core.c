@@ -305,19 +305,13 @@ u32 dwc3_core_fifo_space(struct dwc3_ep *dep, u8 type)
 	return DWC3_GDBGFIFOSPACE_SPACE_AVAILABLE(reg);
 }
 
-/* LIUQIN bring-up: see the comment inside dwc3_core_soft_reset(). */
-static bool liuqin_soft_reset;
-module_param_named(liuqin_soft_reset, liuqin_soft_reset, bool, 0644);
-MODULE_PARM_DESC(liuqin_soft_reset, "issue the DWC3 core soft reset (off by default)");
-
 /**
- * dwc3_core_soft_reset - Issues core soft reset and PHY reset
+ * dwc3_core_soft_reset - PHY reset workaround for the liuqin controller
  * @dwc: pointer to our context structure
  */
 int dwc3_core_soft_reset(struct dwc3 *dwc)
 {
 	u32		reg;
-	int		retries = 1000;
 
 	/*
 	 * We're resetting only the device side because, if we're in host mode,
@@ -328,138 +322,40 @@ int dwc3_core_soft_reset(struct dwc3 *dwc)
 		return 0;
 
 	/*
-	 * LIUQIN bring-up: this controller never completes the DCTL.CSftRst
-	 * handshake. The bit reads back as set even after an explicit clear,
-	 * because the reset depends on the USB3 PIPE clock and the QMP
-	 * superspeed PHY is only a stub here. A core left in "soft reset in
-	 * progress" holds the USB2 PHY in reset, so the gadget never sees the
-	 * SE0 the host uses to reset us: the host gives up enumeration, the bus
-	 * goes idle and we only log a suspend event.
+	 * This controller never completes the DCTL.CSftRst handshake because
+	 * the reset depends on the USB3 PIPE clock and the QMP superspeed PHY
+	 * is only a stub here. A core left in "soft reset in progress" holds
+	 * the USB2 PHY in reset, so the gadget never sees the SE0 the host uses
+	 * to reset us and enumeration never completes.
 	 *
-	 * Leaving the core as the bootloader initialised it works better. Flip
-	 * this at runtime to compare:
-	 *   echo 1 > /sys/module/dwc3/parameters/liuqin_soft_reset
+	 * Leaving the core as the bootloader initialised it works better.
+	 * Skipping the core reset also skips the PHY reset that comes with it;
+	 * do the GUSB2PHYCFG.PHYSOFTRST toggle by hand instead. The vendor
+	 * kernel resets the whole core through GCTL.CORESOFTRESET when
+	 * switching port capabilities, which initialises the device side as
+	 * well; DCTL.CSftRst alone never completes on this controller. Always
+	 * leave CSftRst clear, otherwise the device side ignores every command.
 	 */
-	if (!liuqin_soft_reset) {
-		/*
-		 * Skipping the core reset also skips the PHY reset that comes with
-		 * it. A PHY held in reset never hands us its UTMI clock, so the
-		 * device command engine stays busy forever (DEPCMD reads back with
-		 * CMDACT set) and every endpoint command fails with -110. Do the
-		 * GUSB2PHYCFG.PHYSOFTRST toggle by hand instead.
-		 */
-		reg = dwc3_readl(dwc->regs, DWC3_GUSB2PHYCFG(0));
-		dev_dbg(dwc->dev, "liuqin: core soft reset skipped, DCTL %#x GUSB2PHYCFG %#x\n",
-			dwc3_readl(dwc->regs, DWC3_DCTL), reg);
+	reg = dwc3_readl(dwc->regs, DWC3_GUSB2PHYCFG(0));
+	dwc3_writel(dwc->regs, DWC3_GUSB2PHYCFG(0),
+		    reg | DWC3_GUSB2PHYCFG_PHYSOFTRST);
+	udelay(20);
+	dwc3_writel(dwc->regs, DWC3_GUSB2PHYCFG(0),
+		    reg & ~DWC3_GUSB2PHYCFG_PHYSOFTRST);
+	usleep_range(1000, 2000);
 
-		dwc3_writel(dwc->regs, DWC3_GUSB2PHYCFG(0),
-			    reg | DWC3_GUSB2PHYCFG_PHYSOFTRST);
+	reg = dwc3_readl(dwc->regs, DWC3_GCTL);
+	dwc3_writel(dwc->regs, DWC3_GCTL, reg | DWC3_GCTL_CORESOFTRESET);
+	msleep(100);
+	reg = dwc3_readl(dwc->regs, DWC3_GCTL);
+	dwc3_writel(dwc->regs, DWC3_GCTL, reg & ~DWC3_GCTL_CORESOFTRESET);
+	msleep(20);
+
+	reg = dwc3_readl(dwc->regs, DWC3_DCTL);
+	if (reg & DWC3_DCTL_CSFTRST) {
+		dwc3_writel(dwc->regs, DWC3_DCTL, reg & ~DWC3_DCTL_CSFTRST);
 		udelay(20);
-		dwc3_writel(dwc->regs, DWC3_GUSB2PHYCFG(0),
-			    reg & ~DWC3_GUSB2PHYCFG_PHYSOFTRST);
-		usleep_range(1000, 2000);
-
-		dev_dbg(dwc->dev, "liuqin: usb2 phy reset done, GUSB2PHYCFG %#x\n",
-			dwc3_readl(dwc->regs, DWC3_GUSB2PHYCFG(0)));
-
-		/*
-		 * With the borrowed clocks the reset handshake may finally
-		 * complete. The vendor kernel resets the whole core through
-		 * GCTL.CORESOFTRESET when switching port capabilities, which
-		 * initialises the device side as well; DCTL.CSftRst alone never
-		 * completes on this controller. Try the global reset and always
-		 * leave CSftRst clear, otherwise the device side ignores every
-		 * command.
-		 */
-		reg = dwc3_readl(dwc->regs, DWC3_GCTL);
-		dwc3_writel(dwc->regs, DWC3_GCTL, reg | DWC3_GCTL_CORESOFTRESET);
-		msleep(100);
-		reg = dwc3_readl(dwc->regs, DWC3_GCTL);
-		dwc3_writel(dwc->regs, DWC3_GCTL, reg & ~DWC3_GCTL_CORESOFTRESET);
-		msleep(20);
-
-		dev_dbg(dwc->dev, "liuqin: gctl reset -> GCTL %#x DCTL %#x\n",
-			dwc3_readl(dwc->regs, DWC3_GCTL),
-			dwc3_readl(dwc->regs, DWC3_DCTL));
-
-		reg = dwc3_readl(dwc->regs, DWC3_DCTL);
-		if (reg & DWC3_DCTL_CSFTRST) {
-			dev_dbg(dwc->dev, "liuqin: csfrst still stuck %#x, clearing\n", reg);
-			dwc3_writel(dwc->regs, DWC3_DCTL,
-				    reg & ~DWC3_DCTL_CSFTRST);
-			udelay(20);
-		} else {
-			dev_dbg(dwc->dev, "liuqin: csfrst clear, DCTL %#x\n", reg);
-		}
-
-		return 0;
 	}
-
-	reg = dwc3_readl(dwc->regs, DWC3_DCTL);
-	/* LIUQIN bring-up: distinguish "write never landed" (clock/reset domain
-	 * problem) from "reset stuck" (pipe clock missing). */
-	dev_dbg(dwc->dev, "liuqin: DCTL before %#x\n", reg);
-	reg |= DWC3_DCTL_CSFTRST;
-	reg &= ~DWC3_DCTL_RUN_STOP;
-	dwc3_gadget_dctl_write_safe(dwc, reg);
-	udelay(20);
-	dev_dbg(dwc->dev, "liuqin: DCTL after %#x\n",
-		dwc3_readl(dwc->regs, DWC3_DCTL));
-
-	/*
-	 * For DWC_usb31 controller 1.90a and later, the DCTL.CSFRST bit
-	 * is cleared only after all the clocks are synchronized. This can
-	 * take a little more than 50ms. Set the polling rate at 20ms
-	 * for 10 times instead.
-	 */
-	if (DWC3_VER_IS_WITHIN(DWC31, 190A, ANY) || DWC3_IP_IS(DWC32))
-		retries = 10;
-
-	do {
-		reg = dwc3_readl(dwc->regs, DWC3_DCTL);
-		if (!(reg & DWC3_DCTL_CSFTRST))
-			goto done;
-
-		if (DWC3_VER_IS_WITHIN(DWC31, 190A, ANY) || DWC3_IP_IS(DWC32))
-			msleep(20);
-		else
-			/*
-			 * LIUQIN bring-up: 1000 x udelay(1) is only 1 ms, while
-			 * this controller clears CSFTRST after tens of ms. It
-			 * timed out here even though the bit does clear, which
-			 * then made dwc3_gadget_init() fail and no UDC appear.
-			 */
-			usleep_range(50, 100);
-	} while (--retries);
-
-	dev_warn(dwc->dev, "DWC3 controller soft reset failed (DCTL %#x).\n", reg);
-	/*
-	 * LIUQIN bring-up: never fail the probe over this. The controller is
-	 * already configured by the bootloader and USB2 works without the
-	 * extra reset; failing here kills both dwc3_core_init() and
-	 * dwc3_gadget_init(), i.e. no UDC and no adb.
-	 *
-	 * But do not leave CSFTRST asserted: a core stuck in soft reset ignores
-	 * DCTL.RUN_STOP, so the gadget starts "successfully" and never pulls D+
-	 * up, which looks exactly like a missing adb. Clear it by hand and
-	 * report whether the bit sticks.
-	 */
-	reg = dwc3_readl(dwc->regs, DWC3_DCTL);
-	reg &= ~DWC3_DCTL_CSFTRST;
-	dwc3_writel(dwc->regs, DWC3_DCTL, reg);
-	udelay(20);
-	dev_dbg(dwc->dev, "liuqin: CSFTRST cleared -> DCTL %#x\n",
-		dwc3_readl(dwc->regs, DWC3_DCTL));
-	return 0;
-
-done:
-	/*
-	 * For DWC_usb31 controller 1.80a and prior, once DCTL.CSFRST bit
-	 * is cleared, we must wait at least 50ms before accessing the PHY
-	 * domain (synchronization delay).
-	 */
-	if (DWC3_VER_IS_WITHIN(DWC31, ANY, 180A))
-		msleep(50);
 
 	return 0;
 }
@@ -2303,16 +2199,12 @@ static int dwc3_probe(struct platform_device *pdev)
 	pm_runtime_put(dev);
 
 	/*
-	 * LIUQIN bring-up: the autosuspend above would later call
-	 * dwc3_gadget_suspend() -> dwc3_gadget_soft_disconnect(), which clears
-	 * DCTL.RUN_STOP and drops the D+ pullup. Nothing on this port reports
-	 * vbus or a role change, so the gadget would never come back and the
-	 * host would never enumerate. Hold a reference so rpm_suspend() always
-	 * fails with -EAGAIN and the controller stays awake.
+	 * LIUQIN: keep the core runtime-active.  The autosuspend path calls
+	 * dwc3_gadget_suspend() -> dwc3_gadget_soft_disconnect() and drops the
+	 * D+ pullup; with the stock vbus/extcon provider absent the gadget
+	 * would not be restarted until a later cable event.
 	 */
 	pm_runtime_get_noresume(dev);
-	dev_dbg(dev, "liuqin: core rpm pinned, usage %d\n",
-		atomic_read(&dev->power.usage_count));
 
 	dma_set_max_seg_size(dev, UINT_MAX);
 

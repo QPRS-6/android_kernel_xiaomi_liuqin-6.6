@@ -96,45 +96,15 @@ static struct liuqin_board_slot liuqin_board[] = {
 	{ "init: " },			/* the last thing init did before it died */
 	{ "segfault" },			/* userspace crash of init or a service */
 	{ "execv" },			/* init failing to exec the next stage */
-	{ "usbfail" },			/* module whose init failed and killed init */
 	{ "Unable to handle" },		/* oops reason: bad memory access */
 	{ "Internal error" },		/* oops reason: BUG() */
-	{ "liuqin: geni i2c" },		/* geni i2c driver probe result */
-	{ "liuqin: repeater probe" },	/* is the i2c repeater probed? */
-	{ "liuqin: repeater supplies" },/* which ldo name is missing */
-	{ "liuqin: repeater" },		/* eUSB2->USB level converter state */
-	{ "rpmh reg ldob2" },		/* the regulator the usb i2c bus waits for */
-	{ "liuqin: eusb2 step 2" },	/* is the eusb2 repeater available? */
-	{ "liuqin: dev event" },	/* host handshake: reset / connect / suspend */
-	{ "liuqin: setup" },		/* control requests, the enumeration handshake */
-	{ "liuqin: usb configured" },	/* host enumeration reached a configuration */
-	{ "liuqin: sof seen" },		/* host is actually driving the bus */
-	{ "liuqin: state run" },	/* run/halt/devspd as single digits */
-	{ "liuqin: ffs" },		/* functionfs state, the adb gadget path */
-	{ "liuqin: UDC" },		/* configfs bind retry outcome */
-	{ "liuqin: ufs probe" },
-	{ "liuqin: ufs platform" },
-	{ "liuqin: ufs hba" },
-	{ "liuqin: ufs variant" },
-	{ "liuqin: ufs resource" },
 	{ "^ufs_qcom_phy_qmp_v4_cape " },
 	{ "partition(s) not found" },
 	{ "Failed to mount required" },
-	{ "liuqin: tlmm probe" },
-	{ "liuqin: tlmm resource" },
-	{ "liuqin: geni wrapper" },
-	{ "liuqin: geni ICC" },
 	{ "^i2c_geni 994000.i2c:" },
 	{ "^qnoc-waipio 1700000.interconnect:" },
-	{ "liuqin: icc src" },
-	{ "liuqin: icc dst" },
-	{ "liuqin: qmp seq" },
 	{ "liuqin: simpledrm formats" },
 	{ "liuqin: simpledrm" },
-	{ "liuqin: usb diag cookie" },
-	{ "liuqin: usb ICC raw0" },
-	{ "liuqin: usb ICC raw6" },
-	{ "liuqin: usb ICC raw12" },
 };
 
 #define LIUQIN_BOARD_SLOTS	ARRAY_SIZE(liuqin_board)
@@ -513,13 +483,6 @@ void liuqin_fb_stash_module(const char *name)
 	liuqin_module_name[i] = '\0';
 }
 
-/* Name of the module most recently handed to the loader. Used by the failure
- * print in kernel/module/main.c, where the real name is already freed. */
-const char *liuqin_fb_module_name(void)
-{
-	return liuqin_module_name;
-}
-
 void liuqin_fb_note_module(const char *name, int err)
 {
 	const char *src = name ? name : liuqin_module_name;
@@ -677,7 +640,7 @@ static int __init liuqin_fbtext_init(void)
 	 */
 #pragma GCC diagnostic push
 #pragma GCC diagnostic ignored "-Wdate-time"
-	pr_debug("liuqin: build " __DATE__ " " __TIME__ "\n");
+	pr_info("liuqin: build " __DATE__ " " __TIME__ "\n");
 #pragma GCC diagnostic pop
 
 	liuqin_dumper.dump = liuqin_kmsg_dump;
