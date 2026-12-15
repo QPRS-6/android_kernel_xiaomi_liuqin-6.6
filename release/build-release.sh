@@ -41,8 +41,9 @@ die() { printf '\033[1;31m!!!\033[0m %s\n' "$*" >&2; exit 1; }
 mkdir -p "${DIST_DIR}" "${RELEASE_DIR}/inputs"
 
 # Always seed from the tracked #176 release config, not from whatever an
-# earlier development build left in out/.config. The seed already enables
-# QSEECOM, the Qualcomm audio stack, NT36532, TMPFS_XATTR and KernelSU.
+# earlier development build left in out/.config. The seed enables QSEECOM,
+# the Qualcomm audio stack, NT36532, TMPFS_XATTR and built-in KernelSU
+# (LIUQIN_KERNELSU=0 builds a clean kernel, =lkm builds kernelsu.ko).
 export CONFIG_SEED="${CONFIG_SEED:-${KERNEL_DIR}/arch/arm64/configs/liuqin_clean3_defconfig}"
 msg "seeding the release configuration from ${CONFIG_SEED}"
 "${KERNEL_DIR}/build-liuqin.sh" config
@@ -60,6 +61,10 @@ msg "building Image + in-tree modules"
 make O="${OUT_DIR}" ARCH=arm64 LLVM=1 KBUILD_BUILD_VERSION=176 \
      Image modules -j"${JOBS}"
 cp "${OUT_DIR}/arch/arm64/boot/Image" "${DIST_DIR}/Image"
+if [ "${LIUQIN_KERNELSU:-0}" = lkm ] &&
+   [ -f "${OUT_DIR}/drivers/kernelsu/kernelsu.ko" ]; then
+	cp "${OUT_DIR}/drivers/kernelsu/kernelsu.ko" "${DIST_DIR}/kernelsu.ko"
+fi
 
 msg "building vendor modules"
 MODULES_DIR="${MODULES_DIR}" OUT_DIR="${OUT_DIR}" DIST_DIR="${DIST_DIR}" \

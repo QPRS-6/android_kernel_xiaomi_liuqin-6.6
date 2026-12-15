@@ -28,7 +28,7 @@ def decompress(path):
     data = path.read_bytes()
     if data.startswith((b"070701", b"070702")):
         return data
-    if data.startswith(b"\x04\x22\x4d\x18"):
+    if data.startswith((b"\x04\x22\x4d\x18", b"\x02\x21\x4c\x18")):
         import subprocess
         return subprocess.run(["lz4", "-d", "-c", str(path)],
                               check=True, capture_output=True).stdout

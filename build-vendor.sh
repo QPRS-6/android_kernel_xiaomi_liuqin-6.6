@@ -32,7 +32,9 @@ die() { printf '\033[1;31m!!!\033[0m %s\n' "$*" >&2; exit 1; }
 
 [ -d "${QCOM}" ] || die "modules tree not found: ${QCOM}"
 [ -f "${OUT_DIR}/.config" ] || die "kernel not configured, run ./build-liuqin.sh config"
-export PATH="${KERNEL_DIR}/../toolchains/clang-r510928/bin:${KERNEL_DIR}/../toolchains/local/bin:${PATH}"
+TOOLCHAIN_ROOT="${TOOLCHAIN_ROOT:-${KERNEL_DIR}/../toolchains}"
+TOOLCHAIN_BIN="${LIUQIN_TOOLCHAIN:-${TOOLCHAIN_ROOT}/clang-r510928/bin}"
+export PATH="${TOOLCHAIN_BIN}:${TOOLCHAIN_ROOT}/local/bin:${PATH}"
 
 # vendor code does not survive CONFIG_WERROR, and KBUILD_EXTRA_SYMBOLS wires the
 # cross component symbol dependencies (camera/display/... need mmrm).
@@ -139,7 +141,7 @@ collect() {
 # vendor_boot vendor ramdisk instead - exactly like the stock image, whose
 # ramdisk carries 352 modules (`lib/modules/*.ko` + modules.load).
 RAMDISK_STAGE="${DIST_DIR}/vendor_ramdisk_stage"
-STRIP="${KERNEL_DIR}/../toolchains/clang-r510928/bin/llvm-strip"
+STRIP="${TOOLCHAIN_BIN}/llvm-strip"
 
 build_vendor_ramdisk() {
 	msg "building the vendor_boot ramdisk"

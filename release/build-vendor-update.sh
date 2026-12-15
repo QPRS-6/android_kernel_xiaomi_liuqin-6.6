@@ -3,7 +3,8 @@
 #
 # One-command incremental rebuild of the liuqin vendor_boot ramdisk modules.
 #
-# Rebuilds nt36532.ko and msm_drm.ko from the current kernel/modules sources,
+# Rebuilds nt36532.ko, msm_drm.ko and ufs-qcom.ko from the current
+# kernel/modules sources, refreshes modules.options and init.rc from release/,
 # replaces them in a previously built 6.6 release ramdisk, regenerates the
 # fixed handoff manifest, rebuilds liuqin_ramdisk_preserve.ko, and writes a new
 # vendor_boot.img.  boot.img, DTB, bootconfig and every unrelated module are
@@ -17,10 +18,20 @@
 #   TOOLCHAIN         ../toolchains/clang-r510928/bin
 #   OUT_DIR           ./out (must be an already built #176 kernel tree)
 #   DIST_DIR          ./dist
+#   REBUILD_TOUCH_DISPLAY  1 (default) rebuilds nt36532/msm_drm too; set 0 to
+#                           keep the base image's verified touch/display
+#                           modules byte-for-byte when only UFS/storage/init
+#                           changes are being packaged.
+#   REBUILD_TOUCH          override nt36532.ko rebuild (default follows
+#                           REBUILD_TOUCH_DISPLAY)
+#   REBUILD_DISPLAY        override msm_drm.ko rebuild (default follows
+#                           REBUILD_TOUCH_DISPLAY)
 #
 # Usage:
 #   BASE_VENDOR_BOOT=/path/to/previous/vendor_boot.img \
 #     ./release/build-vendor-update.sh
+#   BASE_VENDOR_BOOT=/path/to/previous/vendor_boot.img \
+#     REBUILD_TOUCH_DISPLAY=0 ./release/build-vendor-update.sh
 #
 set -euo pipefail
 
@@ -38,6 +49,9 @@ OUT_DIR="${OUT_DIR:-${KERNEL_DIR}/out}"
 DIST_DIR="${DIST_DIR:-${KERNEL_DIR}/dist}"
 BASE_VENDOR_BOOT="${BASE_VENDOR_BOOT:-${ROOT_DIR}/incoming/liuqin/vendor_boot.img}"
 MSM_DIR="${MODULES_DIR}/qcom/opensource/display-drivers/msm"
+REBUILD_TOUCH_DISPLAY="${REBUILD_TOUCH_DISPLAY:-1}"
+REBUILD_TOUCH="${REBUILD_TOUCH:-${REBUILD_TOUCH_DISPLAY}}"
+REBUILD_DISPLAY="${REBUILD_DISPLAY:-${REBUILD_TOUCH_DISPLAY}}"
 
 msg() { printf '\033[1;32m==>\033[0m %s\n' "$*"; }
 die() { printf '\033[1;31m!!!\033[0m %s\n' "$*" >&2; exit 1; }
@@ -52,7 +66,7 @@ command -v modprobe >/dev/null || die "modprobe not found"
 
 export PATH="${TOOLCHAIN}:${PATH}"
 export PYTHONPATH="${KERNEL_DIR}/tools/liuqin${PYTHONPATH:+:${PYTHONPATH}}"
-export OUT_DIR
+export OUT_DIR KERNEL_DIR REBUILD_TOUCH_DISPLAY REBUILD_TOUCH REBUILD_DISPLAY
 
 WORK="${DIST_DIR}/update-work"
 rm -rf "${WORK}"
@@ -85,7 +99,7 @@ if out_symvers.is_file():
         if len(fields) >= 4 and fields[0].startswith("0x"):
             known.add(fields[1])
 
-extra = {}
+modules = []
 base_dir = work / "base-modules"
 for rec in arc.members:
     if not stat.S_ISREG(rec.header.mode) or not rec.path.startswith("lib/modules/") or not rec.path.endswith(".ko"):
@@ -95,14 +109,34 @@ for rec in arc.members:
         continue
     mod = base_dir / name
     mod.write_bytes(rec.data)
-    for mode, kind in (("--show-modversions", "vmlinux"), ("--show-exports", name)):
-        result = subprocess.run(["modprobe", mode, str(mod)], text=True, capture_output=True)
-        if result.returncode:
-            continue
-        for line in result.stdout.splitlines():
-            crc, symbol = line.split()
-            if symbol not in known:
-                extra.setdefault(symbol, (crc, kind, "EXPORT_SYMBOL", ""))
+    modules.append((Path(name).stem, mod))
+
+# Module-to-module exports must keep their real provider so modpost records the
+# right `depends:` entries.  Only symbols not exported by any module are
+# treated as vmlinux exports; this also lets an incremental rebuild reproduce
+# the original verified .ko bytes when its source did not change.
+mod_exports = {}
+for provider, mod in modules:
+    result = subprocess.run(["modprobe", "--show-exports", str(mod)],
+                            text=True, capture_output=True)
+    if result.returncode:
+        continue
+    for line in result.stdout.splitlines():
+        crc, symbol = line.split()
+        if symbol not in known:
+            mod_exports.setdefault(symbol, (crc, provider))
+
+extra = {symbol: (crc, provider, "EXPORT_SYMBOL", "")
+         for symbol, (crc, provider) in mod_exports.items()}
+for _provider, mod in modules:
+    result = subprocess.run(["modprobe", "--show-modversions", str(mod)],
+                            text=True, capture_output=True)
+    if result.returncode:
+        continue
+    for line in result.stdout.splitlines():
+        crc, symbol = line.split()
+        if symbol not in known and symbol not in mod_exports:
+            extra.setdefault(symbol, (crc, "vmlinux", "EXPORT_SYMBOL", ""))
 
 with (work / "derived.symvers").open("w") as stream:
     for symbol, (crc, provider, export, namespace) in sorted(extra.items(), key=lambda item: item[0]):
@@ -110,30 +144,72 @@ with (work / "derived.symvers").open("w") as stream:
 print(f"derived {len(extra)} additional symbol CRC entries")
 PY
 
-msg "building nt36532.ko from the kernel source"
+if [ "${REBUILD_TOUCH}" = 1 ]; then
+	msg "building nt36532.ko from the kernel source"
+	# Clean first: derived.symvers is rebuilt on every run and stale modpost
+	# output would otherwise keep an old dependency list.
+	make -C "${KERNEL_DIR}" O="${OUT_DIR}" ARCH=arm64 LLVM=1 \
+		M=drivers/input/touchscreen/nt36532 clean
+	make -C "${KERNEL_DIR}" O="${OUT_DIR}" ARCH=arm64 LLVM=1 KBUILD_BUILD_VERSION=176 \
+		M=drivers/input/touchscreen/nt36532 KBUILD_EXTRA_SYMBOLS="${WORK}/derived.symvers" \
+		modules
+
+	"${TOOLCHAIN}/llvm-strip" --strip-debug \
+		-o "${WORK}/new/nt36532.ko" \
+		"${OUT_DIR}/drivers/input/touchscreen/nt36532/nt36532.ko"
+fi
+
+if [ "${REBUILD_DISPLAY}" = 1 ]; then
+	msg "building msm_drm.ko from the modules source"
+	rm -f "${MSM_DIR}/msm_drm.ko" "${MSM_DIR}/.msm_drm.ko.cmd" \
+		"${MSM_DIR}/msm_drm.mod.c" "${MSM_DIR}/.msm_drm.mod.cmd" \
+		"${MSM_DIR}/msm_drm.mod.o" "${MSM_DIR}/.msm_drm.mod.o.cmd" \
+		"${MSM_DIR}/msm_drm.o" "${MSM_DIR}/.msm_drm.o.cmd"
+	mkdir -p "${WORK}/extra/obj/sm8450-modules/qcom/opensource/display-drivers/hdcp" \
+		"${WORK}/extra/obj/sm8450-modules/qcom/opensource/display-drivers/msm"
+	: > "${WORK}/extra/obj/sm8450-modules/qcom/opensource/display-drivers/hdcp/Module.symvers"
+	: > "${WORK}/extra/obj/sm8450-modules/qcom/opensource/display-drivers/msm/Module.symvers"
+	make -C "${KERNEL_DIR}" O="${OUT_DIR}" ARCH=arm64 LLVM=1 \
+		DISPLAY_ROOT="${MODULES_DIR}/qcom/opensource/display-drivers" \
+		KERNEL_SRC="${KERNEL_DIR}" KERNEL_ROOT="${KERNEL_DIR}" MODNAME=msm_drm \
+		OUT="${WORK}/extra" M="${MSM_DIR}" \
+		KBUILD_EXTRA_SYMBOLS="${WORK}/derived.symvers" modules
+
+	"${TOOLCHAIN}/llvm-strip" --strip-debug \
+		-o "${WORK}/new/msm_drm.ko" \
+		"${MSM_DIR}/msm_drm.ko"
+fi
+
+msg "building ufs-qcom.ko from the kernel source"
+# Build only the target module: the same directory also has
+# ufshcd-crypto-qti=m, whose exports are already in derived.symvers and would
+# trip modpost's duplicate-export check if built in the same invocation.
+rm -f "${OUT_DIR}/drivers/ufs/host/ufs-qcom.ko" \
+	"${OUT_DIR}/drivers/ufs/host/.ufs-qcom.ko.cmd" \
+	"${OUT_DIR}/drivers/ufs/host/ufs-qcom.mod.c" \
+	"${OUT_DIR}/drivers/ufs/host/.ufs-qcom.mod.cmd" \
+	"${OUT_DIR}/drivers/ufs/host/ufs-qcom.mod.o" \
+	"${OUT_DIR}/drivers/ufs/host/.ufs-qcom.mod.o.cmd"
 make -C "${KERNEL_DIR}" O="${OUT_DIR}" ARCH=arm64 LLVM=1 KBUILD_BUILD_VERSION=176 \
-	M=drivers/input/touchscreen/nt36532 KBUILD_EXTRA_SYMBOLS="${WORK}/derived.symvers" \
-	modules
-
-msg "building msm_drm.ko from the modules source"
-mkdir -p "${WORK}/extra/obj/sm8450-modules/qcom/opensource/display-drivers/hdcp" \
-	"${WORK}/extra/obj/sm8450-modules/qcom/opensource/display-drivers/msm"
-: > "${WORK}/extra/obj/sm8450-modules/qcom/opensource/display-drivers/hdcp/Module.symvers"
-: > "${WORK}/extra/obj/sm8450-modules/qcom/opensource/display-drivers/msm/Module.symvers"
-make -C "${KERNEL_DIR}" O="${OUT_DIR}" ARCH=arm64 LLVM=1 \
-	DISPLAY_ROOT="${MODULES_DIR}/qcom/opensource/display-drivers" \
-	KERNEL_SRC="${KERNEL_DIR}" KERNEL_ROOT="${KERNEL_DIR}" MODNAME=msm_drm \
-	OUT="${WORK}/extra" M="${MSM_DIR}" \
-	KBUILD_EXTRA_SYMBOLS="${WORK}/derived.symvers" modules
-
+	M=drivers/ufs/host KBUILD_EXTRA_SYMBOLS="${WORK}/derived.symvers" \
+	ufs-qcom.ko
 "${TOOLCHAIN}/llvm-strip" --strip-debug \
-	-o "${WORK}/new/nt36532.ko" \
-	"${OUT_DIR}/drivers/input/touchscreen/nt36532/nt36532.ko"
-"${TOOLCHAIN}/llvm-strip" --strip-debug \
-	-o "${WORK}/new/msm_drm.ko" \
-	"${MSM_DIR}/msm_drm.ko"
+	-o "${WORK}/new/ufs-qcom.ko" \
+	"${OUT_DIR}/drivers/ufs/host/ufs-qcom.ko"
 
-msg "replacing modules and regenerating the fixed handoff manifest"
+# Optional extra in-tree modules to refresh from OUT_DIR (space-separated
+# basenames with or without .ko).  Only modules already present in the base
+# ramdisk can be replaced; the preserve manifest is regenerated afterwards.
+mkdir -p "${WORK}/new-extra"
+for name in ${REPLACE_OUT_MODULES:-}; do
+	ko="${name%.ko}.ko"
+	[ "${ko}" = "ufs-qcom.ko" ] && continue
+	src=$(find "${OUT_DIR}" -name "${ko}" -print -quit)
+	[ -n "${src}" ] && [ -f "${src}" ] || die "extra module not found in OUT_DIR: ${ko}"
+	"${TOOLCHAIN}/llvm-strip" --strip-debug -o "${WORK}/new-extra/${ko}" "${src}"
+done
+
+msg "replacing modules, release options/init.rc and regenerating the fixed handoff manifest"
 python3 - "${WORK}" "${WORK}/base.cpio" "${WORK}/step1.cpio" <<'PY'
 import hashlib
 import os
@@ -151,10 +227,29 @@ work = Path(sys.argv[1])
 src = Path(sys.argv[2]).read_bytes()
 out = Path(sys.argv[3])
 archive = read_vendor_newc(src)
+options = (Path(os.environ["KERNEL_DIR"]) / "release/modules.options").read_text()
+if not options.endswith("\n"):
+    options += "\n"
+options += "options liuqin_ramdisk_preserve enabled=1\n"
+options_bytes = options.encode("ascii")
+init_rc = (Path(os.environ["KERNEL_DIR"]) / "release/boot-final.rc").read_bytes()
 repls = {
-    "lib/modules/nt36532.ko": (work / "new/nt36532.ko").read_bytes(),
-    "lib/modules/msm_drm.ko": (work / "new/msm_drm.ko").read_bytes(),
+    "lib/modules/ufs-qcom.ko": (work / "new/ufs-qcom.ko").read_bytes(),
+    "lib/modules/modules.options": options_bytes,
+    f"{PREFIX}/modules.options": options_bytes,
+    f"{PREFIX}/init.rc": init_rc,
 }
+touch_display = os.environ.get("REBUILD_TOUCH_DISPLAY", "1")
+if os.environ.get("REBUILD_TOUCH", touch_display) == "1":
+    repls["lib/modules/nt36532.ko"] = (work / "new/nt36532.ko").read_bytes()
+if os.environ.get("REBUILD_DISPLAY", touch_display) == "1":
+    repls["lib/modules/msm_drm.ko"] = (work / "new/msm_drm.ko").read_bytes()
+for name in os.environ.get("REPLACE_OUT_MODULES", "").split():
+    ko = name if name.endswith(".ko") else name + ".ko"
+    path = work / "new-extra" / ko
+    if ko == "ufs-qcom.ko":
+        continue
+    repls[f"lib/modules/{ko}"] = path.read_bytes()
 seen = set()
 rebuilt = bytearray()
 for rec in archive.members:
@@ -260,7 +355,14 @@ mv -f "${WORK}/vendor_boot.img" "${DIST_DIR}/vendor_boot.img"
 {
 	cd "${DIST_DIR}"
 	sha256sum vendor_boot.img vendor_ramdisk.lz4
-	sha256sum "${WORK}/new/nt36532.ko" "${WORK}/new/msm_drm.ko" "${WORK}/new/liuqin_ramdisk_preserve.ko"
+	if [ "${REBUILD_TOUCH}" = 1 ]; then
+		sha256sum "${WORK}/new/nt36532.ko"
+	fi
+	if [ "${REBUILD_DISPLAY}" = 1 ]; then
+		sha256sum "${WORK}/new/msm_drm.ko"
+	fi
+	sha256sum "${WORK}/new/ufs-qcom.ko" \
+		"${WORK}/new/liuqin_ramdisk_preserve.ko"
 } > "${DIST_DIR}/SHA256SUMS.update"
 msg "done; outputs in ${DIST_DIR}"
 cat "${DIST_DIR}/SHA256SUMS.update"

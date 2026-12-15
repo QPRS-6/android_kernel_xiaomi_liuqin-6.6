@@ -206,6 +206,8 @@ static int ufs_qcom_update_qos_constraints(struct qos_cpu_group *qcg,
 static int ufs_qcom_unvote_qos_all(struct ufs_hba *hba);
 static void ufs_qcom_parse_g4_workaround_flag(struct ufs_qcom_host *host);
 static int ufs_qcom_mod_min_cpufreq(unsigned int cpu, s32 new_val);
+static void ufs_qcom_cpufreq_dwork(struct work_struct *work);
+static void ufs_qcom_qos_cpufreq_dwork(struct work_struct *work);
 static int ufs_qcom_config_shared_ice(struct ufs_qcom_host *host);
 static int ufs_qcom_ber_threshold_set(const char *val, const struct kernel_param *kp);
 static int ufs_qcom_ber_duration_set(const char *val, const struct kernel_param *kp);
@@ -727,7 +729,7 @@ static int ufs_qcom_host_clk_get(struct device *dev,
 
 	if (err != -EPROBE_DEFER)
 		dev_err(dev, "failed to get %s err %d\n", name, err);
-	dev_err(dev, "liuqin: ufs resource clk %s err %d\n", name, err);
+	dev_dbg(dev, "liuqin: ufs resource clk %s err %d\n", name, err);
 
 	return err;
 }
@@ -1796,6 +1798,79 @@ static int ufs_qcom_init_cpu_minfreq_req(struct ufs_qcom_host *host)
 	return ret;
 }
 
+static int ufs_qcom_qos_cpufreq_setup(struct ufs_hba *hba)
+{
+	struct ufs_qcom_host *host = ufshcd_get_variant(hba);
+	struct cpufreq_policy *policy;
+	unsigned int i;
+	int err;
+
+	if (!host->cpu_info || !host->num_cpus)
+		return -EINVAL;
+
+	/*
+	 * qcom-cpufreq-hw is a module in this kernel and can finish probing
+	 * after UFS.  Check every cluster before adding any freq QoS request
+	 * so a later policy cannot leave a partial set of votes behind.
+	 */
+	for (i = 0; i < host->num_cpus; i++) {
+		policy = cpufreq_cpu_get(host->cpu_info[i].first_cpu);
+		if (!policy)
+			return -EAGAIN;
+		host->cpu_info[i].min_cpu_scale_freq = policy->cpuinfo.min_freq;
+		host->cpu_info[i].max_cpu_scale_freq = policy->cpuinfo.max_freq;
+		cpufreq_cpu_put(policy);
+	}
+
+	err = ufs_qcom_init_cpu_minfreq_req(host);
+	if (err)
+		return err;
+
+	INIT_DELAYED_WORK(&host->fwork, ufs_qcom_cpufreq_dwork);
+	host->cur_freq_vote = false;
+	host->cpufreq_dis = false;
+	if (atomic_read(&host->clks_on) && host->boost_monitor_timer)
+		queue_delayed_work(host->ufs_qos->workq, &host->fwork,
+				   msecs_to_jiffies(host->boost_monitor_timer));
+	dev_info(hba->dev, "UFS cpufreq QoS enabled\n");
+
+	return 0;
+}
+
+#define UFS_QCOM_QOS_CPUFREQ_RETRY_MS	500
+#define UFS_QCOM_QOS_CPUFREQ_MAX_RETRIES	120
+
+static void ufs_qcom_qos_cpufreq_dwork(struct work_struct *work)
+{
+	struct ufs_qcom_host *host = container_of(to_delayed_work(work),
+						  struct ufs_qcom_host,
+						  qos_cpufreq_dwork);
+	struct ufs_hba *hba = host->hba;
+	int err;
+
+	if (!host->cpufreq_dis)
+		return;
+
+	err = ufs_qcom_qos_cpufreq_setup(hba);
+	if (!err)
+		return;
+
+	if (err == -EAGAIN &&
+	    host->qos_cpufreq_retries++ < UFS_QCOM_QOS_CPUFREQ_MAX_RETRIES &&
+	    host->ufs_qos && host->ufs_qos->workq) {
+		queue_delayed_work(host->ufs_qos->workq,
+				   &host->qos_cpufreq_dwork,
+				   msecs_to_jiffies(UFS_QCOM_QOS_CPUFREQ_RETRY_MS));
+		return;
+	}
+
+	if (err == -EAGAIN)
+		dev_info(hba->dev,
+			 "UFS cpufreq policy still unavailable; storage boost disabled\n");
+	else
+		dev_err(hba->dev, "UFS cpufreq QoS setup failed: %d\n", err);
+}
+
 /**
  * ufs_qcom_populate_default_cpu_mask - Populate default cpu mask for every
  * clusters.
@@ -2599,7 +2674,7 @@ static int ufs_qcom_icc_init(struct ufs_qcom_host *host)
 
 	host->icc_ddr = devm_of_icc_get(dev, "ufs-ddr");
 	if (IS_ERR(host->icc_ddr)) {
-		dev_err(dev, "liuqin: ufs resource icc ufs-ddr err %ld\n",
+		dev_dbg(dev, "liuqin: ufs resource icc ufs-ddr err %ld\n",
 			PTR_ERR(host->icc_ddr));
 		return dev_err_probe(dev, PTR_ERR(host->icc_ddr),
 				    "failed to acquire interconnect path\n");
@@ -2607,7 +2682,7 @@ static int ufs_qcom_icc_init(struct ufs_qcom_host *host)
 
 	host->icc_cpu = devm_of_icc_get(dev, "cpu-ufs");
 	if (IS_ERR(host->icc_cpu)) {
-		dev_err(dev, "liuqin: ufs resource icc cpu-ufs err %ld\n",
+		dev_dbg(dev, "liuqin: ufs resource icc cpu-ufs err %ld\n",
 			PTR_ERR(host->icc_cpu));
 		return dev_err_probe(dev, PTR_ERR(host->icc_cpu),
 				    "failed to acquire interconnect path\n");
@@ -2621,7 +2696,7 @@ static int ufs_qcom_icc_init(struct ufs_qcom_host *host)
 	ret = ufs_qcom_icc_set_bw(host, ufs_qcom_bw_table[MODE_MAX][0][0].mem_bw,
 				  ufs_qcom_bw_table[MODE_MAX][0][0].cfg_bw);
 	if (ret < 0) {
-		dev_err(dev, "liuqin: ufs resource bandwidth err %d\n", ret);
+		dev_dbg(dev, "liuqin: ufs resource bandwidth err %d\n", ret);
 		return dev_err_probe(dev, ret, "failed to set bandwidth request\n");
 	}
 
@@ -3102,7 +3177,6 @@ static int ufs_qcom_setup_qos(struct ufs_hba *hba)
 	struct device *dev = hba->dev;
 	struct ufs_qcom_qos_req *qr = host->ufs_qos;
 	struct qos_cpu_group *qcg = qr->qcg;
-	struct cpufreq_policy *policy;
 	int i, err;
 
 	for (i = 0; i < qr->num_groups; i++, qcg++) {
@@ -3111,8 +3185,6 @@ static int ufs_qcom_setup_qos(struct ufs_hba *hba)
 					GFP_KERNEL);
 		if (!qcg->qos_req) {
 			err = -ENOMEM;
-			if (!i)
-				return err;
 			goto free_mem;
 		}
 		dev_dbg(dev, "%s: qcg: %p | mask: 0x%lx | mask-wt: %d | qos_req: %p\n",
@@ -3122,45 +3194,38 @@ static int ufs_qcom_setup_qos(struct ufs_hba *hba)
 		if (err < 0) {
 			dev_err(dev, "Fail (%d) add qos-req: grp-%d\n",
 				err, i);
-			if (!i) {
-				kfree(qcg->qos_req);
-				return err;
-			}
+			remove_group_qos(qcg);
+			kfree(qcg->qos_req);
+			qcg->qos_req = NULL;
 			goto free_mem;
 		}
 		INIT_WORK(&qcg->vwork, ufs_qcom_vote_work);
 	}
 
-	for (i = 0; i < host->num_cpus; i++) {
-		policy = cpufreq_cpu_get(host->cpu_info[i].first_cpu);
-		if (!policy) {
-			dev_err(dev, "Failed cpufreq policy,cpu=%u\n", host->cpu_info[i].first_cpu);
-			host->cpufreq_dis = true;
-			break;
-		}
-		host->cpu_info[i].min_cpu_scale_freq = policy->cpuinfo.min_freq;
-		host->cpu_info[i].max_cpu_scale_freq = policy->cpuinfo.max_freq;
-		cpufreq_cpu_put(policy);
+	qr->workq = create_singlethread_workqueue("qc_ufs_qos_swq");
+	if (!qr->workq) {
+		err = -ENOMEM;
+		goto free_mem;
 	}
 
-	if (!host->cpufreq_dis) {
-		err = ufs_qcom_init_cpu_minfreq_req(host);
-		if (err) {
-			dev_err(dev, "Failed to register for freq_qos: %d\n",
-				err);
-			host->cpufreq_dis = true;
-		} else {
-			INIT_DELAYED_WORK(&host->fwork, ufs_qcom_cpufreq_dwork);
-		}
+	INIT_DELAYED_WORK(&host->qos_cpufreq_dwork, ufs_qcom_qos_cpufreq_dwork);
+	host->qos_cpufreq_retries = 0;
+	host->cpufreq_dis = true;
+	err = ufs_qcom_qos_cpufreq_setup(hba);
+	if (err == -EAGAIN) {
+		dev_info(dev, "UFS cpufreq policy not ready, scheduling QoS retry\n");
+		queue_delayed_work(qr->workq, &host->qos_cpufreq_dwork,
+				   msecs_to_jiffies(UFS_QCOM_QOS_CPUFREQ_RETRY_MS));
+	} else if (err) {
+		dev_err(dev, "Failed to register UFS cpufreq QoS: %d\n", err);
 	}
-	qr->workq = create_singlethread_workqueue("qc_ufs_qos_swq");
-	if (qr->workq)
-		return 0;
-	err = -1;
+	return 0;
 free_mem:
-	while (i--) {
+	for (qcg = qr->qcg, i = 0; i < qr->num_groups; i++, qcg++) {
+		if (!qcg->qos_req)
+			continue;
+		remove_group_qos(qcg);
 		kfree(qcg->qos_req);
-		qcg--;
 	}
 	return err;
 }
@@ -4341,7 +4406,7 @@ static int ufs_qcom_init(struct ufs_hba *hba)
 			dev_err(host->hba->dev, "Fail to register UFS panic notifier\n");
 	}
 
-	dev_info(dev, "liuqin: ufs variant ready\n");
+	dev_dbg(dev, "liuqin: ufs variant ready\n");
 	return 0;
 
 out_disable_parent_vreg:
@@ -4354,7 +4419,7 @@ out_phy_exit:
 	phy_exit(host->generic_phy);
 out_variant_clear:
 	ufshcd_set_variant(hba, NULL);
-	dev_err(dev, "liuqin: ufs variant %s err %d\n", stage, err);
+	dev_dbg(dev, "liuqin: ufs variant %s err %d\n", stage, err);
 
 	return err;
 }
@@ -6460,18 +6525,18 @@ static int ufs_qcom_probe(struct platform_device *pdev)
 	struct device *dev = &pdev->dev;
 	struct device_node *np = dev->of_node;
 
-	dev_info(dev, "liuqin: ufs probe start\n");
+	dev_dbg(dev, "liuqin: ufs probe start\n");
 
 	if (!ufs_qcom_read_boot_config(pdev)) {
 		dev_err(dev, "UFS is not boot dev.\n");
-		dev_err(dev, "liuqin: ufs probe not-boot-device\n");
+		dev_dbg(dev, "liuqin: ufs probe not-boot-device\n");
 		return err;
 	}
 
 #if IS_ENABLED(CONFIG_QTI_CRYPTO_FDE)
 	err = ufs_crypto_probe_check(dev);
 	if (err) {
-		dev_err(dev, "liuqin: ufs probe crypto-dependency err %d\n", err);
+		dev_dbg(dev, "liuqin: ufs probe crypto-dependency err %d\n", err);
 		return -EPROBE_DEFER;
 	}
 #endif
@@ -6485,7 +6550,7 @@ static int ufs_qcom_probe(struct platform_device *pdev)
 	 */
 	err = ufs_cpufreq_status();
 	if (err) {
-		dev_err(dev, "liuqin: ufs probe cpufreq err %d\n", err);
+		dev_dbg(dev, "liuqin: ufs probe cpufreq err %d\n", err);
 		return err;
 	}
 
@@ -6496,19 +6561,19 @@ static int ufs_qcom_probe(struct platform_device *pdev)
 	if ((of_property_read_bool(np, "secondary-storage")) && (!ufs_qcom_hosts[0]
 		|| !(ufs_qcom_hosts[0]->hba->luns_avail == 1))) {
 		err = -EPROBE_DEFER;
-		dev_err(dev, "liuqin: ufs probe secondary-storage err %d\n", err);
+		dev_dbg(dev, "liuqin: ufs probe secondary-storage err %d\n", err);
 		return err;
 	}
 
 	/* Perform generic probe */
 	err = ufshcd_pltfrm_init(pdev, &ufs_hba_qcom_vops);
 	if (err) {
-		dev_err(dev, "liuqin: ufs probe platform-init err %d\n", err);
+		dev_dbg(dev, "liuqin: ufs probe platform-init err %d\n", err);
 		return dev_err_probe(dev, err, "ufshcd_pltfrm_init() failed\n");
 	}
 
 	ufs_qcom_register_hooks();
-	dev_info(dev, "liuqin: ufs probe ready\n");
+	dev_dbg(dev, "liuqin: ufs probe ready\n");
 	return err;
 }
 
@@ -6538,6 +6603,8 @@ static int ufs_qcom_remove(struct platform_device *pdev)
 		r = host->ufs_qos;
 		qcg = r->qcg;
 
+		cancel_delayed_work_sync(&host->qos_cpufreq_dwork);
+		cancel_dwork_unvote_cpufreq(hba);
 		pm_runtime_get_sync(&(pdev)->dev);
 		for (i = 0; i < r->num_groups; i++, qcg++)
 			remove_group_qos(qcg);

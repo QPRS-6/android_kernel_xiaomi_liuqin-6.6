@@ -45,7 +45,7 @@ static const unsigned int ufs_timecost_table[2][8] = {
 };
 
 
-static u64 cpq_slice_idle = NSEC_PER_SEC / 1000;
+static u64 cpq_slice_idle = 0;
 static int cpq_io_threshold = 8;// which is 8 requests has inserted in scheduler but not completed in the whole system
 
 enum cpq_data_dir {

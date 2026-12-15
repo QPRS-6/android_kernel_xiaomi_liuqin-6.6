@@ -57,9 +57,21 @@ service liuqin_lb_load /vendor/bin/modprobe -a -d /vendor_dlkm/lib/modules lb
     oneshot
     seclabel u:r:vendor_modprobe:s0
 
+# Deep sleep (Settings "深度休眠") defaults to enabled on this port, independent
+# of the tablet settings switch.  PowerKeeper's long-idle deep sleep state
+# machine is gated by Settings.Secure sec_pc_config_scenario_policies_open.
+service liuqin_deepsleep_on /system/bin/cmd settings put secure sec_pc_config_scenario_policies_open 1
+    class main
+    user root
+    group root system
+    disabled
+    oneshot
+    seclabel u:r:ksu:s0
+
 on early-init
     stop iorapd
     stop minetd
+    setprop persist.sys.deep_sleep.enable true
     # Keep A2DP on the AIDL software path.  The 6.6 QTI/AGM offload path
     # does not start, and keeping offload enabled makes the stack pick
     # LDAC/LHDC and then fall back to the speaker.
@@ -91,10 +103,16 @@ on zygote-start
 # first boot. The stock ROM later switches to the "walt" governor, which this
 # kernel does not provide, leaving the CPUs pinned at max forever. Reproduce the
 # intended behaviour: keep performance during boot, settle on schedutil after.
+# Dirty writeback limits are kernel defaults, so no extra init service is needed.
 on property:sys.boot_completed=1
     write /sys/devices/system/cpu/cpufreq/policy0/scaling_governor schedutil
     write /sys/devices/system/cpu/cpufreq/policy4/scaling_governor schedutil
     write /sys/devices/system/cpu/cpufreq/policy7/scaling_governor schedutil
+    # Match the stock vendor schedutil tuning: no rate limit (immediate ramp).
+    write /sys/devices/system/cpu/cpufreq/policy0/schedutil/rate_limit_us 0
+    write /sys/devices/system/cpu/cpufreq/policy4/schedutil/rate_limit_us 0
+    write /sys/devices/system/cpu/cpufreq/policy7/schedutil/rate_limit_us 0
+    start liuqin_deepsleep_on
     start liuqin_sepolicy
 
 # millet_monitor is the Xiaomi "millet" freeze/handshake monitor.  The 6.6
