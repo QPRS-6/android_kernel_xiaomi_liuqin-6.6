@@ -283,6 +283,26 @@ documented in **[`REBUILD.md`](REBUILD.md)**.
 | Battery decimal | works; derived from charge_counter when firmware reports 0 |
 | MiLink | works; the `millet` freeze driver is absent and its monitor is masked |
 
+## Update 2026-12-15
+
+Adds the stock-5.10-aligned NT36532 pen/touch suspend-resume flow (raw pen
+pressure without threshold or smoothing, touchfeature `0xBA` and power-supply
+ordering on resume), the M81 DSI PLL SSC-disable and TDDI gesture rail fixes,
+and the press-to-unlock side-fingerprint hover fix: `msm_drm` no longer
+restores a stale nonzero brightness during early-screen unblank, so a hovering
+finger no longer lights the backlight before the power key is pressed.
+
+Full root cause, verification and image hashes:
+**[`docs/FIXES-20261215.md`](docs/FIXES-20261215.md)**.
+
+| Item | Value |
+| --- | --- |
+| Kernel pen/input commit | `2a1e017a66aa` (on top of `b18a5b968738`) |
+| Modules display commits | `4033eb8cf6`, `6ddc5fc5b8`, `5881126f07` |
+| `boot.img` | unchanged `ec4d4a9c9d24497649730f5529ee842b865755cb75b7ce96b336394d73aac15d` |
+| `vendor_boot.img` | `1c4deecff39a1db0fb7db9b8e2a0f559cbbc976dd0e27d9174b6c0401fff9f04` |
+| `msm_drm.ko` | `21bb3d2887cbdff7e1183198363b92b14b8cc599a8ca0a249e8ca1fc96626b73` |
+
 ## License
 
 Kernel code is GPL-2.0-only.  Vendor modules keep their original Qualcomm

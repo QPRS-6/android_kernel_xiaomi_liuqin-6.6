@@ -234,3 +234,43 @@ policy) are listed in the audit with their evidence.
 - `drivers/gpu/msm/kgsl.c` carries optional `liuqin_cnt` alloc/free counters
   exposed at `/sys/module/msm_kgsl/parameters/liuqin_cnt`; they were used to
   rule out a kernel-side leak and cost a single sysfs attribute.
+
+## 13. Pen/touch alignment and fingerprint hover backlight (2026-12-15)
+
+### 13.1 NT36532 pen and suspend/resume (`2a1e017a66aa`, on top of `b18a5b968738`)
+
+- Remove the 1152 pressure threshold and residual pressure smoothing; report
+  raw pressure to `ABS_PRESSURE` and derive `BTN_TOUCH` directly from it.
+- Default `force_uncharged_touch_mode` to false and drive the `0x53`/`0x51`
+  charger touch mode from actual USB/charger presence.
+- Suspend synchronously on early blank, ignore duplicate panel/power events,
+  skip the active pinctrl transition while `db_wakeup` keeps the rails/pins
+  alive, and on resume restore the pen before queueing the power-supply mode
+  and touchfeature `0xBA` resume work.
+
+Companion display commits in `android_kernel_xiaomi_liuqin-modules`
+(`liuqin-24.0`):
+
+- `4033eb8cf6` honor `qcom,dsi-pll-ssc-disable` on the M81 DSI PHY; disable
+  spread-spectrum clocking when the DT requests it to avoid TDDI pen pressure
+  noise after panel re-enable.
+- `6ddc5fc5b8` align the M81 TDDI gesture power sequence with stock 5.10:
+  track `panel_dead`, pull reset low before re-enabling the two 1.3 V rails,
+  toggle panel pinctrl in the gesture path, and keep the whole-set refcount
+  instead of the `touch_power_info` handoff copy.
+
+### 13.2 Fingerprint press-unlock hover backlight (`5881126f07`)
+
+- Remove the `bl_last_nonzero` auto-restore from
+  `sde_connector_helper_bridge_enable()` and the `sde_connector` field.
+- Early-screen prelight from the FPC IRQ/`extCmdAndArgs(100,1)` path leaves
+  `props.brightness` at 0; the old restore overwrote it with the previous UI
+  level and called `liuqin_backlight_set()`, bypassing SurfaceFlinger's
+  first-backlight block. Removing it keeps the backlight off until Android
+  writes the target brightness for a real unlock/normal wake.
+- Verified via the simulated early-screen power binder call (`brightness=0`,
+  `actual_brightness=0` while `bl_power=0`) and normal wake (`2219/2219`);
+  physical hover no longer lights the panel.
+
+Full logs, verification and image hashes are in
+[`docs/FIXES-20261215.md`](docs/FIXES-20261215.md).

@@ -123,10 +123,11 @@ STOCK_DIR=../incoming/liuqin ./pack-liuqin.sh --no-vendor-dlkm
 - **首启**：关闭 KASAN/KFENCE/UBSAN/SLUB_DEBUG/INIT_ON_ALLOC，保留 `SCHED_DEBUG`；`sys.boot_completed=1` 后 `policy0/4/7` 从 `performance` 切到 `schedutil`。
 - **A2DP**：`vendor-overlay/audio_policy_configuration.xml` 只保留 `bluetooth_qti` 软件编码，`encodedFormats` 覆盖 SBC/AAC/aptX/aptX HD/LDAC/CELT/aptX Adaptive/aptX TWSP/LC3/LHDC；`boot-final.rc` 设 `persist.bluetooth.a2dp_offload.disabled=true`。LDAC 已实测。
 - **充电**：67W 金标、电量小数（`charge_counter/charge_full`）。
-- **笔**：`point_data[73]/[74]` 用 `s8` 修倾角；不设压感阈值，压力为 0 或 `distance != 0` 才结束接触；保留 `pen_trace_packets` 调试开关。
+- **笔**：`point_data[73]/[74]` 用 `s8` 修倾角；不设压感阈值或残留平滑，原始压力直接驱动 `ABS_PRESSURE`/`BTN_TOUCH`，`distance` 仍按控制器上报；resume 按 stock 5.10 顺序恢复笔、充电源模式和 touchfeature `0xBA`；保留 `pen_trace_packets` 调试开关。
+- **指纹悬停背光**：`sde_connector_helper_bridge_enable()` 不再用 `bl_last_nonzero` 恢复旧亮度，early-screen 预亮阶段保持背光 0，正常亮屏仍由 MiBrightness 写入目标亮度；按压解锁下悬停侧边指纹不会误亮。
 - **MiLink/millet**：`millet_monitor` 用 ramdisk stub 替换，`millet_mask.sh` 由 init 执行；MiLink 主互联保留。
 - **crash_dump**：`crash_dump.rule` 通过 `ksud sepolicy apply` 加载，不依赖 KernelSU 模块。
-- **display/audio/camera/wlan**：vendor 模块全部来自 6.6 源码树，ABI/CRC 在 `rebuild-ramdisk.py` 中校验。
+- **display/audio/camera/wlan**：vendor 模块全部来自 6.6 源码树，ABI/CRC 在 `rebuild-ramdisk.py` 中校验；M81 DSI PLL 按 `qcom,dsi-pll-ssc-disable` 关闭 SSC，TDDI 手势路径与 stock 5.10 电源顺序一致。
 
 ## 5. 刷写与验证
 
@@ -155,15 +156,26 @@ adb shell dmesg | grep -i 'liuqin\|nt36532\|LDAC'
 
 ## 6. 当前 release 哈希
 
+2026-12-15 增量更新（基于 2026-12-10 镜像替换 `msm_drm.ko`/更新 preserve
+manifest，`boot.img` 保持 #176 不变；详情见
+[`docs/FIXES-20261215.md`](docs/FIXES-20261215.md)）：
+
+```text
+ec4d4a9c9d24497649730f5529ee842b865755cb75b7ce96b336394d73aac15d  boot.img (unchanged)
+1c4deecff39a1db0fb7db9b8e2a0f559cbbc976dd0e27d9174b6c0401fff9f04  vendor_boot.img
+```
+
+2026-12-10 基线 release：
+
 ```text
 ec4d4a9c9d24497649730f5529ee842b865755cb75b7ce96b336394d73aac15d  boot.img
 c0313410748f5e50186c05afaf7917ce780cd3fc82ac7e7c9c4be38b5e5d471f  vendor_boot.img
 ```
 
-如果重建结果哈希不同，先确认 `STOCK_DIR` 的三个原厂镜像哈希、clang 版本和模块树提交一致；`boot.img` 还会受 `pack-liuqin.sh` 注入的 `ro.hw_timeout_multiplier` 影响。
+如果完整重建结果哈希不同，先确认 `STOCK_DIR` 的三个原厂镜像哈希、clang 版本和模块树提交一致；`boot.img` 还会受 `pack-liuqin.sh` 注入的 `ro.hw_timeout_multiplier` 影响。
 
 ## 7. 已知限制
 
 - **LHDC/aptX 软件编码**未逐一实测；LDAC 已实测。6.6 的 QTI/AGM A2DP offload 仍不通，高码率依赖软件编码。
-- **笔压感**：阈值方案解决近悬停黏连，但如果抖动回来，恢复 5 点中值滤波；当前提交保留 `pen_trace_packets` 供现场抓包。
+- **笔压感**：已按 5.10 直接上报原始压力，不再使用 1152 阈值或逐帧平滑；抬笔连笔/近悬停黏连若复现需另行抓包处理。`pen_trace_packets` 保留供现场抓包。
 - **stock 镜像**：本文按 OS3.0.7.0.VMYCNXM 写；换 OS4 底包时 dtb/dtbo/bootconfig 必须同批，不能混刷。
