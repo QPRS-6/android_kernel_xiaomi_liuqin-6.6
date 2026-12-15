@@ -104,6 +104,10 @@ static bool force_uncharged_touch_mode = false;
 module_param(force_uncharged_touch_mode, bool, 0600);
 MODULE_PARM_DESC(force_uncharged_touch_mode,
 		 "Request the battery touch mode at the next power event");
+/**
+ * touch_task: Touchpanel IRQ Interrupt Thread
+ */
+static struct task_struct *touch_task = NULL;
 
 /* LIUQIN: panel event notifier (firmware must be re-downloaded after the
  * display panel resets the controller, and the panel event is the only
@@ -2226,6 +2230,13 @@ static irqreturn_t nvt_ts_work_func(int irq, void *data)
 	uint32_t pen_btn1 = 0;
 	uint32_t pen_btn2 = 0;
 	uint32_t pen_battery = 0;
+	struct sched_param param = { .sched_priority = MAX_RT_PRIO - 1 };
+
+	if (unlikely(touch_task == NULL)) {
+		touch_task = current;
+		sched_setscheduler_nocheck(touch_task, SCHED_FIFO, &param);
+		pr_info("[moon]: Set Touchpanel work thread to SCHED_FIFO.\n");
+	}
 
 #if WAKEUP_GESTURE
 	if (bTouchIsAwake == 0) {
@@ -3890,6 +3901,7 @@ static int32_t nvt_ts_probe(struct spi_device *client)
 #if ((TOUCH_KEY_NUM > 0) || WAKEUP_GESTURE)
 	int32_t retry = 0;
 #endif
+	struct sched_param param = { .sched_priority = MAX_RT_PRIO -1 };
 
 #if (defined(CONFIG_DRM_PANEL) && !defined(NVT_NO_DISPLAY_NOTIFIER))
 	dp = client->dev.of_node;
@@ -3906,6 +3918,19 @@ static int32_t nvt_ts_probe(struct spi_device *client)
 #endif
 
 	NVT_LOG("start\n");
+
+	/**
+	 * Set TouchPanel SPI-controller to SCHED_FIFO scheduler policy and increase scheduler priority
+	 */
+	if (client->controller) {
+		ret = sched_setscheduler_nocheck(client->controller->kworker->task, SCHED_FIFO, &param);
+		if (ret < 0) {
+			pr_info("[moon]: Set TouchPanel SPI-controller scheduler Failed\n");
+		} else {
+			pr_info("[moon]: Set TouchPanel SPI-controller thread [%d] to SCHED_FIFO.\n",
+				client->controller->kworker->task->pid);
+		}
+	}
 
 	ts = (struct nvt_ts_data *)kzalloc(sizeof(struct nvt_ts_data), GFP_KERNEL);
 	if (ts == NULL) {
