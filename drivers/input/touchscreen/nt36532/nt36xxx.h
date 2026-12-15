@@ -295,6 +295,7 @@ struct nvt_ts_data {
 	struct pinctrl_state *pinctrl_state_suspend;
 	struct workqueue_struct *event_wq;
 	struct work_struct resume_work;
+	struct work_struct touchfeature_resume_work;
 };
 
 #if NVT_TOUCH_PROC

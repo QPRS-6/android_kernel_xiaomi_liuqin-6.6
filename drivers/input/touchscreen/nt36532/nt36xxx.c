@@ -100,7 +100,7 @@ static bool pen_trace_packets;
 module_param(pen_trace_packets, bool, 0600);
 MODULE_PARM_DESC(pen_trace_packets, "Log the raw pen report at 10 Hz");
 
-static bool force_uncharged_touch_mode = true;
+static bool force_uncharged_touch_mode = false;
 module_param(force_uncharged_touch_mode, bool, 0600);
 MODULE_PARM_DESC(force_uncharged_touch_mode,
 		 "Request the battery touch mode at the next power event");
@@ -2193,19 +2193,6 @@ static int nvt_confirmed_reset_idle_locked(u8 reset_byte)
 	return ts->stopping || !ts->panel_on ? -EHOSTDOWN : 0;
 }
 
-/* Contact edges bypass smoothing and reset the previous pressure. */
-static u16 nvt_filter_pen_pressure(struct nvt_ts_data *data, u16 pressure)
-{
-	if (pressure && data->pen_pressure_output && data->is_usb_exist == 0) {
-		int delta = (int)pressure - data->pen_pressure_output;
-
-		pressure = data->pen_pressure_output +
-			   clamp(DIV_ROUND_CLOSEST(delta, 4), -160, 160);
-	}
-	data->pen_pressure_output = pressure;
-	return pressure;
-}
-
 /*******************************************************
 Description:
 	Novatek touchscreen work function.
@@ -2525,9 +2512,12 @@ static irqreturn_t nvt_ts_work_func(int irq, void *data)
 
 				input_report_abs(ts->pen_input_dev, ABS_X, pen_x);
 				input_report_abs(ts->pen_input_dev, ABS_Y, pen_y);
-				/* A hover report must release contact even if pressure is stale. */
-				pen_pressure = nvt_filter_pen_pressure(ts, pen_distance ? 0 :
-								      min_t(u32, pen_pressure, PEN_PRESSURE_MAX));
+				/* Stock 5.10 reports the raw pressure and derives
+				 * BTN_TOUCH directly from it; no smoothing or
+				 * distance gate.
+				 */
+				pen_pressure = min_t(u32, pen_pressure, PEN_PRESSURE_MAX);
+				ts->pen_pressure_output = pen_pressure;
 				input_report_abs(ts->pen_input_dev, ABS_PRESSURE, pen_pressure);
 				input_report_key(ts->pen_input_dev, BTN_TOUCH, !!pen_pressure);
 				input_report_abs(ts->pen_input_dev, ABS_TILT_X, pen_tilt_x);
@@ -3246,6 +3236,26 @@ static int nvt_power_supply_event(struct notifier_block *nb,
 	return 0;
 }
 
+/* Stock 5.10 queues update_touchfeature_value_work on resume; the orientation
+ * entry is forced back to its default so the controller re-applies 0xBA.
+ */
+static void nvt_touchfeature_resume_work(struct work_struct *work)
+{
+	struct nvt_ts_data *ts =
+		container_of(work, struct nvt_ts_data, touchfeature_resume_work);
+	u8 buf[3] = {EVENT_MAP_HOST_CMD, 0xBA, 0x00};
+
+	if (!ts || READ_ONCE(ts->stopping) || !READ_ONCE(ts->panel_on) ||
+	    !READ_ONCE(ts->firmware_loaded))
+		return;
+	mutex_lock(&ts->lock);
+	if (bTouchIsAwake && ts->firmware_loaded && !ts->stopping &&
+	    !nvt_set_page(ts->mmap->EVENT_BUF_ADDR | EVENT_MAP_HOST_CMD))
+		CTP_SPI_WRITE(ts->client, buf, sizeof(buf));
+	mutex_unlock(&ts->lock);
+	msleep(40);
+}
+
 static void nvt_power_supply_work(struct work_struct *work)
 {
 	struct nvt_ts_data *ts =
@@ -3479,14 +3489,17 @@ static int nvt_boot_firmware_locked(void)
 		return -ENODEV;
 	if (!ts->hw_crc)
 		return -EOPNOTSUPP;
-	if (ts->ts_pinctrl) {
+	/* Stock resume skips the active pinctrl transition when the gesture
+	 * mode kept the sensor rails and pins alive across suspend.
+	 */
+	if (ts->ts_pinctrl && !ts->db_wakeup) {
 		ret = pinctrl_select_state(ts->ts_pinctrl,
 					   ts->pinctrl_state_active);
 		if (ret)
 			return ret;
 	}
-	/* Engineering reset also resets this TDDI panel. The display owns it;
-	 * after panel-on use the ordinary hardware-CRC download, not reprobe.
+	/* Stock 5.10 resume only downloads firmware after the display reset;
+	 * it does not repeat probe's engineering reset or chip trim loop.
 	 */
 	ts->firmware_attempts++;
 	ret = nvt_update_firmware(ts->fw_name);
@@ -3500,9 +3513,6 @@ static int nvt_boot_firmware_locked(void)
 	 * These fields mean the checked firmware may receive reports, not that
 	 * any contact has been validated. The IRQ still checks every real packet.
 	 */
-	ret = nvt_set_page(ts->mmap->EVENT_BUF_ADDR);
-	if (ret)
-		return ret;
 	if (ts->stopping || !ts->panel_on)
 		return -EHOSTDOWN;
 	ts->firmware_loaded = true;
@@ -3554,8 +3564,17 @@ int nvt_start_touch(void)
 	mutex_unlock(&ts->lock);
 	if (!ret)
 		nvt_irq_enable(true);
-	if (!ret && resend_pen)
+	if (!ret && resend_pen) {
 		ret = nvt_restore_pen_after_irq();
+		if (!ret) {
+			/* Stock order: pen 0x7B first, then the charger-mode
+			 * command and the resumed touch-feature work.
+			 */
+			ts->is_usb_exist = -1;
+			queue_work(ts->event_wq, &ts->power_supply_work);
+			queue_work(ts->event_wq, &ts->touchfeature_resume_work);
+		}
+	}
 out_control:
 	pr_info("[NVT-ts] start_touch done: ret=%d fw=%d awake=%d\n",
 		ret, ts->firmware_loaded, bTouchIsAwake);
@@ -3655,18 +3674,22 @@ static void nvt_panel_event_callback(enum panel_event_notifier_tag tag,
 		if (notification->notif_data.early_trigger)
 			break;
 		WRITE_ONCE(ts->panel_on, true);
-		/* Use the post-commit notification, not an early reset window. */
-		mod_delayed_work(ts->event_wq, &nvt_panel_on_work,
-				   msecs_to_jiffies(500));
+		/* Match stock 5.10: resume as soon as the post-commit unblank
+		 * notification arrives, not after a fixed delay.
+		 */
+		queue_work(ts->event_wq, &ts->resume_work);
 		break;
 	case DRM_PANEL_EVENT_BLANK:
 	case DRM_PANEL_EVENT_BLANK_LP:
 		WRITE_ONCE(ts->panel_on, false);
-		/* Double-tap wakeup needs the IRQ alive across blank. */
-		if (!READ_ONCE(ts->db_wakeup))
-			nvt_mask_irq_nosync();
 		cancel_delayed_work(&nvt_panel_on_work);
-		queue_work(ts->event_wq, &nvt_panel_off_work);
+		if (!notification->notif_data.early_trigger)
+			break;
+		/* Stock suspends synchronously on the early blank event. */
+		cancel_work_sync(&ts->resume_work);
+		cancel_work_sync(&ts->power_supply_work);
+		cancel_work_sync(&ts->touchfeature_resume_work);
+		nvt_ts_suspend(&ts->client->dev);
 		break;
 	default:
 		break;
@@ -4226,6 +4249,7 @@ static int32_t nvt_ts_probe(struct spi_device *client)
 	}
 
 	INIT_WORK(&ts->resume_work, nvt_resume_work);
+	INIT_WORK(&ts->touchfeature_resume_work, nvt_touchfeature_resume_work);
 	INIT_DELAYED_WORK(&nvt_reinit_work, nvt_reinit_work_fn);
 	INIT_DELAYED_WORK(&nvt_panel_register_work, nvt_panel_register_fn);
 	INIT_DELAYED_WORK(&nvt_panel_on_work, nvt_panel_on_work_fn);
@@ -4532,6 +4556,7 @@ static void nvt_ts_remove(struct spi_device *client)
 	}
 	cancel_delayed_work_sync(&nvt_panel_on_work);
 	cancel_work_sync(&nvt_panel_off_work);
+	cancel_work_sync(&ts->touchfeature_resume_work);
 	cancel_delayed_work_sync(&nvt_reinit_work);
 	if (ts->pen_charge_state_change_work.func)
 		cancel_work_sync(&ts->pen_charge_state_change_work);
@@ -4724,8 +4749,13 @@ static int32_t __maybe_unused nvt_ts_suspend(struct device *dev)
 	int enable = 0;
 #endif
 
+	/* Stock ignores duplicate suspend notifications (panel early + late). */
+	if (!bTouchIsAwake)
+		return 0;
+
 	mutex_lock(&ts->control_lock);
 	pm_stay_awake(dev);
+	bTouchIsAwake = 0;
 	pr_info("[NVT-ts] suspend enter: db_wakeup=0x%x ic_state=%d awake=%d fw=%d panel_on=%d\n",
 		ts->db_wakeup, ts->ic_state, bTouchIsAwake,
 		ts->firmware_loaded, ts->panel_on);
@@ -4773,8 +4803,6 @@ static int32_t __maybe_unused nvt_ts_suspend(struct device *dev)
 		CTP_SPI_WRITE(ts->client, buf, 3);
 		NVT_LOG("%s pen wakeup gesture\n", enable ? "Enable" : "Disable");
 	} else if (ts->db_wakeup == 0) {
-		if (!ts->firmware_loaded)
-			goto suspend_quiet;
 		/*---write command to enter "deep sleep mode"---*/
 		buf[0] = EVENT_MAP_HOST_CMD;
 		buf[1] = 0x11;
@@ -4789,13 +4817,11 @@ static int32_t __maybe_unused nvt_ts_suspend(struct device *dev)
 			NVT_ERR("Failed to init pinctrl\n");
 		}
 	}
-suspend_quiet:
 	{
 		struct irq_desc *idesc = irq_to_desc(ts->client->irq);
 		pr_info("[NVT-ts] suspend done: irq_enabled=%d depth=%d db_wakeup=0x%x\n",
 			ts->irq_enabled, idesc ? idesc->depth : -1, ts->db_wakeup);
 	}
-	bTouchIsAwake = 0;
 	ts->firmware_loaded = false;
 	mutex_unlock(&ts->lock);
 
@@ -4851,7 +4877,18 @@ return:
 *******************************************************/
 static int32_t __maybe_unused nvt_ts_resume(struct device *dev)
 {
-	return nvt_start_touch();
+	int ret;
+
+	if (bTouchIsAwake)
+		return 0;
+	if (ts)
+		ts->ic_state = NVT_IC_RESUME_IN;
+	ret = nvt_start_touch();
+	if (ts) {
+		ts->ic_state = NVT_IC_RESUME_OUT;
+		dsi_panel_doubleclick_enable(!!ts->db_wakeup);
+	}
+	return ret;
 }
 
 
