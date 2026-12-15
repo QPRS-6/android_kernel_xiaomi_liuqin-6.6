@@ -484,7 +484,7 @@ static int qmp_read_init_seq(struct msm_ssphy_qmp *phy, const char *property,
 		return ret;
 	ret = qmp_decode_init_seq(raw, cells, phy->base_size, *seq, count);
 	if (ret)
-		dev_err(dev, "liuqin: qmp seq invalid/ambiguous %s (%u cells)\n",
+		dev_dbg(dev, "liuqin: qmp seq invalid/ambiguous %s (%u cells)\n",
 			property, cells);
 	return ret;
 }
@@ -502,7 +502,7 @@ static int configure_phy_regs(struct msm_ssphy_qmp *phy)
 	/* Reject all bad offsets first: even the first valid write must wait. */
 	for (i = 0; i < phy->init_seq_len; i++) {
 		if (!qmp_reg_offset_valid(reg[i].offset, phy->base_size)) {
-			dev_err(phy->phy.dev, "liuqin: qmp seq invalid offset %#x\n",
+			dev_dbg(phy->phy.dev, "liuqin: qmp seq invalid offset %#x\n",
 				reg[i].offset);
 			return -EINVAL;
 		}
@@ -1120,7 +1120,7 @@ static int msm_ssphy_qmp_probe(struct platform_device *pdev)
 		return -ENOMEM;
 	phy->phy.dev = dev;
 
-	dev_err(dev, "liuqin: qmp ssphy probe\n");
+	dev_dbg(dev, "liuqin: qmp ssphy probe\n");
 
 	phy->phy_type = USB3;
 	if (of_device_is_compatible(dev->of_node,
@@ -1252,7 +1252,7 @@ static int msm_ssphy_qmp_probe(struct platform_device *pdev)
 		memcpy(phy->qmp_phy_init_seq + init_count, override_seq,
 			 override_count * sizeof(*override_seq));
 	}
-	dev_info(dev, "liuqin: qmp seq normalized %u+%u writes\n",
+	dev_dbg(dev, "liuqin: qmp seq normalized %u+%u writes\n",
 		 init_count, override_count);
 
 	/* Set default core voltage values */
@@ -1324,7 +1324,7 @@ static int msm_ssphy_qmp_probe(struct platform_device *pdev)
 err:
 	/* LIUQIN bring-up: most failure paths here log at dev_dbg only. */
 	if (ret)
-		dev_err(dev, "liuqin: qmp ssphy probe failed: %d\n", ret);
+		dev_dbg(dev, "liuqin: qmp ssphy probe failed: %d\n", ret);
 	return ret;
 }
 

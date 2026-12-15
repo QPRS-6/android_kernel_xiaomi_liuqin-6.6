@@ -1400,7 +1400,7 @@ int begin_new_exec(struct linux_binprm * bprm)
 	 * side whether it is even running.
 	 */
 	if (!strncmp(me->comm, "adbd", 4))
-		pr_err("liuqin: adbd started (%s)\n", bprm->filename);
+		pr_debug("liuqin: adbd started (%s)\n", bprm->filename);
 
 	/* An exec changes our domain. We are no longer part of the thread
 	   group */

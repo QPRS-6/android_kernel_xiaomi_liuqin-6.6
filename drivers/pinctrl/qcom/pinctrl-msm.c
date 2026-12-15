@@ -1549,7 +1549,7 @@ static int msm_gpio_init(struct msm_pinctrl *pctrl)
 		chip->irq.parent_domain = irq_find_matching_host(np,
 						 DOMAIN_BUS_WAKEUP);
 		if (!chip->irq.parent_domain) {
-			dev_err(pctrl->dev, "liuqin: tlmm resource wake-parent err %d %pOF\n",
+			dev_dbg(pctrl->dev, "liuqin: tlmm resource wake-parent err %d %pOF\n",
 				-EPROBE_DEFER, np);
 			of_node_put(np);
 			return -EPROBE_DEFER;
@@ -1584,7 +1584,7 @@ static int msm_gpio_init(struct msm_pinctrl *pctrl)
 	ret = gpiochip_add_data(&pctrl->chip, pctrl);
 	if (ret) {
 		dev_err(pctrl->dev, "Failed register gpiochip\n");
-		dev_err(pctrl->dev, "liuqin: tlmm resource gpiochip err %d\n", ret);
+		dev_dbg(pctrl->dev, "liuqin: tlmm resource gpiochip err %d\n", ret);
 		return ret;
 	}
 

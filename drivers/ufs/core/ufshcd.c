@@ -9532,9 +9532,9 @@ out_disable_hba_vreg:
 	ufshcd_setup_hba_vreg(hba, false);
 out:
 	if (err)
-		dev_err(hba->dev, "liuqin: ufs hba %s err %d\n", stage, err);
+		dev_dbg(hba->dev, "liuqin: ufs hba %s err %d\n", stage, err);
 	else
-		dev_info(hba->dev, "liuqin: ufs hba ready\n");
+		dev_dbg(hba->dev, "liuqin: ufs hba ready\n");
 	return err;
 }
 

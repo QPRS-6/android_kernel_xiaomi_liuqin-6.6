@@ -190,7 +190,7 @@ static int geni_se_get_legacy_clks(struct device *dev, struct geni_wrapper *wrap
 			wrapper->clks[i].clk = of_clk_get_by_name(np, wrapper->clks[i].id);
 			if (IS_ERR(wrapper->clks[i].clk)) {
 				ret = PTR_ERR(wrapper->clks[i].clk);
-				dev_err(dev, "liuqin: geni wrapper clock %s err %d\n",
+				dev_dbg(dev, "liuqin: geni wrapper clock %s err %d\n",
 					wrapper->clks[i].id, ret);
 				of_node_put(np);
 				return ret;
@@ -205,7 +205,7 @@ static int geni_se_get_legacy_clks(struct device *dev, struct geni_wrapper *wrap
 		of_node_put(np);
 		return 0;
 	}
-	dev_err(dev, "liuqin: geni wrapper missing legacy AHB clock source\n");
+	dev_dbg(dev, "liuqin: geni wrapper missing legacy AHB clock source\n");
 	return -EINVAL;
 }
 
@@ -951,7 +951,7 @@ int geni_icc_get(struct geni_se *se, const char *icc_ddr)
 
 err:
 	err = PTR_ERR(se->icc_paths[i].path);
-	dev_err(se->dev, "liuqin: geni ICC %s err %d\n", icc_names[i], err);
+	dev_dbg(se->dev, "liuqin: geni ICC %s err %d\n", icc_names[i], err);
 	if (err != -EPROBE_DEFER)
 		dev_err_ratelimited(se->dev, "Failed to get ICC path '%s': %d\n",
 					icc_names[i], err);
@@ -1072,7 +1072,7 @@ static int geni_se_probe(struct platform_device *pdev)
 	}
 
 	dev_set_drvdata(dev, wrapper);
-	dev_info(dev, "liuqin: geni wrapper ready %u clocks\n", wrapper->num_clks);
+	dev_dbg(dev, "liuqin: geni wrapper ready %u clocks\n", wrapper->num_clks);
 	dev_dbg(dev, "GENI SE Driver probed\n");
 	return devm_of_platform_populate(dev);
 }

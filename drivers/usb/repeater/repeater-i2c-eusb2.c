@@ -185,7 +185,7 @@ static int eusb2_repeater_init(struct usb_repeater *ur, unsigned int flags)
 	 * the board specific tuning is never written the connector stays silent
 	 * and the host sees no device at all.
 	 */
-	dev_err(er->ur.dev, "liuqin: repeater init, override %d host %d\n",
+	dev_dbg(er->ur.dev, "liuqin: repeater init, override %d host %d\n",
 		er->param_override_seq_cnt, er->param_override_seq_cnt_host);
 
 	switch (chip->repeater_type) {
@@ -297,7 +297,7 @@ static int eusb2_repeater_i2c_probe(struct i2c_client *client)
 
 	/* LIUQIN bring-up: dev_err_probe() hides -EPROBE_DEFER, which is exactly
 	 * what we need to see here. */
-	dev_err(dev, "liuqin: repeater probe entry\n");
+	dev_dbg(dev, "liuqin: repeater probe entry\n");
 
 	er = devm_kzalloc(dev, sizeof(*er), GFP_KERNEL);
 	if (!er)
@@ -325,7 +325,7 @@ static int eusb2_repeater_i2c_probe(struct i2c_client *client)
 	ret = devm_regulator_bulk_get_const(dev, NUM_SUPPLIES,
 			eusb2_repeater_supplies, &er->supplies);
 	if (ret < 0) {
-		dev_err(dev, "liuqin: repeater supplies %d\n", ret);
+		dev_dbg(dev, "liuqin: repeater supplies %d\n", ret);
 		return ret;
 	}
 
@@ -343,11 +343,11 @@ static int eusb2_repeater_i2c_probe(struct i2c_client *client)
 		    !devm_gpio_request_one(dev, gpio, GPIOF_OUT_INIT_HIGH,
 					   "eusb2-repeater-reset")) {
 			er->reset_gpiod = gpio_to_desc(gpio);
-			dev_err(dev, "liuqin: repeater reset via reset-gpio\n");
+			dev_dbg(dev, "liuqin: repeater reset via reset-gpio\n");
 		}
 	}
 	if (IS_ERR(er->reset_gpiod)) {
-		dev_err(dev, "liuqin: repeater reset gpio: %ld\n",
+		dev_dbg(dev, "liuqin: repeater reset gpio: %ld\n",
 			PTR_ERR(er->reset_gpiod));
 		return PTR_ERR(er->reset_gpiod);
 	}
@@ -408,9 +408,9 @@ static int eusb2_repeater_i2c_probe(struct i2c_client *client)
 
 	ret = usb_add_repeater_dev(&er->ur);
 	if (ret)
-		dev_err(dev, "liuqin: usb_add_repeater_dev: %d\n", ret);
+		dev_dbg(dev, "liuqin: usb_add_repeater_dev: %d\n", ret);
 	else
-		dev_err(dev, "liuqin: repeater probe ok, override %d host %d\n",
+		dev_dbg(dev, "liuqin: repeater probe ok, override %d host %d\n",
 			er->param_override_seq_cnt,
 			er->param_override_seq_cnt_host);
 

@@ -1988,12 +1988,12 @@ static int waipio_pinctrl_probe(struct platform_device *pdev)
 			return PTR_ERR(pinctrl_data);
 	}
 
-	dev_info(&pdev->dev, "liuqin: tlmm probe start\n");
+	dev_dbg(&pdev->dev, "liuqin: tlmm probe start\n");
 	ret = msm_pinctrl_probe(pdev, pinctrl_data);
 	if (ret)
-		dev_err(&pdev->dev, "liuqin: tlmm probe err %d\n", ret);
+		dev_dbg(&pdev->dev, "liuqin: tlmm probe err %d\n", ret);
 	else
-		dev_info(&pdev->dev, "liuqin: tlmm probe ready %u GPIOs\n",
+		dev_dbg(&pdev->dev, "liuqin: tlmm probe ready %u GPIOs\n",
 			 pinctrl_data->ngpios);
 	return ret;
 }

@@ -456,10 +456,10 @@ int dwc3_send_gadget_ep_cmd(struct dwc3_ep *dep, unsigned int cmd,
 		/* LIUQIN bring-up: a command that never completes means the core
 		 * is not executing; log the register so we can tell it apart from
 		 * a real error status. */
-		dev_err(dwc->dev, "liuqin: %s cmd %u timed out, DEPCMD %#x\n",
+		dev_dbg(dwc->dev, "liuqin: %s cmd %u timed out, DEPCMD %#x\n",
 			dep->name, DWC3_DEPCMD_CMD(cmd),
 			dwc3_readl(dep->regs, DWC3_DEPCMD));
-		dev_err(dwc->dev, "liuqin: GCTL %#x DCTL %#x DSTS %#x DEVTEN %#x\n",
+		dev_dbg(dwc->dev, "liuqin: GCTL %#x DCTL %#x DSTS %#x DEVTEN %#x\n",
 			dwc3_readl(dwc->regs, DWC3_GCTL),
 			dwc3_readl(dwc->regs, DWC3_DCTL),
 			dwc3_readl(dwc->regs, DWC3_DSTS),
@@ -2675,7 +2675,7 @@ static int dwc3_gadget_run_stop(struct dwc3 *dwc, int is_on)
 
 	if (pm_runtime_suspended(dwc->dev)) {
 		/* LIUQIN bring-up: this silently made the pullup a no-op. */
-		dev_err(dwc->dev, "liuqin: run_stop %d skipped, core suspended\n",
+		dev_dbg(dwc->dev, "liuqin: run_stop %d skipped, core suspended\n",
 			is_on);
 		return 0;
 	}
@@ -2730,14 +2730,14 @@ static int dwc3_gadget_run_stop(struct dwc3 *dwc, int is_on)
 
 	/* LIUQIN bring-up: DSTS says "not halted" while DCTL reads RUN_STOP=0 -
 	 * log the write and the read back so we can tell who is lying. */
-	dev_err(dwc->dev, "liuqin: run_stop %d wrote %#x, DCTL now %#x, DSTS %#x\n",
+	dev_dbg(dwc->dev, "liuqin: run_stop %d wrote %#x, DCTL now %#x, DSTS %#x\n",
 		is_on, reg, dwc3_readl(dwc->regs, DWC3_DCTL),
 		dwc3_readl(dwc->regs, DWC3_DSTS));
-	dev_err(dwc->dev, "liuqin: DCFG now %#x (devspd %u)\n",
+	dev_dbg(dwc->dev, "liuqin: DCFG now %#x (devspd %u)\n",
 		dwc3_readl(dwc->regs, DWC3_DCFG),
 		dwc3_readl(dwc->regs, DWC3_DCFG) & DWC3_DCFG_SPEED_MASK);
 	/* LIUQIN bring-up: single digits survive a photo of the panel. */
-	dev_err(dwc->dev, "liuqin: state run %d halt %d devspd %d\n",
+	dev_dbg(dwc->dev, "liuqin: state run %d halt %d devspd %d\n",
 		!!(dwc3_readl(dwc->regs, DWC3_DCTL) & DWC3_DCTL_RUN_STOP),
 		!!(dwc3_readl(dwc->regs, DWC3_DSTS) & DWC3_DSTS_DEVCTRLHLT),
 		dwc3_readl(dwc->regs, DWC3_DCFG) & DWC3_DCFG_SPEED_MASK);
@@ -2756,7 +2756,7 @@ static int dwc3_gadget_run_stop(struct dwc3 *dwc, int is_on)
 
 	if (!timeout) {
 		/* LIUQIN bring-up: a stuck RUN_STOP is exactly "no pullup". */
-		dev_err(dwc->dev, "liuqin: run_stop %d timed out, DCTL %#x DSTS %#x\n",
+		dev_dbg(dwc->dev, "liuqin: run_stop %d timed out, DCTL %#x DSTS %#x\n",
 			is_on, dwc3_readl(dwc->regs, DWC3_DCTL),
 			dwc3_readl(dwc->regs, DWC3_DSTS));
 
@@ -2880,7 +2880,7 @@ static int dwc3_gadget_pullup(struct usb_gadget *g, int is_on)
 
 	/* LIUQIN bring-up: the two early returns below made the pullup silently
 	 * do nothing. Log the decision inputs before them. */
-	dev_err(dwc->dev, "liuqin: pullup enter %d, connected %d suspended %d\n",
+	dev_dbg(dwc->dev, "liuqin: pullup enter %d, connected %d suspended %d\n",
 		is_on, dwc->pullups_connected, pm_runtime_suspended(dwc->dev));
 
 	dwc->softconnect = is_on;
@@ -2905,7 +2905,7 @@ static int dwc3_gadget_pullup(struct usb_gadget *g, int is_on)
 	if (!ret || ret < 0) {
 		/* LIUQIN bring-up: ret == 0 means "resumed", but nothing in this
 		 * kernel ever ran the run-stop sequence for us, so log it. */
-		dev_err(dwc->dev, "liuqin: pullup(%d) early out, get_sync %d\n",
+		dev_dbg(dwc->dev, "liuqin: pullup(%d) early out, get_sync %d\n",
 			is_on, ret);
 		pm_runtime_put(dwc->dev);
 		if (ret < 0)
@@ -2914,7 +2914,7 @@ static int dwc3_gadget_pullup(struct usb_gadget *g, int is_on)
 	}
 
 	if (dwc->pullups_connected == is_on) {
-		dev_err(dwc->dev, "liuqin: pullup(%d) already in that state\n",
+		dev_dbg(dwc->dev, "liuqin: pullup(%d) already in that state\n",
 			is_on);
 		pm_runtime_put(dwc->dev);
 		return 0;
@@ -2928,7 +2928,7 @@ static int dwc3_gadget_pullup(struct usb_gadget *g, int is_on)
 		ret = dwc3_gadget_soft_connect(dwc);
 
 	/* LIUQIN bring-up: state after the pullup attempt decides adb or not. */
-	dev_err(dwc->dev, "liuqin: pullup done %d -> %d, DCTL %#x DSTS %#x\n",
+	dev_dbg(dwc->dev, "liuqin: pullup done %d -> %d, DCTL %#x DSTS %#x\n",
 		is_on, ret, dwc3_readl(dwc->regs, DWC3_DCTL),
 		dwc3_readl(dwc->regs, DWC3_DSTS));
 
@@ -3021,7 +3021,7 @@ static int __dwc3_gadget_start(struct dwc3 *dwc)
 	 * core is missing its PHY/ref clocks. Keep the two values that decide
 	 * this on one short line so the status board can pin them.
 	 */
-	dev_err(dwc->dev, "liuqin: ref_clk %ld GUSB2PHYCFG %#x GUSB3PIPECTL %#x\n",
+	dev_dbg(dwc->dev, "liuqin: ref_clk %ld GUSB2PHYCFG %#x GUSB3PIPECTL %#x\n",
 		dwc->ref_clk ? clk_get_rate(dwc->ref_clk) : -1L,
 		dwc3_readl(dwc->regs, DWC3_GUSB2PHYCFG(0)),
 		dwc3_readl(dwc->regs, DWC3_GUSB3PIPECTL(0)));
@@ -3034,7 +3034,7 @@ static int __dwc3_gadget_start(struct dwc3 *dwc)
 	if (dwc->dev->parent) {
 		int pr = pm_runtime_get_sync(dwc->dev->parent);
 
-		dev_err(dwc->dev, "liuqin: parent resume %d\n", pr);
+		dev_dbg(dwc->dev, "liuqin: parent resume %d\n", pr);
 	}
 
 	/*
@@ -3119,7 +3119,7 @@ static int __dwc3_gadget_start(struct dwc3 *dwc)
 	dwc3_enable_susphy(dwc, true);
 
 	/* LIUQIN bring-up: ep0 armed and interrupts on, so host events can land. */
-	dev_err(dwc->dev, "liuqin: ep0 armed, DEVTEN %#x DCFG %#x\n",
+	dev_dbg(dwc->dev, "liuqin: ep0 armed, DEVTEN %#x DCFG %#x\n",
 		dwc3_readl(dwc->regs, DWC3_DEVTEN),
 		dwc3_readl(dwc->regs, DWC3_DCFG));
 
@@ -4574,7 +4574,7 @@ static void dwc3_gadget_interrupt(struct dwc3 *dwc,
 	 * (SETUP is an endpoint event, printed by dwc3_ep0_interrupt).
 	 */
 	if (event->type != DWC3_DEVICE_EVENT_SOF)
-		dev_err(dwc->dev, "liuqin: dev event %d info %#x\n",
+		dev_dbg(dwc->dev, "liuqin: dev event %d info %#x\n",
 			event->type, event->event_info);
 	else {
 		/*
@@ -4585,7 +4585,7 @@ static void dwc3_gadget_interrupt(struct dwc3 *dwc,
 		static int sof;
 
 		if ((++sof % 100) == 0)
-			dev_err(dwc->dev, "liuqin: sof seen %d\n", sof);
+			dev_dbg(dwc->dev, "liuqin: sof seen %d\n", sof);
 	}
 
 	switch (event->type) {

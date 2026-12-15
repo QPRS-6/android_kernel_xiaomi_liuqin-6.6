@@ -65,7 +65,7 @@ static int liuqin_ps_read_record(void)
 			strscpy(liuqin_ps_src, liuqin_ps_sources[i],
 				sizeof(liuqin_ps_src));
 			mutex_unlock(&liuqin_ps_lock);
-			pr_err("liuqin: pstore %s -> %zu bytes\n",
+			pr_debug("liuqin: pstore %s -> %zu bytes\n",
 			       liuqin_ps_sources[i], size);
 			return 0;
 		}
@@ -93,7 +93,7 @@ static int liuqin_ps_write_copy(void)
 		rc = kernel_write(f, liuqin_ps_buf, liuqin_ps_len, &pos);
 		filp_close(f, NULL);
 		if (rc == (ssize_t)liuqin_ps_len) {
-			pr_err("liuqin: pstore copied to %s (%zu bytes)\n",
+			pr_debug("liuqin: pstore copied to %s (%zu bytes)\n",
 			       liuqin_ps_dests[i], liuqin_ps_len);
 			liuqin_ps_written = true;
 			return 0;
@@ -126,7 +126,7 @@ retry:
 	if (++liuqin_ps_tries < LIUQIN_PS_MAX_TRIES)
 		schedule_delayed_work(&liuqin_ps_work, msecs_to_jiffies(1000));
 	else
-		pr_err("liuqin: gave up, tries=%d buf=%d written=%d\n",
+		pr_debug("liuqin: gave up, tries=%d buf=%d written=%d\n",
 		       liuqin_ps_tries, liuqin_ps_buf != NULL,
 		       liuqin_ps_written);
 }

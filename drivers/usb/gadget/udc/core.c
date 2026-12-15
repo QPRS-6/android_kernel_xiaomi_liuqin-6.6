@@ -1129,7 +1129,7 @@ void usb_gadget_set_state(struct usb_gadget *gadget,
 	 * no other channel to observe this.
 	 */
 	if (state == USB_STATE_CONFIGURED)
-		dev_err(&gadget->dev, "liuqin: usb configured, speed %s\n",
+		dev_dbg(&gadget->dev, "liuqin: usb configured, speed %s\n",
 			usb_speed_string(gadget->speed));
 
 	gadget->state = state;
@@ -1144,7 +1144,7 @@ EXPORT_SYMBOL_GPL(usb_gadget_set_state);
 static void usb_udc_connect_control_locked(struct usb_udc *udc) __must_hold(&udc->connect_lock)
 {
 	/* LIUQIN bring-up: whoever pulls the gadget down has to be identifiable. */
-	dev_err(&udc->dev, "liuqin: connect control, vbus %d allow %d deact %d\n",
+	dev_dbg(&udc->dev, "liuqin: connect control, vbus %d allow %d deact %d\n",
 		udc->vbus, udc->allow_connect, udc->gadget->deactivated);
 
 	if (udc->vbus)
@@ -1662,7 +1662,7 @@ static int gadget_bind_driver(struct device *dev)
 	mutex_unlock(&udc->connect_lock);
 
 	kobject_uevent(&udc->dev.kobj, KOBJ_CHANGE);
-	dev_err(&udc->dev, "liuqin: gadget %s started, speed %s\n",
+	dev_dbg(&udc->dev, "liuqin: gadget %s started, speed %s\n",
 		driver->function, usb_speed_string(gadget->speed));
 	return 0;
 
@@ -1672,7 +1672,7 @@ static int gadget_bind_driver(struct device *dev)
  err_bind:
 	if (ret != -EISNAM) {
 		/* LIUQIN bring-up: the caller only sees -EBUSY, so log the truth. */
-		dev_err(&udc->dev, "liuqin: gadget %s bind/start failed %d\n",
+		dev_dbg(&udc->dev, "liuqin: gadget %s bind/start failed %d\n",
 			driver->function, ret);
 		dev_err(&udc->dev, "failed to start %s: %d\n",
 			driver->function, ret);
@@ -1693,7 +1693,7 @@ static void gadget_unbind_driver(struct device *dev)
 	struct usb_gadget_driver *driver = udc->driver;
 
 	dev_dbg(&udc->dev, "unbinding gadget driver [%s]\n", driver->function);
-	dev_err(&udc->dev, "liuqin: unbind gadget driver %s\n", driver->function);
+	dev_dbg(&udc->dev, "liuqin: unbind gadget driver %s\n", driver->function);
 
 	udc->allow_connect = false;
 	cancel_work_sync(&udc->vbus_work);

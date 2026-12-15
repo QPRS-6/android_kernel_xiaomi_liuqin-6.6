@@ -820,11 +820,11 @@ static int msm_eusb2_phy_init(struct usb_phy *uphy)
 	 * is actually enabled (PHY_ENABLE / RETENABLEN / SIDDQ) and whether the
 	 * APB block is out of reset.
 	 */
-	dev_err(phy->phy.dev, "liuqin: eusb2 init done, PHYCTRL %#x CFG0 %#x\n",
+	dev_dbg(phy->phy.dev, "liuqin: eusb2 init done, PHYCTRL %#x CFG0 %#x\n",
 		readl_relaxed(phy->base + USB_PHY_HS_PHY_CTRL_COMMON0),
 		readl_relaxed(phy->base + USB_PHY_CFG0));
 	/* LIUQIN bring-up: single digits survive a photo of the panel. */
-	dev_err(phy->phy.dev, "liuqin: phy en %d reten %d siddq %d\n",
+	dev_dbg(phy->phy.dev, "liuqin: phy en %d reten %d siddq %d\n",
 		!!(readl_relaxed(phy->base + USB_PHY_HS_PHY_CTRL_COMMON0) & PHY_ENABLE),
 		!!(readl_relaxed(phy->base + USB_PHY_HS_PHY_CTRL_COMMON0) & RETENABLEN),
 		!!(readl_relaxed(phy->base + USB_PHY_HS_PHY_CTRL_COMMON0) & SIDDQ));
@@ -1005,7 +1005,7 @@ static int msm_eusb2_phy_probe(struct platform_device *pdev)
 	int ret = 0;
 	struct usb_repeater *ur = NULL;
 
-	dev_err(dev, "liuqin: eusb2 step 1 (entry)\n");
+	dev_dbg(dev, "liuqin: eusb2 step 1 (entry)\n");
 
 	phy = devm_kzalloc(dev, sizeof(*phy), GFP_KERNEL);
 	if (!phy) {
@@ -1019,7 +1019,7 @@ static int msm_eusb2_phy_probe(struct platform_device *pdev)
 		struct device_node *rp = of_parse_phandle(dev->of_node,
 							  "usb-repeater", 0);
 
-		dev_err(dev, "liuqin: phandle %s node %s bus %s\n",
+		dev_dbg(dev, "liuqin: phandle %s node %s bus %s\n",
 			rp ? "ok" : "null",
 			!rp ? "-" : (of_device_is_available(rp) ? "ok" : "off"),
 			(rp && rp->parent) ?
@@ -1027,7 +1027,7 @@ static int msm_eusb2_phy_probe(struct platform_device *pdev)
 				: "-");
 		of_node_put(rp);
 
-		dev_err(dev, "liuqin: eusb2 step 2 (repeater err %ld)\n", err);
+		dev_dbg(dev, "liuqin: eusb2 step 2 (repeater err %ld)\n", err);
 
 		/*
 		 * LIUQIN bring-up: the eUSB2 repeater converts the PHY's
@@ -1040,11 +1040,11 @@ static int msm_eusb2_phy_probe(struct platform_device *pdev)
 		if (err == -EPROBE_DEFER)
 			return -EPROBE_DEFER;
 
-		dev_warn(dev, "liuqin: no eusb2 repeater, USB will not reach the connector\n");
+		dev_dbg(dev, "liuqin: no eusb2 repeater, USB will not reach the connector\n");
 		ur = NULL;
 	}
 
-	dev_err(dev, "liuqin: eusb2 step 2 (repeater %s)\n", ur ? "ok" : "absent");
+	dev_dbg(dev, "liuqin: eusb2 step 2 (repeater %s)\n", ur ? "ok" : "absent");
 
 	res = platform_get_resource_byname(pdev, IORESOURCE_MEM,
 						"eusb2_phy_base");
@@ -1061,7 +1061,7 @@ static int msm_eusb2_phy_probe(struct platform_device *pdev)
 		goto err_ret;
 	}
 
-	dev_err(dev, "liuqin: eusb2 step 3 (base ok)\n");
+	dev_dbg(dev, "liuqin: eusb2 step 3 (base ok)\n");
 
 	res = platform_get_resource_byname(pdev, IORESOURCE_MEM, "eud_enable_reg");
 	if (res) {
@@ -1088,7 +1088,7 @@ static int msm_eusb2_phy_probe(struct platform_device *pdev)
 		goto err_ret;
 	}
 
-	dev_err(dev, "liuqin: eusb2 step 4 (eud regs ok)\n");
+	dev_dbg(dev, "liuqin: eusb2 step 4 (eud regs ok)\n");
 
 	phy->ref_clk_src = devm_clk_get(dev, "ref_clk_src");
 	if (IS_ERR(phy->ref_clk_src)) {
@@ -1097,7 +1097,7 @@ static int msm_eusb2_phy_probe(struct platform_device *pdev)
 		goto err_ret;
 	}
 
-	dev_err(dev, "liuqin: eusb2 step 5 (ref_clk_src ok)\n");
+	dev_dbg(dev, "liuqin: eusb2 step 5 (ref_clk_src ok)\n");
 
 	phy->ref_clk = devm_clk_get_optional(dev, "ref_clk");
 	if (IS_ERR(phy->ref_clk)) {
@@ -1106,7 +1106,7 @@ static int msm_eusb2_phy_probe(struct platform_device *pdev)
 		goto err_ret;
 	}
 
-	dev_err(dev, "liuqin: eusb2 step 6 (ref_clk ok)\n");
+	dev_dbg(dev, "liuqin: eusb2 step 6 (ref_clk ok)\n");
 
 	phy->phy_reset = devm_reset_control_get(dev, "phy_reset");
 	if (IS_ERR(phy->phy_reset)) {
@@ -1122,7 +1122,7 @@ static int msm_eusb2_phy_probe(struct platform_device *pdev)
 		goto err_ret;
 	}
 
-	dev_err(dev, "liuqin: eusb2 step 7 (reset ok)\n");
+	dev_dbg(dev, "liuqin: eusb2 step 7 (reset ok)\n");
 
 	phy->vdd = devm_regulator_get(dev, "vdd");
 	if (IS_ERR(phy->vdd)) {
@@ -1131,7 +1131,7 @@ static int msm_eusb2_phy_probe(struct platform_device *pdev)
 		goto err_ret;
 	}
 
-	dev_err(dev, "liuqin: eusb2 step 8 (vdd ok)\n");
+	dev_dbg(dev, "liuqin: eusb2 step 8 (vdd ok)\n");
 
 	phy->vdda12 = devm_regulator_get(dev, "vdda12");
 	if (IS_ERR(phy->vdda12)) {
@@ -1203,7 +1203,7 @@ static int msm_eusb2_phy_probe(struct platform_device *pdev)
 		msm_eusb2_repeater_reset_and_init(phy);
 	}
 
-	dev_err(dev, "liuqin: eusb2 step 9 (vdda12 ok)\n");
+	dev_dbg(dev, "liuqin: eusb2 step 9 (vdda12 ok)\n");
 
 	/* Placed at the end to ensure the probe is complete */
 	ret = usb_add_phy_dev(&phy->phy);
@@ -1211,7 +1211,7 @@ static int msm_eusb2_phy_probe(struct platform_device *pdev)
 err_ret:
 	/* LIUQIN bring-up: the vendor code fails silently in several paths. */
 	if (ret)
-		dev_err(dev, "liuqin: eusb2 phy probe failed: %d\n", ret);
+		dev_dbg(dev, "liuqin: eusb2 phy probe failed: %d\n", ret);
 	return ret;
 }
 
@@ -1263,12 +1263,12 @@ static int __init msm_eusb2_phy_driver_init(void)
 	struct device_node *np;
 	int ret;
 
-	pr_err("liuqin: eusb2 module init start\n");
+	pr_debug("liuqin: eusb2 module init start\n");
 
 	/* LIUQIN bring-up: a registered driver with no matching device looks
 	 * exactly like a driver that never probed, so say which it is. */
 	np = of_find_compatible_node(NULL, NULL, "qcom,usb-snps-eusb2-phy");
-	pr_err("liuqin: eusb2dt node %s\n", np ? of_node_full_name(np) : "MISSING");
+	pr_debug("liuqin: eusb2dt node %s\n", np ? of_node_full_name(np) : "MISSING");
 	if (np) {
 		struct platform_device *pdev = of_find_device_by_node(np);
 
@@ -1277,7 +1277,7 @@ static int __init msm_eusb2_phy_driver_init(void)
 		 * is still "found" while no platform device ever gets created -
 		 * which looks exactly like a probe that never ran.
 		 */
-		pr_err("liuqin: eusb2pdev avail=%d pdev=%s drv=%s\n",
+		pr_debug("liuqin: eusb2pdev avail=%d pdev=%s drv=%s\n",
 		       of_device_is_available(np),
 		       pdev ? "ok" : "MISSING",
 		       (pdev && pdev->dev.driver) ?
@@ -1287,7 +1287,7 @@ static int __init msm_eusb2_phy_driver_init(void)
 			 * did not get attached will never be probed otherwise. */
 			int attached = device_attach(&pdev->dev);
 
-			pr_err("liuqin: eusb2pdev attach=%d\n", attached);
+			pr_debug("liuqin: eusb2pdev attach=%d\n", attached);
 		}
 		if (pdev)
 			put_device(&pdev->dev);
@@ -1296,7 +1296,7 @@ static int __init msm_eusb2_phy_driver_init(void)
 
 	ret = platform_driver_register(&msm_eusb2_phy_driver);
 
-	pr_err("liuqin: eusb2 driver register -> %d\n", ret);
+	pr_debug("liuqin: eusb2 driver register -> %d\n", ret);
 
 	return ret;
 }

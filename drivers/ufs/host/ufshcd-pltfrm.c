@@ -403,14 +403,14 @@ int ufshcd_pltfrm_init(struct platform_device *pdev,
 
 	pm_runtime_set_active(dev);
 	pm_runtime_enable(dev);
-	dev_info(dev, "liuqin: ufs platform ready\n");
+	dev_dbg(dev, "liuqin: ufs platform ready\n");
 
 	return 0;
 
 dealloc_host:
 	ufshcd_dealloc_host(hba);
 out:
-	dev_err(dev, "liuqin: ufs platform %s err %d\n", stage, err);
+	dev_dbg(dev, "liuqin: ufs platform %s err %d\n", stage, err);
 	return err;
 }
 EXPORT_SYMBOL_GPL(ufshcd_pltfrm_init);

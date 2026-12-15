@@ -335,7 +335,7 @@ int usb_add_function(struct usb_configuration *config,
 		value = function->bind(config, function);
 		if (value < 0) {
 			/* LIUQIN bring-up: say which function refused and why. */
-			pr_err("liuqin: %s bind failed %d\n", function->name, value);
+			pr_debug("liuqin: %s bind failed %d\n", function->name, value);
 			list_del(&function->list);
 			function->config = NULL;
 		}
@@ -1800,7 +1800,7 @@ composite_setup(struct usb_gadget *gadget, const struct usb_ctrlrequest *ctrl)
 	 * LIUQIN bring-up: show the enumeration handshake. Getting here at all
 	 * means the host saw our pullup and started talking to us.
 	 */
-	pr_err("liuqin: setup %02x.%02x v%04x i%04x l%04x\n",
+	pr_debug("liuqin: setup %02x.%02x v%04x i%04x l%04x\n",
 	       ctrl->bRequestType, ctrl->bRequest, w_value, w_index, w_length);
 
 	if (w_length > USB_COMP_EP0_BUFSIZ) {

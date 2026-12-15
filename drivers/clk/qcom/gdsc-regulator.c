@@ -1151,13 +1151,13 @@ static int gdsc_probe(struct platform_device *pdev)
 
 	ret = gdsc_parse_dt_data(sc, dev, &init_data);
 	if (ret) {
-		dev_err(dev, "liuqin: gdsc parse dt: %d\n", ret);
+		dev_dbg(dev, "liuqin: gdsc parse dt: %d\n", ret);
 		return ret;
 	}
 
 	ret = gdsc_get_resources(sc, pdev);
 	if (ret) {
-		dev_err(dev, "liuqin: gdsc resources: %d\n", ret);
+		dev_dbg(dev, "liuqin: gdsc resources: %d\n", ret);
 		return ret;
 	}
 

@@ -309,7 +309,7 @@ static void gadget_udc_retry_work(struct work_struct *work)
 	}
 
 	if (gi->udc_retry_count++ >= LIUQIN_UDC_RETRY_MAX) {
-		pr_err("liuqin: UDC %s giving up after %d retries\n",
+		pr_debug("liuqin: UDC %s giving up after %d retries\n",
 		       gi->udc_retry_name, LIUQIN_UDC_RETRY_MAX);
 		kfree(gi->udc_retry_name);
 		gi->udc_retry_name = NULL;
@@ -320,12 +320,12 @@ static void gadget_udc_retry_work(struct work_struct *work)
 	ret = usb_gadget_register_driver(&gi->composite.gadget_driver);
 	if (ret) {
 		gi->composite.gadget_driver.udc_name = NULL;
-		pr_err("liuqin: UDC %s retry %d failed %d\n",
+		pr_debug("liuqin: UDC %s retry %d failed %d\n",
 		       gi->udc_retry_name, gi->udc_retry_count, ret);
 		schedule_delayed_work(&gi->udc_retry,
 				      msecs_to_jiffies(LIUQIN_UDC_RETRY_MS));
 	} else {
-		pr_err("liuqin: UDC %s bound on retry %d\n",
+		pr_debug("liuqin: UDC %s bound on retry %d\n",
 		       gi->udc_retry_name, gi->udc_retry_count);
 		gi->udc_retry_name = NULL;
 	}
@@ -374,7 +374,7 @@ static ssize_t gadget_dev_desc_UDC_store(struct config_item *item,
 			 * and retry in the background, and tell userspace the
 			 * write succeeded so it does not give up on us.
 			 */
-			pr_err("liuqin: UDC %s bind failed %d, retrying\n",
+			pr_debug("liuqin: UDC %s bind failed %d, retrying\n",
 			       name, ret);
 			gi->udc_retry_name = name;
 			gi->udc_retry_count = 0;

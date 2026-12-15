@@ -349,7 +349,7 @@ int dwc3_core_soft_reset(struct dwc3 *dwc)
 		 * GUSB2PHYCFG.PHYSOFTRST toggle by hand instead.
 		 */
 		reg = dwc3_readl(dwc->regs, DWC3_GUSB2PHYCFG(0));
-		dev_err(dwc->dev, "liuqin: core soft reset skipped, DCTL %#x GUSB2PHYCFG %#x\n",
+		dev_dbg(dwc->dev, "liuqin: core soft reset skipped, DCTL %#x GUSB2PHYCFG %#x\n",
 			dwc3_readl(dwc->regs, DWC3_DCTL), reg);
 
 		dwc3_writel(dwc->regs, DWC3_GUSB2PHYCFG(0),
@@ -359,7 +359,7 @@ int dwc3_core_soft_reset(struct dwc3 *dwc)
 			    reg & ~DWC3_GUSB2PHYCFG_PHYSOFTRST);
 		usleep_range(1000, 2000);
 
-		dev_err(dwc->dev, "liuqin: usb2 phy reset done, GUSB2PHYCFG %#x\n",
+		dev_dbg(dwc->dev, "liuqin: usb2 phy reset done, GUSB2PHYCFG %#x\n",
 			dwc3_readl(dwc->regs, DWC3_GUSB2PHYCFG(0)));
 
 		/*
@@ -378,18 +378,18 @@ int dwc3_core_soft_reset(struct dwc3 *dwc)
 		dwc3_writel(dwc->regs, DWC3_GCTL, reg & ~DWC3_GCTL_CORESOFTRESET);
 		msleep(20);
 
-		dev_err(dwc->dev, "liuqin: gctl reset -> GCTL %#x DCTL %#x\n",
+		dev_dbg(dwc->dev, "liuqin: gctl reset -> GCTL %#x DCTL %#x\n",
 			dwc3_readl(dwc->regs, DWC3_GCTL),
 			dwc3_readl(dwc->regs, DWC3_DCTL));
 
 		reg = dwc3_readl(dwc->regs, DWC3_DCTL);
 		if (reg & DWC3_DCTL_CSFTRST) {
-			dev_err(dwc->dev, "liuqin: csfrst still stuck %#x, clearing\n", reg);
+			dev_dbg(dwc->dev, "liuqin: csfrst still stuck %#x, clearing\n", reg);
 			dwc3_writel(dwc->regs, DWC3_DCTL,
 				    reg & ~DWC3_DCTL_CSFTRST);
 			udelay(20);
 		} else {
-			dev_err(dwc->dev, "liuqin: csfrst clear, DCTL %#x\n", reg);
+			dev_dbg(dwc->dev, "liuqin: csfrst clear, DCTL %#x\n", reg);
 		}
 
 		return 0;
@@ -398,12 +398,12 @@ int dwc3_core_soft_reset(struct dwc3 *dwc)
 	reg = dwc3_readl(dwc->regs, DWC3_DCTL);
 	/* LIUQIN bring-up: distinguish "write never landed" (clock/reset domain
 	 * problem) from "reset stuck" (pipe clock missing). */
-	dev_err(dwc->dev, "liuqin: DCTL before %#x\n", reg);
+	dev_dbg(dwc->dev, "liuqin: DCTL before %#x\n", reg);
 	reg |= DWC3_DCTL_CSFTRST;
 	reg &= ~DWC3_DCTL_RUN_STOP;
 	dwc3_gadget_dctl_write_safe(dwc, reg);
 	udelay(20);
-	dev_err(dwc->dev, "liuqin: DCTL after %#x\n",
+	dev_dbg(dwc->dev, "liuqin: DCTL after %#x\n",
 		dwc3_readl(dwc->regs, DWC3_DCTL));
 
 	/*
@@ -448,7 +448,7 @@ int dwc3_core_soft_reset(struct dwc3 *dwc)
 	reg &= ~DWC3_DCTL_CSFTRST;
 	dwc3_writel(dwc->regs, DWC3_DCTL, reg);
 	udelay(20);
-	dev_err(dwc->dev, "liuqin: CSFTRST cleared -> DCTL %#x\n",
+	dev_dbg(dwc->dev, "liuqin: CSFTRST cleared -> DCTL %#x\n",
 		dwc3_readl(dwc->regs, DWC3_DCTL));
 	return 0;
 
@@ -1404,7 +1404,7 @@ static int dwc3_core_init(struct dwc3 *dwc)
 		 * the bootloader already left the core configured. Do not abort
 		 * the whole probe over it - USB2/gadget does not need the reset.
 		 */
-		dev_warn(dwc->dev, "liuqin: core soft reset failed (%d), continuing\n",
+		dev_dbg(dwc->dev, "liuqin: core soft reset failed (%d), continuing\n",
 			 ret);
 		ret = 0;
 	}
@@ -1576,7 +1576,7 @@ static int dwc3_core_get_phy(struct dwc3 *dwc)
 			 * driver already owns both PHYs and we run at high speed,
 			 * so carry on without it.
 			 */
-			dev_warn(dev, "liuqin: usb3 phy not ready, continuing without it\n");
+			dev_dbg(dev, "liuqin: usb3 phy not ready, continuing without it\n");
 			dwc->usb3_phy = NULL;
 		} else {
 			return dev_err_probe(dev, ret, "no usb3 phy configured\n");
@@ -1928,7 +1928,7 @@ static void dwc3_check_params(struct dwc3 *dwc)
 	 * "gadget started, speed UNKNOWN, no adb" on the status board.
 	 */
 	if (dwc->maximum_speed > USB_SPEED_HIGH) {
-		dev_err(dev, "liuqin: clamping maximum_speed %d to high-speed\n",
+		dev_dbg(dev, "liuqin: clamping maximum_speed %d to high-speed\n",
 			dwc->maximum_speed);
 		dwc->maximum_speed = USB_SPEED_HIGH;
 	}
@@ -1941,7 +1941,7 @@ static void dwc3_check_params(struct dwc3 *dwc)
 	 * gadget claimed to be up. We run USB2 only, so opt out of that path.
 	 */
 	dwc->dis_metastability_quirk = true;
-	dev_err(dev, "liuqin: metastability quirk disabled, USB2 speed enabled\n");
+	dev_dbg(dev, "liuqin: metastability quirk disabled, USB2 speed enabled\n");
 
 	/*
 	 * Currently the controller does not have visibility into the HW
@@ -2106,7 +2106,7 @@ static int dwc3_get_clocks(struct dwc3 *dwc)
 				dwc->susp_clk = NULL;
 		}
 
-		dev_err(dev, "liuqin: borrowed clocks, ref %s susp %s\n",
+		dev_dbg(dev, "liuqin: borrowed clocks, ref %s susp %s\n",
 			dwc->ref_clk ? "yes" : "no",
 			dwc->susp_clk ? "yes" : "no");
 	}
@@ -2311,7 +2311,7 @@ static int dwc3_probe(struct platform_device *pdev)
 	 * fails with -EAGAIN and the controller stays awake.
 	 */
 	pm_runtime_get_noresume(dev);
-	dev_err(dev, "liuqin: core rpm pinned, usage %d\n",
+	dev_dbg(dev, "liuqin: core rpm pinned, usage %d\n",
 		atomic_read(&dev->power.usage_count));
 
 	dma_set_max_seg_size(dev, UINT_MAX);
@@ -2343,7 +2343,7 @@ err_put_psy:
 
 	/* LIUQIN bring-up: dev_err_probe() hides -EPROBE_DEFER, so a deferred
 	 * core probe used to be completely silent. */
-	dev_err(dev, "liuqin: dwc3 core probe failed: %d\n", ret);
+	dev_dbg(dev, "liuqin: dwc3 core probe failed: %d\n", ret);
 	liuqin_probe_return(dev, "dwc3-core-probe", ret);
 
 	return ret;

@@ -3009,9 +3009,9 @@ static int geni_i2c_probe(struct platform_device *pdev)
 
 	/* LIUQIN bring-up: the eusb2 repeater hangs off this bus, so if it never
 	 * probes the whole USB port stays silent. */
-	dev_err(&pdev->dev, "liuqin: geni i2c probe entry\n");
+	dev_dbg(&pdev->dev, "liuqin: geni i2c probe entry\n");
 	r = geni_i2c_probe_real(pdev);
-	dev_err(&pdev->dev, "liuqin: geni i2c probe -> %d\n", r);
+	dev_dbg(&pdev->dev, "liuqin: geni i2c probe -> %d\n", r);
 	return r;
 }
 
@@ -3572,7 +3572,7 @@ static int __init i2c_dev_init(void)
 	/* LIUQIN bring-up: a registration failure here is silent and the bus
 	 * then never probes, which keeps the eusb2 repeater (and the whole USB
 	 * port) dead. */
-	pr_err("liuqin: geni i2c driver register -> %d\n", r);
+	pr_debug("liuqin: geni i2c driver register -> %d\n", r);
 	return r;
 }
 

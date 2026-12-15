@@ -853,7 +853,7 @@ void __noreturn do_exit(long code)
 		/* LIUQIN bring-up: adbd dying is why the FunctionFS gadget never
 		 * binds (-EBADFD) and adb never appears. */
 		if (!strncmp(tsk->comm, "adbd", 4))
-			pr_err("liuqin: adbd exited, code %d\n", (int)code);
+			pr_debug("liuqin: adbd exited, code %d\n", (int)code);
 
 		/*
 		 * If the last thread of global init has exited, panic

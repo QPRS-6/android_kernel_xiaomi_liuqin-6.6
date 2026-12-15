@@ -2594,11 +2594,11 @@ static noinline int do_init_module(struct module *mod)
 		/* Keep the actual error visible without publishing an uninitialized
 		 * provider as LIVE. Normal teardown must withdraw its exports.
 		 */
-		pr_warn("liuqin: usbfail %s init failed (%d)\n", mod->name, ret);
+		pr_debug("liuqin: usbfail %s init failed (%d)\n", mod->name, ret);
 		liuqin_fb_note_module(mod->name, ret);
 		goto fail_free_freeinit;
 	} else if (liuqin_usbmod_interesting(mod->name)) {
-		pr_err("liuqin: usbmod %s init ok\n", mod->name);
+		pr_debug("liuqin: usbmod %s init ok\n", mod->name);
 	}
 	if (ret > 0) {
 		pr_warn("%s: '%s'->init suspiciously returned %d, it should "
@@ -3293,12 +3293,12 @@ static int init_module_from_file(struct file *f, const char __user * uargs, int 
 		 */
 		{
 			if (liuqin_usbmod_interesting(liuqin_fb_module_name()))
-				pr_err("liuqin: usbmod %s loading\n",
+				pr_debug("liuqin: usbmod %s loading\n",
 				       liuqin_fb_module_name());
 		}
 
 		if (err < 0) {
-			pr_err("liuqin: usbfail %s load failed (%d)\n",
+			pr_debug("liuqin: usbfail %s load failed (%d)\n",
 			       module_file_name, err);
 			liuqin_fb_note_module(module_file_name, err);
 		}

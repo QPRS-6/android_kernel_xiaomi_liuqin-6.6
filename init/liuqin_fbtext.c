@@ -677,7 +677,7 @@ static int __init liuqin_fbtext_init(void)
 	 */
 #pragma GCC diagnostic push
 #pragma GCC diagnostic ignored "-Wdate-time"
-	pr_err("liuqin: build " __DATE__ " " __TIME__ "\n");
+	pr_debug("liuqin: build " __DATE__ " " __TIME__ "\n");
 #pragma GCC diagnostic pop
 
 	liuqin_dumper.dump = liuqin_kmsg_dump;

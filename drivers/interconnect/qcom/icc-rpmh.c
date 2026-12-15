@@ -512,12 +512,12 @@ int qcom_icc_rpmh_probe(struct platform_device *pdev)
 					 * all commit paths are NULL safe.
 					 */
 					if (i == 0) {
-						dev_err(qp->dev, "liuqin: bcm voter %s: %ld\n",
+						dev_dbg(qp->dev, "liuqin: bcm voter %s: %ld\n",
 							desc->voters[i],
 							PTR_ERR(qp->voters[i]));
 						return PTR_ERR(qp->voters[i]);
 					}
-					dev_warn(qp->dev, "liuqin: voter %s unavailable (%ld), continuing\n",
+					dev_dbg(qp->dev, "liuqin: voter %s unavailable (%ld), continuing\n",
 						 desc->voters[i],
 						 PTR_ERR(qp->voters[i]));
 					qp->voters[i] = NULL;
@@ -531,13 +531,13 @@ int qcom_icc_rpmh_probe(struct platform_device *pdev)
 	 * -EPROBE_DEFER here is the usual reason an interconnect defers.
 	 */
 	if (IS_ERR(qp->regmap)) {
-		dev_err(qp->dev, "liuqin: regmap: %ld\n", PTR_ERR(qp->regmap));
+		dev_dbg(qp->dev, "liuqin: regmap: %ld\n", PTR_ERR(qp->regmap));
 		return PTR_ERR(qp->regmap);
 	}
 
 	qp->num_clks = devm_clk_bulk_get_all(qp->dev, &qp->clks);
 	if (qp->num_clks < 0) {
-		dev_err(qp->dev, "liuqin: clk_bulk_get_all: %d\n", qp->num_clks);
+		dev_dbg(qp->dev, "liuqin: clk_bulk_get_all: %d\n", qp->num_clks);
 		return qp->num_clks;
 	}
 
@@ -569,11 +569,11 @@ int qcom_icc_rpmh_probe(struct platform_device *pdev)
 				 * instead of failing the whole NoC.
 				 */
 				if (ret == -ENOENT) {
-					dev_warn(qp->dev, "liuqin: no clk %s, continuing\n",
+					dev_dbg(qp->dev, "liuqin: no clk %s, continuing\n",
 						 qn->clk_name);
 					qn->clk = NULL;
 				} else {
-					dev_err(qp->dev, "liuqin: failed to get clk %s, err:(%d)\n",
+					dev_dbg(qp->dev, "liuqin: failed to get clk %s, err:(%d)\n",
 						qn->clk_name, ret);
 					goto err_remove_nodes;
 				}

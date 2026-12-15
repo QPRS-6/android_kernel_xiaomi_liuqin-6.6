@@ -2121,7 +2121,7 @@ static int rpmh_regulator_probe(struct platform_device *pdev)
 	/* LIUQIN bring-up: a zero address here is a hard -ENODEV, so the device
 	 * never binds again and every consumer (geni i2c, USB PHYs, display)
 	 * defers forever. Show the name and the address. */
-	pr_err("liuqin: rpmh reg %s addr %#x\n", aggr_vreg->resource_name,
+	pr_debug("liuqin: rpmh reg %s addr %#x\n", aggr_vreg->resource_name,
 	       aggr_vreg->addr);
 
 	if (!aggr_vreg->addr) {
@@ -2150,7 +2150,7 @@ static int rpmh_regulator_probe(struct platform_device *pdev)
 
 	/* LIUQIN bring-up: the slave id check below is another permanent
 	 * -EINVAL, so show what the command DB reports. */
-	pr_err("liuqin: rpmh reg %s sid %d type %d\n",
+	pr_debug("liuqin: rpmh reg %s sid %d type %d\n",
 	       aggr_vreg->resource_name, sid, aggr_vreg->regulator_type);
 
 	/* Confirm slave ID listed in command DB matches DT configuration. */
@@ -2226,7 +2226,7 @@ static int rpmh_regulator_probe(struct platform_device *pdev)
 
 	/* LIUQIN bring-up: make a successful bind visible, it unblocks every
 	 * consumer that is waiting on this supply. */
-	pr_err("liuqin: rpmh reg %s bound\n", aggr_vreg->resource_name);
+	pr_debug("liuqin: rpmh reg %s bound\n", aggr_vreg->resource_name);
 
 	aggr_vreg_debug(aggr_vreg, "successfully probed; addr=0x%05X, type=%s\n",
 			aggr_vreg->addr,
