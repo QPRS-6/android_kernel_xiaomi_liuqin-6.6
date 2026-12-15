@@ -333,13 +333,23 @@ Full tuning/verification record: **[`docs/TUNING-20261215.md`](docs/TUNING-20261
 Root causes, verified hashes and incremental build notes:
 **[`docs/FIXES-20261215.md`](docs/FIXES-20261215.md)**.
 
+The remaining bring-up hooks were cleaned up (adbd exec/exit, DWC3 SOF
+counter, module-format probing, pstore 1 Hz polling and dead fbtext keys).
+Kernel `s2idle` is intentionally disabled on this port: USB runtime PM keeps
+the glue/core active, so `system_suspend` does not enter s2idle and a long
+sleep cannot leave the device unable to wake. Screen-off CPU idle/C4 remains
+available. The deepest PSCI domain wake path still needs a separate
+fix/shallow-s2idle experiment before s2idle can be re-enabled.
+
 | Item | Value |
 | --- | --- |
 | Kernel | `6.6.144-4k+ #176` |
-| `boot.img` | `9bd15249c934e674ced7029f705abebd98ec0a1bea7ee81e7ee8ca1db54c53e2` |
-| `vendor_boot.img` | `c165ec1d2055ec47148a489f9f64936f38b7787604c368fc0233637800b17d99` |
+| `boot.img` | `c97a63e36fc149f1ed87ad3c3cb271f0ef7008d5a3ab29cca09200fafe0609de` |
+| `vendor_boot.img` | `c707e881b39dac1876461d404811b32c8d99eeeecc224dac2e98b9209d559a26` |
+| `dwc3-msm.ko` | `eeda11c3fd9f477dedbcca3254859bb89d7bb1200ed6714f3ba5eb12d30de813` |
 | `msm_drm.ko` | `cca1b3676edcab5a86697812fc99b28298f38da3bb32d37e4c6cc23f3bdb531d` |
 | `nt36532.ko` | `f56d7c77de699fa7dd8ab25f7b3638d3cdd17794cc3143090f827869b3d24bea` |
+| `ufs-qcom.ko` | `e6a575398e2ccffff3486d30e0e55900ad68dee1f3c92c42a7a3da51d9f36129` |
 | Verified state | slot `_a`, `verifiedbootstate=green`, KSU built-in root |
 
 ## License
