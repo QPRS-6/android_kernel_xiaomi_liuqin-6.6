@@ -187,12 +187,13 @@ adb shell dmesg | grep -i 'liuqin\|nt36532\|LDAC'
 
 ## 6. 当前 release 哈希
 
-2026-12-15 干净编译候选（未刷入；完整重建后 422 模块匹配
-`6.6.144-android15-QPRS-4k`，详见 `docs/FIXES-20261215.md` 第 7 节）：
+2026-12-15 干净编译正式版（已刷入验证；422 模块匹配
+`6.6.144-android15-QPRS-4k`，修复了 fix10-clean 的 ramdisk 元数据遗漏，
+详见 `docs/FIXES-20261215.md` 第 8 节）：
 
 ```text
-f13f4eab52c207e20718fd6cee1e39463b90ef1ee8db01fc7db9f2e1e03e7208  boot.img
-aa0016539b3dd4f586a087aa5752f21e86f5ddf69bc0e3ab9686a9cc042f2300  vendor_boot.img
+7b8506cfb60735e68ac08945f3e8aee3cb47fbe1d7c6f379c47d8cdaf45dd520  boot.img
+166263ed563b469f2c3033bd0cdef09d3dfd30f2898476c67dfef11b53db9fc9  vendor_boot.img
 66c461ebed02012fe053472beb865c42e34d2fd5d28881e9fe12f52e94dc065f  vbmeta-stock.img
 ```
 

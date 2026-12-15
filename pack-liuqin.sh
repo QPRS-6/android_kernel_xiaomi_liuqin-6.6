@@ -40,7 +40,7 @@ DO_VENDOR_DLKM="${VENDOR_DLKM:-1}"
 # the eUSB2 PHY problem for several rounds). Permissive mode lets the probe
 # run and report what it actually could not find. Drop the switch once the
 # devicetree is clean.
-BOOT_CMDLINE="${BOOT_CMDLINE:-fw_devlink=permissive loglevel=3 quiet}"
+BOOT_CMDLINE="${BOOT_CMDLINE:-fw_devlink=permissive loglevel=3 quiet printk.devkmsg=on}"
 # The first-stage init only imports the vendor-module handoff wrapper when this
 # boot.img cmdline token is present.  Without it the stock init.rc path runs
 # with incompatible 5.10 vendor modules and the device stops at the logo.

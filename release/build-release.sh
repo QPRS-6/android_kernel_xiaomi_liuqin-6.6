@@ -110,6 +110,7 @@ export LIUQIN_MODULE_STAGE="${DIST_DIR}/stage"
 export LIUQIN_EXTERNAL_MODULES="${MODULES_DIR}"
 export LIUQIN_TOOLCHAIN="${TOOLCHAIN}"
 export LIUQIN_HANDOFF_INIT_RC="${RELEASE_DIR}/boot-final.rc"
+export LIUQIN_FIRST_STAGE_LOAD="${RELEASE_DIR}/first-stage.load"
 export LIUQIN_HANDOFF_SCRIPTS="${RELEASE_DIR}/WCNSS_qcom_cfg.ini:${RELEASE_DIR}/vendor-overlay/audio_policy_configuration.xml:${RELEASE_DIR}/millet_block:${RELEASE_DIR}/millet_mask.sh:${RELEASE_DIR}/crash_dump.rule"
 export LIUQIN_ENABLE_SMCINVOKE=1 LIUQIN_ENABLE_LAUNCH_BOOST=1
 export LIUQIN_FIRST_STAGE_DROP=camera.ko

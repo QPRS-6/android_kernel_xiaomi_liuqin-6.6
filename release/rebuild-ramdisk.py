@@ -202,6 +202,12 @@ def build_preserve(payloads):
 
 
 def main():
+    for required in ("lib/modules/modules.load", "lib/modules/modules.dep",
+                     "lib/modules/modules.alias", "lib/modules/modules.softdep",
+                     "lib/modules/modules.options", "lib/modules/modules.blocklist"):
+        if required not in records:
+            raise ValueError(f"reference ramdisk missing {required}; "
+                             "rerun release/prepare-base.py")
     inventory, stage = make_payloads()
     validate_symbols(inventory)
     for name in ("modules.builtin", "modules.builtin.modinfo", "modules.order"):
@@ -223,11 +229,26 @@ def main():
         name, dependencies = row.split(":")
         generated_rows[Path(name).name] = tuple(Path(dep).name for dep in dependencies.split())
     path = "lib/modules/modules.load"
-    original = [row for row in records[path].data.splitlines()
-                if row and row != KERNEL_MODULE.encode()]
+    first_stage_file = os.environ.get("LIUQIN_FIRST_STAGE_LOAD")
+    if first_stage_file:
+        source_rows = Path(first_stage_file).read_text().splitlines()
+    else:
+        source_rows = [row.decode("ascii") for row in records[path].data.splitlines()
+                       if row and row != KERNEL_MODULE.encode()]
+    original = []
+    seen_load = set()
+    for row in source_rows:
+        row = row.strip()
+        if not row or row == KERNEL_MODULE or row in seen_load:
+            continue
+        seen_load.add(row)
+        original.append(row.encode("ascii"))
     # The preserve module must always run last in first stage, after any
     # explicitly requested first-stage helpers.
-    original.extend(name.encode() for name in first_stage_extra)
+    for name in first_stage_extra:
+        if name not in seen_load:
+            original.append(name.encode("ascii"))
+            seen_load.add(name)
     original.append(KERNEL_MODULE.encode())
     payloads[path] = b"\n".join(original) + b"\n"
     first_stage_drop = os.environ.get("LIUQIN_FIRST_STAGE_DROP", "")
@@ -280,6 +301,11 @@ def main():
         for name in extra_modules:
             deps = " ".join(prefix + dep for dep in generated_rows[name])
             rows.append(f"{prefix}{name}:" + (f" {deps}" if deps else ""))
+        if dep_path == "lib/modules/modules.dep":
+            preserve_deps = generated_rows.get(KERNEL_MODULE, ())
+            if not any(Path(row.split(":", 1)[0]).name == KERNEL_MODULE for row in rows):
+                rows.append(f"{KERNEL_MODULE}:" +
+                            (" " + " ".join(preserve_deps) if preserve_deps else ""))
         payloads[dep_path] = ("\n".join(rows) + "\n").encode("ascii")
         print(f"Dependency rows updated in {dep_path}: {', '.join(changed)}")
     added_aliases = set()

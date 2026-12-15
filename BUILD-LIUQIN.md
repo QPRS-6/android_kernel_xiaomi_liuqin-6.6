@@ -368,7 +368,7 @@ export WORK_DIR=/tmp/opencode/pack-liuqin
 
 默认参数：
 
-- `BOOT_CMDLINE="fw_devlink=permissive loglevel=3 quiet androidboot.init_rc=/dev/liuqin-module-handoff/init.rc"`
+- `BOOT_CMDLINE="fw_devlink=permissive loglevel=3 quiet printk.devkmsg=on androidboot.init_rc=/dev/liuqin-module-handoff/init.rc"`
 - SELinux enforcing
 - 不启用 `console=ttyMSM0` / `console=tty0`
 - 不启用 `USB_SERIAL_CONSOLE`

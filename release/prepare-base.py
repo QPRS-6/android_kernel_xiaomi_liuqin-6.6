@@ -18,7 +18,9 @@ import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "tools/liuqin"))
 
-from prepare_module_handoff import PREFIX, raw_record, read_vendor_newc  # noqa: E402
+from prepare_module_handoff import (  # noqa: E402
+    PREFIX, raw_record, read_vendor_newc, rewrite_dep,
+)
 
 RESOURCES = ("modules.load", "modules.blocklist", "modules.dep",
              "modules.alias", "modules.softdep", "modules.options")
@@ -62,6 +64,8 @@ def main():
 
     if args.adb_key.is_file():
         adb_keys = args.adb_key.read_bytes()
+        if adb_keys and not adb_keys.endswith(b"\n"):
+            adb_keys += b"\n"
     else:
         adb_keys = b""
         print(f"warning: {args.adb_key} not found; release adb will not authenticate")
@@ -77,7 +81,20 @@ def main():
     if not options.endswith(b"\n"):
         options += b"\n"
     options += b"options liuqin_ramdisk_preserve enabled=1\n"
+    # Both the first-stage view and the preserved vendor view need the same
+    # options; in particular enabled=1 is required by the preserve module.
     payloads[f"{PREFIX}/modules.options"] = options
+    payloads["lib/modules/modules.options"] = options
+    # Keep the known-good vendor blocklist available in the preserved view and
+    # retain an empty lib/modules/modules.blocklist record like the release.
+    payloads[f"{PREFIX}/modules.blocklist"] = (here / "modules.blocklist").read_bytes()
+    payloads.setdefault("lib/modules/modules.blocklist", b"")
+    # The stock vendor loader resolves dependencies with absolute paths under
+    # /vendor_dlkm/lib/modules; rewrite the flat 6.6 depmap for that view.
+    module_names = {Path(path).name for path in records
+                    if path.startswith("lib/modules/") and path.endswith(".ko")}
+    payloads[f"{PREFIX}/modules.dep"] = rewrite_dep(
+        records["lib/modules/modules.dep"].data, module_names, None)
     payloads[f"{PREFIX}/init.rc"] = (here / "boot-final.rc").read_bytes()
     payloads[f"{PREFIX}/fstab.qcom"] = records["first_stage_ramdisk/fstab.qcom"].data
     payloads[f"{PREFIX}/adb_keys"] = adb_keys

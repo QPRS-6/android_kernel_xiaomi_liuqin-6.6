@@ -341,40 +341,36 @@ sleep cannot leave the device unable to wake. Screen-off CPU idle/C4 remains
 available. The deepest PSCI domain wake path still needs a separate
 fix/shallow-s2idle experiment before s2idle can be re-enabled.
 
-### Last flashed verified build: fix9-safe
-
-| Item | Value |
-| --- | --- |
-| Kernel | `6.6.144-4k+ #176` (last flashed image; source now builds as `6.6.144-android15-QPRS-4k`) |
-| `boot.img` | `c97a63e36fc149f1ed87ad3c3cb271f0ef7008d5a3ab29cca09200fafe0609de` |
-| `vendor_boot.img` | `c707e881b39dac1876461d404811b32c8d99eeeecc224dac2e98b9209d559a26` |
-| `dwc3-msm.ko` | `eeda11c3fd9f477dedbcca3254859bb89d7bb1200ed6714f3ba5eb12d30de813` |
-| `msm_drm.ko` | `cca1b3676edcab5a86697812fc99b28298f38da3bb32d37e4c6cc23f3bdb531d` |
-| `nt36532.ko` | `f56d7c77de699fa7dd8ab25f7b3638d3cdd17794cc3143090f827869b3d24bea` |
-| `ufs-qcom.ko` | `e6a575398e2ccffff3486d30e0e55900ad68dee1f3c92c42a7a3da51d9f36129` |
-| Verified state | slot `_a`, `verifiedbootstate=green`, KSU built-in root |
-
-### Clean build candidate: fix10-clean (not flashed)
+### Current verified build: fix11 (clean build, flashed)
 
 Full clean rebuild after removing `out/`, `dist/`, the generated base ramdisk
 and all ignored module build objects.  Kernel release is
 `6.6.144-android15-QPRS-4k #176` (exact, no trailing `+`); 422 modules
 (421 vendor/in-tree + preserve) carry the matching vermagic and pass CRC
-checks.  Details and the two clean-build fixes are in
-[`docs/FIXES-20261215.md`](docs/FIXES-20261215.md) section 7.
+checks.  The initial clean candidate (`fix10-clean`) was fixed by restoring
+the dependency-ordered first-stage load list, `modules.options`/`blocklist`,
+and the absolute-path handoff `modules.dep`; details are in
+[`docs/FIXES-20261215.md`](docs/FIXES-20261215.md) section 8.  Flashed and
+confirmed usable on the device.
 
 | Item | Value |
 | --- | --- |
 | Kernel | `6.6.144-android15-QPRS-4k #176` |
-| `boot.img` | `f13f4eab52c207e20718fd6cee1e39463b90ef1ee8db01fc7db9f2e1e03e7208` |
-| `vendor_boot.img` | `aa0016539b3dd4f586a087aa5752f21e86f5ddf69bc0e3ab9686a9cc042f2300` |
+| `boot.img` | `7b8506cfb60735e68ac08945f3e8aee3cb47fbe1d7c6f379c47d8cdaf45dd520` |
+| `vendor_boot.img` | `166263ed563b469f2c3033bd0cdef09d3dfd30f2898476c67dfef11b53db9fc9` |
 | `vbmeta-stock.img` | `66c461ebed02012fe053472beb865c42e34d2fd5d28881e9fe12f52e94dc065f` |
 | `wlan.ko` | `5f0f273e70ccc505d0e9b8d1b8bec49a13f2f7c306a98a187c180c586c51b40b` |
 | `msm_drm.ko` | `a86c639056184895a24b9cfda1055c87fcd2a77ac981757af31711b18508a99b` |
 | `nt36532.ko` | `e1012be3b1cc9f363f23234ffea98728fa5ff627a814e46f2629ede88f3c974e` |
 | `ufs-qcom.ko` | `87aad6443c5194847a214a38308310790dee1202701bcb91d2605515be8c84ec` |
 | `dwc3-msm.ko` | `5a251a22821eabacd9871880c1cee289e9c0b8e1ba7ca0a597bc5e17f70c647a` |
-| State | clean-build verified only; not flashed |
+| `liuqin_ramdisk_preserve.ko` | `adf1a46c88470d2496fe44953c6a12a9e64761ade844e414c2ac8bbeb1545171` |
+| Verified state | slot `_a`, clean build verified, device boot confirmed |
+
+Previous rollback build: fix9-safe (`boot.img`
+`c97a63e36fc149f1ed87ad3c3cb271f0ef7008d5a3ab29cca09200fafe0609de`,
+`vendor_boot.img`
+`c707e881b39dac1876461d404811b32c8d99eeeecc224dac2e98b9209d559a26`).
 
 ## License
 

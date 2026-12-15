@@ -60,21 +60,22 @@ Previous pair for rollback (2026-12-09): `vendor_boot.img`
 two images change between kernel/Wi-Fi iterations; the rollback is the previous
 pair of files.
 
-## Clean build candidate (2026-12-15, not flashed)
+## Verified clean build: fix11 (2026-12-15, flashed)
 
 Kernel `6.6.144-android15-QPRS-4k #176`, built from a cleared build cache
 (`out/`, `dist/`, generated base ramdisk and module build objects removed):
 
 ```
-boot.img         f13f4eab52c207e20718fd6cee1e39463b90ef1ee8db01fc7db9f2e1e03e7208
-vendor_boot.img  aa0016539b3dd4f586a087aa5752f21e86f5ddf69bc0e3ab9686a9cc042f2300
+boot.img         7b8506cfb60735e68ac08945f3e8aee3cb47fbe1d7c6f379c47d8cdaf45dd520
+vendor_boot.img  166263ed563b469f2c3033bd0cdef09d3dfd30f2898476c67dfef11b53db9fc9
 vbmeta-stock.img 66c461ebed02012fe053472beb865c42e34d2fd5d28881e9fe12f52e94dc065f
 ```
 
-This candidate has only been clean-build verified (422 modules, matching
-vermagic, CRC audit, preserve manifest release/build) and has **not** been
-flashed or boot-tested on the device yet.  Never flash the generated 4 KiB
-`dist/vbmeta.img`; only `vbmeta-stock.img` above matches `vbmeta_b`.
+Clean-build verified (422 modules, matching vermagic, CRC audit, preserve
+manifest release/build, ramdisk metadata matching fix9-safe) and booted on the
+device.  The earlier `fix10-clean` pair is defective and must not be flashed.
+Never flash the generated 4 KiB `dist/vbmeta.img`; only `vbmeta-stock.img`
+above matches `vbmeta_b`.
 
 ## Before flashing
 
