@@ -68,21 +68,36 @@ MODULES_DIR=../android_kernel_xiaomi_liuqin-modules \
 
 产物在 `dist/`，哈希在 `dist/SHA256SUMS.release`。
 
-### 2.1 只更新 nt36532/msm_drm 的增量一键构建
+### 2.1 增量更新 nt36532/msm_drm/ufs-qcom 与 ramdisk 配置
 
 已有可用的 6.6 release `vendor_boot.img` 和已构建的 `out/` 时，可以用
-`release/build-vendor-update.sh` 只重编 `nt36532.ko`、`msm_drm.ko`、
-更新 preserve manifest 并重打包 `vendor_boot.img`（不改 `boot.img`、DTB、
-bootconfig 和其他模块）：
+`release/build-vendor-update.sh` 重编 `nt36532.ko`、`msm_drm.ko`、
+`ufs-qcom.ko`，并用 `release/modules.options`、`release/boot-final.rc`
+刷新 ramdisk 中对应配置，更新 preserve manifest 并重打包
+`vendor_boot.img`（不改 `boot.img`、DTB、bootconfig 和其他模块）：
 
 ```bash
 BASE_VENDOR_BOOT=/path/to/previous/vendor_boot.img \
   ./release/build-vendor-update.sh
 ```
 
-产物在 `dist/vendor_boot.img`、`dist/vendor_ramdisk.lz4` 和
-`dist/SHA256SUMS.update`；详见
-[`docs/FIXES-20261215.md`](docs/FIXES-20261215.md#4-一键构建脚本)。
+只打包 UFS/存储/init 调整、保持基础镜像中已验证的触摸/显示模块字节不变时：
+
+```bash
+BASE_VENDOR_BOOT=/path/to/previous/vendor_boot.img \
+REBUILD_TOUCH_DISPLAY=0 \
+  ./release/build-vendor-update.sh
+```
+
+可选环境变量：`MODULES_DIR`、`TOOLCHAIN`、`OUT_DIR`、`DIST_DIR`、
+`REBUILD_TOUCH_DISPLAY`（默认 1，同时重建 `nt36532`/`msm_drm`）、
+`REBUILD_TOUCH`、`REBUILD_DISPLAY`（后两者分别控制触摸/显示模块，默认
+跟随 `REBUILD_TOUCH_DISPLAY`）。需要已有的 `out/`（#176 配置）和完整的
+`liuqin_module_handoff` 基础 ramdisk。产物写入
+`${DIST_DIR}/vendor_boot.img`、`${DIST_DIR}/vendor_ramdisk.lz4` 和
+`${DIST_DIR}/SHA256SUMS.update`；详见
+[`docs/FIXES-20261215.md`](docs/FIXES-20261215.md#4-一键构建脚本) 和
+[`docs/TUNING-20261215.md`](docs/TUNING-20261215.md)。
 
 ## 3. 手动分步
 

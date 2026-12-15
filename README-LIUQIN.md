@@ -101,7 +101,7 @@ Useful environment variables:
 | `OUT_DIR` | `./out` | kernel build directory |
 | `DIST_DIR` | `./dist` | staged artifacts |
 | `CONFIG_SEED` | unset | exact `.config` to feed through `olddefconfig`; the clean3 release seed is tracked in this tree |
-| `LIUQIN_KERNELSU` | `0` | force `CONFIG_KSU=y`; the clean3 seed already enables built-in KernelSU |
+| `LIUQIN_KERNELSU` | `1` | `1`: built-in KernelSU (GKI mode); `0`: clean kernel without KSU; `lkm`: build separate `kernelsu.ko` module |
 | `LIUQIN_DROIDSPACES` | `0` | force the container options; the clean3 seed already enables them |
 | `KBUILD_BUILD_VERSION` | `176` | must stay `176` for the preserve module guard |
 | `MODULES_DIR` | `../android_kernel_xiaomi_sm8450-modules-6.6` | vendor modules |
@@ -303,6 +303,44 @@ Full root cause, verification, image hashes and one-command incremental build
 | `boot.img` | unchanged `ec4d4a9c9d24497649730f5529ee842b865755cb75b7ce96b336394d73aac15d` |
 | `vendor_boot.img` | `1c4deecff39a1db0fb7db9b8e2a0f559cbbc976dd0e27d9174b6c0401fff9f04` |
 | `msm_drm.ko` | `21bb3d2887cbdff7e1183198363b92b14b8cc599a8ca0a249e8ca1fc96626b73` |
+
+## Update 2026-12-15 — performance, deep sleep and shutdown fixes
+
+This update adds the second tuning/standby round on top of the pen/display
+fixes above:
+
+- **Storage/IO/memory**: async UFS cpufreq QoS retry (`FREQ_QOS_MIN` restored
+  when `qcom-cpufreq-hw` probes late), `cpq slice_idle=0`, kernel-default dirty
+  writeback (`dirty_background_ratio=5`, `dirty_ratio=10`,
+  `dirty_writeback_interval=1s`, `dirty_expire_interval=2s`), BBR + `fq`.
+- **CPU/GPU**: `schedutil/rate_limit_us=0` on policy0/4/7; KGSL context debug
+  off; KGSL hot-path debug counters removed; noisy `liuqin:` bring-up logs
+  converted to `dev_dbg/pr_debug`.
+- **Binder**: per-transaction debug log entry recording is gated behind
+  `binder.debug_mask & BINDER_DEBUG_TRANSACTION`; the disabled debug path is
+  inlined so it does not enter the varargs helper. `binder_stats`, binderfs,
+  freeze and oneway-spam behavior are unchanged. Re-enable trace collection
+  with `echo 0x207 > /sys/module/binder/parameters/debug_mask`.
+- **Deep sleep default on**: `persist.sys.deep_sleep.enable=true` in
+  early-init and a `u:r:ksu:s0` oneshot service setting
+  `sec_pc_config_scenario_policies_open=1` at `sys.boot_completed=1`.
+- **Shutdown backlight**: the panel reboot notifier now turns off the external
+  KTZ8866 backlight first (before DRM/DSI teardown) and is registered for every
+  panel; this removes the delayed backlight-off and garbled-frame window on
+  shutdown.
+
+Full tuning/verification record: **[`docs/TUNING-20261215.md`](docs/TUNING-20261215.md)**.
+Root causes, verified hashes and incremental build notes:
+**[`docs/FIXES-20261215.md`](docs/FIXES-20261215.md)**.
+
+| Item | Value |
+| --- | --- |
+| Kernel | `6.6.144-4k+ #176` |
+| `boot.img` | `9bd15249c934e674ced7029f705abebd98ec0a1bea7ee81e7ee8ca1db54c53e2` |
+| `vendor_boot.img` | `c165ec1d2055ec47148a489f9f64936f38b7787604c368fc0233637800b17d99` |
+| `msm_drm.ko` | `cca1b3676edcab5a86697812fc99b28298f38da3bb32d37e4c6cc23f3bdb531d` |
+| `nt36532.ko` | `f56d7c77de699fa7dd8ab25f7b3638d3cdd17794cc3143090f827869b3d24bea` |
+| Verified state | slot `_a`, `verifiedbootstate=green`, KSU built-in root |
 
 ## License
 
