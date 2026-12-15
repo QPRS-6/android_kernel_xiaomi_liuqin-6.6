@@ -234,7 +234,7 @@ DroidSpaces 所需的全部容器选项，正常构建即可：
 ```bash
 CONFIG_SEED=$PWD/arch/arm64/configs/liuqin_clean3_defconfig \
 OUT_DIR=/tmp/opencode/liuqin-release-out DIST_DIR=$PWD/dist \
-LOCALVERSION=+ JOBS=12 ./build-liuqin.sh
+JOBS=12 ./build-liuqin.sh
 ```
 
 - KernelSU：内核内建（`CONFIG_KSU=y`，`KSU_VERSION=32680`），源码在
@@ -269,7 +269,7 @@ cd /path/to/android_kernel_xiaomi_liuqin-6.6
 export CONFIG_SEED=$PWD/arch/arm64/configs/liuqin_clean3_defconfig
 export OUT_DIR=/tmp/opencode/liuqin-release-out
 export DIST_DIR=$PWD/dist/bringup-liuqin-release-rebuild
-export JOBS=12 LOCALVERSION=+
+export JOBS=12
 
 ./build-liuqin.sh
 ```
@@ -445,7 +445,7 @@ dist/bringup-liuqin-release-20261126-final/vendor_ramdisk.lz4
 export CONFIG_SEED=$PWD/arch/arm64/configs/liuqin_clean3_defconfig
 export OUT_DIR=/tmp/opencode/liuqin-full-out
 export MODULES_DIR=../android_kernel_xiaomi_sm8450-modules-6.6
-export JOBS=12 LOCALVERSION=+
+export JOBS=12
 
 PACK=1 ./build-all.sh
 ```

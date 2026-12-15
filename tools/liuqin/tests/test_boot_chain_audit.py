@@ -42,7 +42,7 @@ def vendor_fixture(records, kind=1):
             b"D" * 32 + b"\0" * (page - 32) + bytes(table) + config)
 
 
-RECOVERY_LOG = b"""[0.0] Linux version 6.6.144-4k+ #175
+RECOVERY_LOG = b"""[0.0] Linux version 6.6.144-android15-QPRS-4k #175
 [1.0] Freeing initrd memory: 82576K
 [32.0] init: DM_DEV_STATUS failed for system_ext_a: No such device or address
 [33.0] init: init second stage started!
@@ -158,7 +158,7 @@ audit: enforcing=1 old_enforcing=0
         self.assertFalse(result["data_decryption_confirmed"])
 
     def test_multiple_boots_do_not_merge_route_and_executable_hash_evidence(self):
-        log = RECOVERY_LOG + b"[0.0] Linux version 6.6.144-4k+ #175\n"
+        log = RECOVERY_LOG + b"[0.0] Linux version 6.6.144-android15-QPRS-4k #175\n"
         log += ("liuqin-boot-route: stage=policy-stage path=/system/bin/init sha256=" +
                 audit.INSTALLED_INIT_SHA256 + " bytes=2888936\n").encode()
         result = audit.analyze_console(log)

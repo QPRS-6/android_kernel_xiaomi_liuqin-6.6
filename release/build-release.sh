@@ -28,7 +28,15 @@ TOOLCHAIN="${TOOLCHAIN:-${ROOT_DIR}/toolchains/clang-r510928/bin}"
 OUT_DIR="${OUT_DIR:-${KERNEL_DIR}/out}"
 DIST_DIR="${DIST_DIR:-${KERNEL_DIR}/dist}"
 JOBS="${JOBS:-$(nproc)}"
+# Match the release kernel name and suppress the trailing "+".
+export LOCALVERSION=
 export PATH="${TOOLCHAIN}:${ROOT_DIR}/toolchains/local/bin:${PATH}"
+
+# Keep the verified production module inventory in vendor_boot.  The current
+# clean3 defconfig also builds KUnit/unit-test and debug-only modules; they
+# are compiled and validated by the kernel build but were never shipped in the
+# validated release ramdisk, so leave them out of the first-stage module set.
+PRODUCTION_EXCLUDE="synaptics_tcm_reflash.ko clk-gate_test.ko clk_test.ko debugcc-waipio.ko dev_addr_lists_test.ko ext4-inode-test.ko fat_test.ko f_fs_ipc_log.ko hid-uclogic-test.ko iio-test-format.ko input_test.ko kunit-example-test.ko kunit.ko kunit-test.ko lib_test.ko msm_show_epoch.ko msm_show_resume_irq.ko pstore_blk.ko pstore_zone.ko qcom_iommu_debug.ko rdbg.ko regmap-kunit.ko soc-topology-test.ko soc-utils-test.ko time_test.ko"
 
 msg() { printf '\033[1;32m==>\033[0m %s\n' "$*"; }
 die() { printf '\033[1;31m!!!\033[0m %s\n' "$*" >&2; exit 1; }
@@ -55,10 +63,10 @@ for opt in KASAN KFENCE UBSAN SLUB_DEBUG SLUB_DEBUG_ON INIT_ON_ALLOC_DEFAULT_ON 
 done
 scripts/config --file "${OUT_DIR}/.config" -e SCHED_DEBUG
 scripts/config --file "${OUT_DIR}/.config" -e BTFM_SLIM
-make O="${OUT_DIR}" ARCH=arm64 LLVM=1 KBUILD_BUILD_VERSION=176 olddefconfig
+make O="${OUT_DIR}" ARCH=arm64 LLVM=1 KBUILD_BUILD_VERSION=176 LOCALVERSION= olddefconfig
 
 msg "building Image + in-tree modules"
-make O="${OUT_DIR}" ARCH=arm64 LLVM=1 KBUILD_BUILD_VERSION=176 \
+make O="${OUT_DIR}" ARCH=arm64 LLVM=1 KBUILD_BUILD_VERSION=176 LOCALVERSION= \
      Image modules -j"${JOBS}"
 cp "${OUT_DIR}/arch/arm64/boot/Image" "${DIST_DIR}/Image"
 if [ "${LIUQIN_KERNELSU:-0}" = lkm ] &&
@@ -71,18 +79,23 @@ MODULES_DIR="${MODULES_DIR}" OUT_DIR="${OUT_DIR}" DIST_DIR="${DIST_DIR}" \
 	JOBS="${JOBS}" "${KERNEL_DIR}/build-vendor.sh"
 
 msg "building wlan.ko and lb.ko"
-make -C "${KERNEL_DIR}" O="${OUT_DIR}" ARCH=arm64 LLVM=1 KCFLAGS=-Wno-error \
+# QCA6490 is the WCN6856 PCIe id (0x1103) on liuqin; kiwi_v2 targets a
+# different id and is rejected by the firmware.  CONFIG_QCA_CLD_WLAN=m is
+# needed by qcacld's Kbuild so the external module actually emits wlan.ko.
+make -C "${KERNEL_DIR}" O="${OUT_DIR}" ARCH=arm64 LLVM=1 LOCALVERSION= KCFLAGS=-Wno-error \
      -j"${JOBS}" M="${MODULES_DIR}/qcom/opensource/wlan/qcacld-3.0" \
      MODNAME=wlan WLAN_ROOT="${MODULES_DIR}/qcom/opensource/wlan/qcacld-3.0" \
-     WLAN_PROFILE=default modules
-make -C "${KERNEL_DIR}" O="${OUT_DIR}" ARCH=arm64 LLVM=1 \
+     WLAN_PROFILE=default CONFIG_CNSS_QCA6490=y CONFIG_QCA_CLD_WLAN=m modules
+[ -f "${MODULES_DIR}/qcom/opensource/wlan/qcacld-3.0/wlan.ko" ] ||
+	die "wlan.ko was not produced (check CONFIG_QCA_CLD_WLAN=m)"
+make -C "${KERNEL_DIR}" O="${OUT_DIR}" ARCH=arm64 LLVM=1 LOCALVERSION= \
      KBUILD_BUILD_VERSION=176 -j"${JOBS}" \
      M="${MODULES_DIR}/qcom/opensource/launch-boost" modules
 
 msg "staging the normal vendor ramdisk (stock fstab/AVB + all 6.6 modules)"
 # msm_drm/msm_kgsl/msm-mmrm are ABI-verified and required by the release.
 STOCK_DIR="${STOCK_DIR}" MODULES_DIR="${MODULES_DIR}" OUT_DIR="${OUT_DIR}" \
-	DIST_DIR="${DIST_DIR}" EXCLUDE="synaptics_tcm_reflash.ko" \
+	DIST_DIR="${DIST_DIR}" EXCLUDE="${PRODUCTION_EXCLUDE}" \
 	"${KERNEL_DIR}/build-vendor.sh" ramdisk
 
 msg "adding the fixed handoff metadata and adb key to the base ramdisk"

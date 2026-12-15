@@ -368,7 +368,7 @@ def make_plan(module_dir, vendor_source, handoff_module=None, kernel_copy=False,
     return files
 
 
-def manifest_header(files, release="6.6.144-4k+", build=164):
+def manifest_header(files, release="6.6.144-android15-QPRS-4k", build=164):
     if re.fullmatch(r"[A-Za-z0-9_.+-]+", release) is None or type(build) is not int or build < 1:
         raise ValueError("invalid fixed helper kernel identity")
     size = sum(len(file.data) for file in files) + 8 * 1024 * 1024
@@ -406,7 +406,7 @@ def validate_kernel_copy_config(config):
     return values
 
 
-def write_plan(files, output, release="6.6.144-4k+", build=164):
+def write_plan(files, output, release="6.6.144-android15-QPRS-4k", build=164):
     # Reject malformed fixed helpers before creating a partial output plan.
     header = manifest_header(files, release, build)
     for file in files:

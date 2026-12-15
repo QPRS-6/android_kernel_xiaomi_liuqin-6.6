@@ -105,7 +105,7 @@ REBUILD_TOUCH_DISPLAY=0 \
 
 ```bash
 export CONFIG_SEED="$PWD/arch/arm64/configs/liuqin_clean3_defconfig"
-sha256sum "$CONFIG_SEED"   # ed9f62aab90ada29c86573367c45a7379a57cadb37f39e18253108b3b9b4bbc5
+sha256sum "$CONFIG_SEED"   # aa0d5ecce582e23ccdb036759c9f9942a352b2b6576ca49f8cc37f63a31d80cf
 ./build-liuqin.sh config
 
 for opt in KASAN KFENCE UBSAN SLUB_DEBUG SLUB_DEBUG_ON \
@@ -114,17 +114,17 @@ for opt in KASAN KFENCE UBSAN SLUB_DEBUG SLUB_DEBUG_ON \
 done
 scripts/config --file out/.config -e SCHED_DEBUG
 scripts/config --file out/.config -e BTFM_SLIM
-make O=out ARCH=arm64 LLVM=1 KBUILD_BUILD_VERSION=176 olddefconfig
-make O=out ARCH=arm64 LLVM=1 KBUILD_BUILD_VERSION=176 Image modules -j"$(nproc)"
+make O=out ARCH=arm64 LLVM=1 KBUILD_BUILD_VERSION=176 LOCALVERSION= olddefconfig
+make O=out ARCH=arm64 LLVM=1 KBUILD_BUILD_VERSION=176 LOCALVERSION= Image modules -j"$(nproc)"
 cp out/arch/arm64/boot/Image dist/Image
 
 MODULES_DIR=../android_kernel_xiaomi_liuqin-modules ./build-vendor.sh
 
-make -C . O=out ARCH=arm64 LLVM=1 KCFLAGS=-Wno-error -j"$(nproc)" \
+make -C . O=out ARCH=arm64 LLVM=1 LOCALVERSION= KCFLAGS=-Wno-error -j"$(nproc)" \
   M=../android_kernel_xiaomi_liuqin-modules/qcom/opensource/wlan/qcacld-3.0 \
   MODNAME=wlan WLAN_ROOT=../android_kernel_xiaomi_liuqin-modules/qcom/opensource/wlan/qcacld-3.0 \
-  WLAN_PROFILE=default modules
-make -C . O=out ARCH=arm64 LLVM=1 KBUILD_BUILD_VERSION=176 -j"$(nproc)" \
+  WLAN_PROFILE=default CONFIG_CNSS_QCA6490=y CONFIG_QCA_CLD_WLAN=m modules
+make -C . O=out ARCH=arm64 LLVM=1 LOCALVERSION= KBUILD_BUILD_VERSION=176 -j"$(nproc)" \
   M=../android_kernel_xiaomi_liuqin-modules/qcom/opensource/launch-boost modules
 
 STOCK_DIR=../incoming/liuqin EXCLUDE="synaptics_tcm_reflash.ko" \
@@ -186,6 +186,15 @@ adb shell dmesg | grep -i 'liuqin\|nt36532\|LDAC'
 ```
 
 ## 6. 当前 release 哈希
+
+2026-12-15 干净编译候选（未刷入；完整重建后 422 模块匹配
+`6.6.144-android15-QPRS-4k`，详见 `docs/FIXES-20261215.md` 第 7 节）：
+
+```text
+f13f4eab52c207e20718fd6cee1e39463b90ef1ee8db01fc7db9f2e1e03e7208  boot.img
+aa0016539b3dd4f586a087aa5752f21e86f5ddf69bc0e3ab9686a9cc042f2300  vendor_boot.img
+66c461ebed02012fe053472beb865c42e34d2fd5d28881e9fe12f52e94dc065f  vbmeta-stock.img
+```
 
 2026-12-15 增量更新（基于 2026-12-10 镜像替换 `msm_drm.ko`/更新 preserve
 manifest，`boot.img` 保持 #176 不变；详情见

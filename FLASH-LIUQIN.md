@@ -12,7 +12,7 @@ NVT touch driver and `TMPFS_XATTR`. Use the checked-in clean3 seed:
 
 ```bash
 export CONFIG_SEED=$PWD/arch/arm64/configs/liuqin_clean3_defconfig
-export JOBS=12 LOCALVERSION=+
+export JOBS=12
 ./build-all.sh
 ./pack-liuqin.sh --no-vendor-dlkm
 ```
@@ -59,6 +59,22 @@ Previous pair for rollback (2026-12-09): `vendor_boot.img`
 `vendor_boot.img` carries the 6.6 modules and the handoff `init.rc`.  Only these
 two images change between kernel/Wi-Fi iterations; the rollback is the previous
 pair of files.
+
+## Clean build candidate (2026-12-15, not flashed)
+
+Kernel `6.6.144-android15-QPRS-4k #176`, built from a cleared build cache
+(`out/`, `dist/`, generated base ramdisk and module build objects removed):
+
+```
+boot.img         f13f4eab52c207e20718fd6cee1e39463b90ef1ee8db01fc7db9f2e1e03e7208
+vendor_boot.img  aa0016539b3dd4f586a087aa5752f21e86f5ddf69bc0e3ab9686a9cc042f2300
+vbmeta-stock.img 66c461ebed02012fe053472beb865c42e34d2fd5d28881e9fe12f52e94dc065f
+```
+
+This candidate has only been clean-build verified (422 modules, matching
+vermagic, CRC audit, preserve manifest release/build) and has **not** been
+flashed or boot-tested on the device yet.  Never flash the generated 4 KiB
+`dist/vbmeta.img`; only `vbmeta-stock.img` above matches `vbmeta_b`.
 
 ## Before flashing
 

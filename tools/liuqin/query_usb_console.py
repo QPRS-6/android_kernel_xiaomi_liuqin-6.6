@@ -149,7 +149,7 @@ def validate_identity(text, expected_build):
         raise ValueError("shell product/slot identity does not match liuqin slot a")
     if fields.get("uid") not in ("0", "2000"):
         raise ValueError("unexpected Android console user; no escalation attempted")
-    if not re.search(r"\b6\.6\.144-4k\+\s+#" + str(expected_build) + r"\b", fields.get("kernel", "")):
+    if not re.search(r"\b6\.6\.144-android15-QPRS-4k\s+#" + str(expected_build) + r"\b", fields.get("kernel", "")):
         raise ValueError("shell kernel build differs from the approved diagnostic kernel")
     return fields
 

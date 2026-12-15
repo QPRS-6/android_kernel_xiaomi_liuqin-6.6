@@ -77,7 +77,7 @@ class DisplayStateQueryTests(fixtures.FsPreflightQueryTests):
 
     def test_nonce_guard_still_requires_exact_device_build_and_uid(self):
         with self.assertRaises(ValueError):
-            display.framing.validate_identity("uid=0\ndevice=liuqin\nslot=_b\nkernel=6.6.144-4k+ #176", 176)
+            display.framing.validate_identity("uid=0\ndevice=liuqin\nslot=_b\nkernel=6.6.144-android15-QPRS-4k #176", 176)
 
     def test_original_query_prompt_parser_is_not_mutated(self):
         import query_usb_console

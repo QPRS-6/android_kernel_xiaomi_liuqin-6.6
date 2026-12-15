@@ -53,7 +53,7 @@ class RegistryQueryTests(unittest.TestCase):
             name = "guard" if self.read_count == 2 else query.QUERIES[self.read_count - 3][0]
             if name == "guard":
                 content = (f"uid={self.guard_uid}\ndevice=liuqin\nslot=_a\n"
-                           f"kernel=Linux localhost 6.6.144-4k+ #{self.guard_build} SMP PREEMPT timestamp aarch64")
+                           f"kernel=Linux localhost 6.6.144-android15-QPRS-4k #{self.guard_build} SMP PREEMPT timestamp aarch64")
             else:
                 content = "synthetic registry/log metadata"
                 if name not in self.missing_status:

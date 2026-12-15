@@ -49,7 +49,7 @@ class DisplayFramedQueryTests(unittest.TestCase):
         if name == "guard":
             self.assertIsNone(boot_id)
             payload = (f"uid={self.uid}\ndevice={self.device}\nslot={self.slot}\n"
-                       f"kernel=Linux localhost 6.6.144-4k+ #{self.build} SMP PREEMPT timestamp aarch64\n"
+                       f"kernel=Linux localhost 6.6.144-android15-QPRS-4k #{self.build} SMP PREEMPT timestamp aarch64\n"
                        f"enforcing={self.enforcing}").encode()
         else:
             self.assertEqual(boot_id, BOOT)

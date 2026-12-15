@@ -192,7 +192,7 @@ def build_preserve(payloads):
     (preserve / "manifest.h").write_bytes(manifest_header(files, release=release, build=176))
     subprocess.run(
         ["make", "-C", kernel, f"O={out}", f"M={preserve}", "ARCH=arm64", "LLVM=1",
-         "KBUILD_BUILD_VERSION=176", "LOCALVERSION=+", "modules"],
+         "KBUILD_BUILD_VERSION=176", "LOCALVERSION=", "modules"],
         env={**os.environ, "PATH": str(toolchain) + ":" + os.environ["PATH"]}, check=True,
     )
     module = preserve / KERNEL_MODULE
@@ -315,10 +315,16 @@ def main():
         else:
             rebuilt.extend(record.raw)
     next_ino = max(record.header.ino for record in archive.members) + 1
-    for ino, name in enumerate(extra_modules, next_ino):
-        path = f"lib/modules/{name}"
-        rebuilt.extend(raw_record(path, payloads[path], ino, 0o100644))
-    for ino, (path, data) in enumerate(handoff_extra.items(), next_ino + len(extra_modules)):
+    added = [(f"lib/modules/{name}", payloads[f"lib/modules/{name}"])
+             for name in extra_modules]
+    preserve_path = f"lib/modules/{KERNEL_MODULE}"
+    if preserve_path not in records:
+        # A clean base ramdisk built from stock has no preserve module yet;
+        # it must still be appended so the handoff manifest is checked in
+        # first-stage init.
+        added.append((preserve_path, payloads[preserve_path]))
+    added.extend(handoff_extra.items())
+    for ino, (path, data) in enumerate(added, next_ino):
         rebuilt.extend(raw_record(path, data, ino, 0o100644))
     rebuilt.extend(source[archive.trailer.offset:])
     output = dist / "vendor-rebuilt.cpio"
@@ -328,7 +334,11 @@ def main():
         record = validated[entry.source[1:]]
         assert hashlib.sha256(record.data).digest() == hashlib.sha256(entry.data).digest()
         assert record.header.uid == 0 and record.header.nlink == 1
-    assert set(validated) == set(records) | {f"lib/modules/{name}" for name in extra_modules} | set(handoff_extra)
+    expected_paths = (set(records) | {f"lib/modules/{name}" for name in extra_modules}
+                      | set(handoff_extra))
+    if preserve_path not in records:
+        expected_paths.add(preserve_path)
+    assert set(validated) == expected_paths
     assert validated["lib/modules/modules.load"].data.splitlines()[-1] == KERNEL_MODULE.encode()
     subprocess.run(["lz4", "-f", "-l", "-12", "--quiet", output,
                     dist / "vendor_ramdisk.lz4"], check=True)

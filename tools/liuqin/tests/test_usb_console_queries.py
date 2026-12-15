@@ -19,7 +19,7 @@ from capture_usb_console import Console
 class UsbConsoleQueryTests(unittest.TestCase):
     def identity(self, device="liuqin", slot="_a", uid="2000", build=164):
         return (f"uid={uid}\ndevice={device}\nslot={slot}\n"
-                f"kernel=Linux localhost 6.6.144-4k+ #{build} SMP PREEMPT timestamp aarch64\n")
+                f"kernel=Linux localhost 6.6.144-android15-QPRS-4k #{build} SMP PREEMPT timestamp aarch64\n")
 
     def test_expected_product_slot_build_and_shell_user(self):
         fields = query.validate_identity(self.identity(), 164)
@@ -30,7 +30,7 @@ class UsbConsoleQueryTests(unittest.TestCase):
     def test_wrong_or_incomplete_identity_refused(self):
         for text in (self.identity(device="other"), self.identity(slot="_b"),
                      self.identity(uid="12345"), self.identity(build=163),
-                     self.identity().replace("6.6.144-4k+", "5.10.0"), ""):
+                     self.identity().replace("6.6.144-android15-QPRS-4k", "5.10.0"), ""):
             with self.subTest(text=text), self.assertRaises(ValueError):
                 query.validate_identity(text, 164)
 

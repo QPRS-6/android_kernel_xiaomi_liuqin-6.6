@@ -28,6 +28,10 @@ set -euo pipefail
 KERNEL_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 cd "${KERNEL_DIR}"
 
+# Release name is fixed by CONFIG_LOCALVERSION and an explicitly empty
+# LOCALVERSION, which suppresses scripts/setlocalversion's trailing "+".
+export LOCALVERSION=
+
 DEVICE="${DEVICE:-liuqin}"
 JOBS="${JOBS:-$(nproc)}"
 OUT_DIR="${OUT_DIR:-${KERNEL_DIR}/out}"
@@ -61,7 +65,7 @@ FRAGMENTS=(
 	"${CONFIG_DIR}/vendor/${DEVICE}_GKI.config"
 )
 
-MAKE_ARGS=(O="${OUT_DIR}" ARCH=arm64 LLVM=1 KBUILD_BUILD_VERSION="${KBUILD_BUILD_VERSION}")
+MAKE_ARGS=(O="${OUT_DIR}" ARCH=arm64 LLVM=1 KBUILD_BUILD_VERSION="${KBUILD_BUILD_VERSION}" LOCALVERSION=)
 
 # Base device trees of the SM8475 platform (dtbo overlays are applied on these).
 BASE_DTBS=(

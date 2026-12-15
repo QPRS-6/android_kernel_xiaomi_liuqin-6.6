@@ -158,7 +158,7 @@ class ModuleHandoffTests(unittest.TestCase):
     def test_fixed_manifest_hashes_paths_labels_and_identity(self):
         files = self.plan()
         header = handoff.manifest_header(files).decode()
-        self.assertIn('#define HANDOFF_KERNEL_RELEASE "6.6.144-4k+"', header)
+        self.assertIn('#define HANDOFF_KERNEL_RELEASE "6.6.144-android15-QPRS-4k"', header)
         self.assertIn('#define HANDOFF_KERNEL_BUILD "#164"', header)
         self.assertIn("u:object_r:vendor_configs_file:s0", header)
         for file in files:

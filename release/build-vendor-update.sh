@@ -40,6 +40,9 @@ KERNEL_DIR="$(dirname "${RELEASE_DIR}")"
 ROOT_DIR="$(dirname "${KERNEL_DIR}")"
 cd "${KERNEL_DIR}"
 
+# Match the release kernel name and suppress the trailing "+".
+export LOCALVERSION=
+
 MODULES_DIR="${MODULES_DIR:-${ROOT_DIR}/android_kernel_xiaomi_liuqin-modules}"
 TOOLCHAIN="${TOOLCHAIN:-${ROOT_DIR}/toolchains/clang-r510928/bin}"
 if [ ! -x "${TOOLCHAIN}/clang" ] && [ -x "${ROOT_DIR}/../toolchains/clang-r510928/bin/clang" ]; then
@@ -308,7 +311,7 @@ cp "${KERNEL_DIR}/tools/liuqin/module_handoff/kernel/Makefile" "${WORK}/preserve
 
 msg "rebuilding liuqin_ramdisk_preserve.ko with the updated manifest"
 OUT_DIR="${OUT_DIR}" make -C "${KERNEL_DIR}" O="${OUT_DIR}" ARCH=arm64 LLVM=1 \
-	KBUILD_BUILD_VERSION=176 LOCALVERSION=+ M="${WORK}/preserve" \
+	KBUILD_BUILD_VERSION=176 LOCALVERSION= M="${WORK}/preserve" \
 	KBUILD_EXTRA_SYMBOLS="${WORK}/derived.symvers" modules
 "${TOOLCHAIN}/llvm-strip" --strip-debug \
 	-o "${WORK}/new/liuqin_ramdisk_preserve.ko" \

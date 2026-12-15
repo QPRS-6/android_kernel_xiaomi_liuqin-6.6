@@ -49,7 +49,7 @@ class QseecomContractQueryTests(unittest.TestCase):
 
     def guard(self, build=176, uid="2000"):
         return (f"uid={uid}\ndevice=liuqin\nslot=_a\n"
-                f"kernel=Linux localhost 6.6.144-4k+ #{build} SMP PREEMPT timestamp aarch64")
+                f"kernel=Linux localhost 6.6.144-android15-QPRS-4k #{build} SMP PREEMPT timestamp aarch64")
 
     def write(self, fd, data, report):
         self.assertEqual(fd, 42)

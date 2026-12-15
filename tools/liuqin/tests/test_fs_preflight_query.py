@@ -46,7 +46,7 @@ class FsPreflightQueryTests(unittest.TestCase):
             name = "guard" if self.count == 2 else query.QUERIES[self.count - 3][0]
             if name == "guard":
                 content = (f"uid={self.uid}\ndevice=liuqin\nslot=_a\n"
-                           f"kernel=Linux localhost 6.6.144-4k+ #{self.build} SMP PREEMPT timestamp aarch64")
+                           f"kernel=Linux localhost 6.6.144-android15-QPRS-4k #{self.build} SMP PREEMPT timestamp aarch64")
             else:
                 content = "synthetic read-only output\n" + query.framing.marker("nonce", name + "_STATUS") + "=" + str(self.codes.get(name, 0))
             text = query.framing.marker("nonce", name + "_BEGIN") + "\n" + content + "\n" + query.framing.marker("nonce", name + "_END") + "\n"

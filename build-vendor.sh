@@ -25,6 +25,7 @@ STOCK_DIR="${STOCK_DIR:-${KERNEL_DIR}/../incoming/liuqin}"
 QCOM="${MODULES_DIR}/qcom/opensource"
 JOBS="${JOBS:-$(nproc)}"
 KVER=$(cat "${OUT_DIR}/include/config/kernel.release" 2>/dev/null || echo unknown)
+export LOCALVERSION=
 STAGE="${DIST_DIR}/vendor_dlkm"
 
 msg() { printf '\033[1;32m==>\033[0m %s\n' "$*"; }
@@ -38,7 +39,7 @@ export PATH="${TOOLCHAIN_BIN}:${TOOLCHAIN_ROOT}/local/bin:${PATH}"
 
 # vendor code does not survive CONFIG_WERROR, and KBUILD_EXTRA_SYMBOLS wires the
 # cross component symbol dependencies (camera/display/... need mmrm).
-KMAKE=(make -C "${KERNEL_DIR}" O="${OUT_DIR}" ARCH=arm64 LLVM=1
+KMAKE=(make -C "${KERNEL_DIR}" O="${OUT_DIR}" ARCH=arm64 LLVM=1 LOCALVERSION=
 	KCFLAGS=-Wno-error -j"${JOBS}" modules)
 
 build_mmrm() {
@@ -65,7 +66,7 @@ build_audio() {
 build_video() {
 	msg "video-driver"
 	# Use real WAIPIO/IRIS2 configuration and retain compiler/modpost checks.
-	make -C "${KERNEL_DIR}" O="${OUT_DIR}" ARCH=arm64 LLVM=1 \
+	make -C "${KERNEL_DIR}" O="${OUT_DIR}" ARCH=arm64 LLVM=1 LOCALVERSION= \
 		M="${QCOM}/video-driver" VIDEO_ROOT="${QCOM}/video-driver" \
 		KBUILD_EXTRA_SYMBOLS="${QCOM}/mmrm-driver/Module.symvers" \
 		-j"${JOBS}" modules
