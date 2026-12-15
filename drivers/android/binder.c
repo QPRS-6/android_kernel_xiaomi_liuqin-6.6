@@ -136,19 +136,27 @@ static int binder_set_stop_on_user_error(const char *val,
 module_param_call(stop_on_user_error, binder_set_stop_on_user_error,
 	param_get_int, &binder_stop_on_user_error, 0644);
 
-static __printf(2, 3) void binder_debug(int mask, const char *format, ...)
+static __printf(1, 2) void __binder_debug(const char *format, ...)
 {
 	struct va_format vaf;
 	va_list args;
 
-	if (binder_debug_mask & mask) {
-		va_start(args, format);
-		vaf.va = &args;
-		vaf.fmt = format;
-		pr_info_ratelimited("%pV", &vaf);
-		va_end(args);
-	}
+	va_start(args, format);
+	vaf.va = &args;
+	vaf.fmt = format;
+	pr_info_ratelimited("%pV", &vaf);
+	va_end(args);
 }
+
+/*
+ * Keep the disabled debug paths cheap: only evaluate/format the message when
+ * the corresponding debug mask bit is set.
+ */
+#define binder_debug(mask, format, ...)					\
+	do {								\
+		if (unlikely(binder_debug_mask & (mask)))		\
+			__binder_debug(format, ##__VA_ARGS__);		\
+	} while (0)
 
 #define binder_txn_error(x...) \
 	binder_debug(BINDER_DEBUG_FAILED_TRANSACTION, x)
@@ -3233,15 +3241,24 @@ static void binder_transaction(struct binder_proc *proc,
 	INIT_LIST_HEAD(&sgc_head);
 	INIT_LIST_HEAD(&pf_head);
 
-	e = binder_transaction_log_add(&binder_transaction_log);
-	e->debug_id = t_debug_id;
-	e->call_type = reply ? 2 : !!(tr->flags & TF_ONE_WAY);
-	e->from_proc = proc->pid;
-	e->from_thread = thread->pid;
-	e->target_handle = tr->target.handle;
-	e->data_size = tr->data_size;
-	e->offsets_size = tr->offsets_size;
-	strscpy(e->context_name, proc->context->name, BINDERFS_MAX_NAME);
+	/*
+	 * The debug transaction log records every transaction and zeroes a
+	 * large entry on the hot path.  Only collect it when transaction
+	 * tracing is explicitly enabled via binder.debug_mask.
+	 */
+	if (binder_debug_mask & BINDER_DEBUG_TRANSACTION) {
+		e = binder_transaction_log_add(&binder_transaction_log);
+		e->debug_id = t_debug_id;
+		e->call_type = reply ? 2 : !!(tr->flags & TF_ONE_WAY);
+		e->from_proc = proc->pid;
+		e->from_thread = thread->pid;
+		e->target_handle = tr->target.handle;
+		e->data_size = tr->data_size;
+		e->offsets_size = tr->offsets_size;
+		strscpy(e->context_name, proc->context->name, BINDERFS_MAX_NAME);
+	} else {
+		e = NULL;
+	}
 
 	binder_inner_proc_lock(proc);
 	binder_set_extended_error(&thread->ee, t_debug_id, BR_OK, 0);
@@ -3358,7 +3375,8 @@ static void binder_transaction(struct binder_proc *proc,
 			return_error_line = __LINE__;
 			goto err_dead_binder;
 		}
-		e->to_node = target_node->debug_id;
+		if (e)
+			e->to_node = target_node->debug_id;
 		if (WARN_ON(proc == target_proc)) {
 			binder_txn_error("%d:%d self transactions not allowed\n",
 				thread->pid, proc->pid);
@@ -3437,9 +3455,11 @@ static void binder_transaction(struct binder_proc *proc,
 		}
 		binder_inner_proc_unlock(proc);
 	}
-	if (target_thread)
-		e->to_thread = target_thread->pid;
-	e->to_proc = target_proc->pid;
+	if (e) {
+		if (target_thread)
+			e->to_thread = target_thread->pid;
+		e->to_proc = target_proc->pid;
+	}
 
 	/* TODO: reuse incoming transaction for reply */
 	t = kzalloc(sizeof(*t), GFP_KERNEL);
@@ -3982,7 +4002,8 @@ static void binder_transaction(struct binder_proc *proc,
 	 * of log entry
 	 */
 	smp_wmb();
-	WRITE_ONCE(e->debug_id_done, t_debug_id);
+	if (e)
+		WRITE_ONCE(e->debug_id_done, t_debug_id);
 	return;
 
 err_dead_proc_or_thread:
@@ -4044,7 +4065,7 @@ err_invalid_target_handle:
 	if (target_proc)
 		binder_proc_dec_tmpref(target_proc);
 
-	{
+	if (e) {
 		struct binder_transaction_log_entry *fe;
 
 		e->return_error = return_error;
