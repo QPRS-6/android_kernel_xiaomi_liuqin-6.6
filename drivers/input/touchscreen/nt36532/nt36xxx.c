@@ -2341,9 +2341,7 @@ static irqreturn_t nvt_ts_work_func(int irq, void *data)
 			pen_format_id = point_data[66];
 			nvt_ts_pen_gesture_report(pen_format_id);
 		}
-		mutex_unlock(&ts->lock);
-		lpm_disable_for_dev(false, 0x1);
-		return IRQ_HANDLED;
+		goto XFER_ERROR;
 	}
 #endif
 
