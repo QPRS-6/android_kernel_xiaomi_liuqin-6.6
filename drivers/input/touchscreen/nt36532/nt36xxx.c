@@ -165,7 +165,6 @@ static void dsi_panel_doubleclick_enable(bool on)
 		pr_info("[NVT-ts] display doubleclick hook missing\n");
 	}
 }
-static inline void touch_irq_boost(void) { }
 static inline void lpm_disable_for_dev(bool on, char event_dev) { }
 
 uint32_t ENG_RST_ADDR  = 0x7FFF80;
@@ -2246,7 +2245,6 @@ static irqreturn_t nvt_ts_work_func(int irq, void *data)
 	}
 #endif
 
-	touch_irq_boost();
 	lpm_disable_for_dev(true, 0x1);
 
 	/* start pm_qos low-latency request for touch-irq */
