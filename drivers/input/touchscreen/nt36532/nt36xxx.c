@@ -2249,6 +2249,9 @@ static irqreturn_t nvt_ts_work_func(int irq, void *data)
 	touch_irq_boost();
 	lpm_disable_for_dev(true, 0x1);
 
+	/* start pm_qos low-latency request for touch-irq */
+	cpu_latency_qos_add_request(&ts->pm_qos_req_irq, 0);
+
 	mutex_lock(&ts->lock);
 	/* While suspended only the gesture packet is expected: panel_on and
 	 * firmware_loaded are intentionally cleared there, so the normal
@@ -2566,6 +2569,10 @@ XFER_ERROR:
 
 	mutex_unlock(&ts->lock);
 	lpm_disable_for_dev(false, 0x1);
+
+	/* stop pm_qos low-latency request for touch-irq */
+	cpu_latency_qos_remove_request(&ts->pm_qos_req_irq);
+
 	return IRQ_HANDLED;
 }
 

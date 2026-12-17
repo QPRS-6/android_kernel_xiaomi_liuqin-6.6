@@ -25,6 +25,7 @@
 #include <linux/uaccess.h>
 #include <linux/version.h>
 #include <linux/power_supply.h>
+#include <linux/pm_qos.h>
 
 #ifdef CONFIG_HAS_EARLYSUSPEND
 #include <linux/earlysuspend.h>
@@ -202,6 +203,8 @@ struct nvt_ts_data {
 	struct mutex power_supply_lock;
 	struct work_struct power_supply_work;
 	struct notifier_block power_supply_notifier;
+	/* pm_qos low-latency request struct */
+	struct pm_qos_request pm_qos_req_irq;
 	int is_usb_exist;
 	int db_wakeup;
 #if defined(NVT_PEN_CONNECT_STRATEGY)
