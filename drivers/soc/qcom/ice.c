@@ -18,7 +18,6 @@
 #include <linux/platform_device.h>
 #include <linux/string.h>
 #include <linux/xarray.h>
-#include <linux/liuqin_probe_trace.h>
 #if IS_ENABLED(CONFIG_QTI_HW_KEY_MANAGER_V1)
 #include "hwkm_v1.h"
 #endif
@@ -264,10 +263,6 @@ static int qcom_ice_wait_bist_status(struct qcom_ice *ice)
 				 QCOM_ICE_HWKM_BIST_DONE_V1_VAL :
 				 QCOM_ICE_HWKM_BIST_DONE_V2_VAL;
 		regval = qcom_ice_hwkm_readl(ice, QCOM_ICE_REG_HWKM_TZ_KM_STATUS);
-		if (liuqin_probe_trace)
-			dev_info(ice->dev,
-				 "liuqin-init-trace: hwkm-bist status=%#x expected=%#x\n",
-				 regval, bist_done_val);
 		if (regval != bist_done_val) {
 			dev_err(ice->dev, "HWKM BIST error: status=%#x expected=%#x\n",
 				regval, bist_done_val);
@@ -336,30 +331,17 @@ int qcom_ice_enable(struct qcom_ice *ice)
 	int err;
 
 	ice->hwkm_init_complete = false;
-	liuqin_probe_enter(ice->dev, "ice-enable");
 	qcom_ice_low_power_mode_enable(ice);
 	qcom_ice_optimization_enable(ice);
 
-	liuqin_probe_enter(ice->dev, "ice-enable-mode");
 	qcom_ice_enable_standard_mode(ice);
-	liuqin_probe_return_void(ice->dev, "ice-enable-mode");
 
-	liuqin_probe_enter(ice->dev, "ice-enable-bist");
 	err = qcom_ice_wait_bist_status(ice);
-	liuqin_probe_return(ice->dev, "ice-enable-bist", err);
 	if (err) {
-		liuqin_probe_return(ice->dev, "ice-enable", err);
 		return err;
 	}
 
-	liuqin_probe_enter(ice->dev, "ice-enable-hwkm-registers");
 	qcom_ice_hwkm_init(ice);
-	liuqin_probe_return_void(ice->dev, "ice-enable-hwkm-registers");
-	if (liuqin_probe_trace)
-		dev_info(ice->dev, "liuqin-init-trace: ice-ready use_hwkm=%u init=%u version=%u\n",
-			 ice->use_hwkm ? 1U : 0U, ice->hwkm_init_complete ? 1U : 0U,
-			 (unsigned int)ice->hwkm_version);
-	liuqin_probe_return(ice->dev, "ice-enable", err);
 
 	return err;
 }
@@ -649,22 +631,12 @@ int qcom_ice_evict_key(struct qcom_ice *ice, int slot)
 		 * during a storage reset when ICE is still in legacy mode. HWKM slave
 		 * in ICE takes care of zeroing out the keytable on reset.
 		 */
-		if (!ice->hwkm_init_complete) {
-			if (!slot && liuqin_probe_trace)
-				dev_info(ice->dev,
-					 "liuqin-init-trace: HWKM preinit eviction uses hardware-reset keytable clearing; no SCM clear\n");
+		if (!ice->hwkm_init_complete)
 			return 0;
-		}
 		hwkm_slot = translate_hwkm_slot(ice, slot);
 	}
 
-	if (liuqin_probe_trace)
-		dev_info(ice->dev, "liuqin-init-trace: enter ice-scm-clear slot=%d hwkm_slot=%d\n",
-			 slot, hwkm_slot);
 	err = qcom_scm_clear_ice_key(hwkm_slot, 0);
-	if (liuqin_probe_trace)
-		dev_info(ice->dev, "liuqin-init-trace: return ice-scm-clear slot=%d errno=%d\n",
-			 slot, err);
 	return err;
 }
 EXPORT_SYMBOL_GPL(qcom_ice_evict_key);
@@ -789,9 +761,7 @@ static struct qcom_ice *qcom_ice_create(struct device *dev,
 	if (!qcom_scm_is_available())
 		return ERR_PTR(-EPROBE_DEFER);
 
-	liuqin_probe_enter(dev, "ice-scm-availability");
 	available = qcom_scm_ice_available();
-	liuqin_probe_return_bool(dev, "ice-scm-availability", available);
 	if (!available) {
 		dev_warn(dev, "ICE SCM interface not found\n");
 		return NULL;
@@ -830,22 +800,15 @@ static struct qcom_ice *qcom_ice_create(struct device *dev,
 		(legacy_ufs_hwkm && qcom_ice_is_legacy_ufs(dev, res));
 	engine->use_hwkm = hwkm_requested;
 
-	liuqin_probe_enter(dev, "ice-version-fuses");
 	available = qcom_ice_check_supported(engine);
-	liuqin_probe_return_bool(dev, "ice-version-fuses", available);
 	if (!available)
 		return ERR_PTR(-EOPNOTSUPP);
 	if (hwkm_requested && !engine->use_hwkm)
 		return ERR_PTR(-EOPNOTSUPP);
 
-	liuqin_probe_enter(dev, "ice-hwkm-mmio");
 	err = qcom_ice_init_hwkm_mmio(mmio, res);
-	liuqin_probe_return(dev, "ice-hwkm-mmio", err);
 	if (err)
 		return ERR_PTR(err);
-	if (liuqin_probe_trace)
-		dev_info(dev, "liuqin-init-trace: ice use_hwkm=%u handle_clks=%u\n",
-			 engine->use_hwkm ? 1U : 0U, engine->handle_clks ? 1U : 0U);
 
 	dev_dbg(dev, "Registered Qualcomm Inline Crypto Engine\n");
 

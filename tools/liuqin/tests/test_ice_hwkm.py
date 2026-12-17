@@ -47,10 +47,6 @@ typedef uint64_t resource_size_t;
 #define dev_err(...) ((void)0)
 #define dev_err_ratelimited(...) ((void)0)
 #define pr_err(...) ((void)0)
-#define liuqin_probe_trace false
-#define liuqin_probe_enter(...) ((void)0)
-#define liuqin_probe_return(...) ((void)0)
-#define liuqin_probe_return_void(...) ((void)0)
 #define wmb() ((void)0)
 #define le32_to_cpu(x) (x)
 #define memzero_explicit(p, n) memset((p), 0, (n))

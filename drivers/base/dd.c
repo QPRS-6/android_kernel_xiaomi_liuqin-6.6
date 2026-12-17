@@ -30,7 +30,6 @@
 #include <linux/slab.h>
 
 #include "base.h"
-#include "liuqin_probe_target.h"
 #include "power/power.h"
 
 /*
@@ -54,42 +53,6 @@
  */
 static DEFINE_MUTEX(deferred_probe_mutex);
 static LIST_HEAD(deferred_probe_pending_list);
-
-/**
- * deferred_probe_dump - log every device still waiting for its supplier.
- *
- * liuqin: audio/camera platform devices never bind on the 6.6 port; dumping
- * the pending list tells us which supplier never shows up.
- */
-int deferred_probe_names(char *buf, size_t len)
-{
-	struct device_private *private;
-	size_t off = 0;
-	int count = 0;
-
-	if (!buf || !len)
-		return 0;
-
-	mutex_lock(&deferred_probe_mutex);
-	list_for_each_entry(private, &deferred_probe_pending_list, deferred_probe) {
-		struct device *dev = private->device;
-		int written;
-
-		written = scnprintf(buf + off, len - off, "%s%s%s\n",
-				    dev_name(dev),
-				    private->deferred_probe_reason ? " | " : "",
-				    private->deferred_probe_reason ?: "");
-		if (!written)
-			break;
-		off += written;
-		count++;
-		if (off >= len)
-			break;
-	}
-	mutex_unlock(&deferred_probe_mutex);
-	return count;
-}
-EXPORT_SYMBOL_GPL(deferred_probe_names);
 static LIST_HEAD(deferred_probe_active_list);
 static atomic_t deferred_trigger_count = ATOMIC_INIT(0);
 static bool initcalls_done;
@@ -642,7 +605,6 @@ static int really_probe(struct device *dev, struct device_driver *drv)
 	bool test_remove = IS_ENABLED(CONFIG_DEBUG_TEST_DRIVER_REMOVE) &&
 			   !drv->suppress_bind_attrs;
 	int ret, link_ret;
-	bool trace = liuqin_probe_boot_target(dev);
 
 	if (defer_all_probes) {
 		/*
@@ -670,29 +632,17 @@ re_probe:
 	device_set_driver(dev, drv);
 
 	/* If using pinctrl, bind pins now before probing */
-	if (trace)
-		liuqin_probe_enter(dev, "bind-pinctrl");
 	ret = pinctrl_bind_pins(dev);
-	if (trace)
-		liuqin_probe_return(dev, "bind-pinctrl", ret);
 	if (ret)
 		goto pinctrl_bind_failed;
 
 	if (dev->bus->dma_configure) {
-		if (trace)
-			liuqin_probe_enter(dev, "bind-dma");
 		ret = dev->bus->dma_configure(dev);
-		if (trace)
-			liuqin_probe_return(dev, "bind-dma", ret);
 		if (ret)
 			goto pinctrl_bind_failed;
 	}
 
-	if (trace)
-		liuqin_probe_enter(dev, "bind-sysfs");
 	ret = driver_sysfs_add(dev);
-	if (trace)
-		liuqin_probe_return(dev, "bind-sysfs", ret);
 	if (ret) {
 		pr_err("%s: driver_sysfs_add(%s) failed\n",
 		       __func__, dev_name(dev));
@@ -700,20 +650,12 @@ re_probe:
 	}
 
 	if (dev->pm_domain && dev->pm_domain->activate) {
-		if (trace)
-			liuqin_probe_enter(dev, "bind-power-domain");
 		ret = dev->pm_domain->activate(dev);
-		if (trace)
-			liuqin_probe_return(dev, "bind-power-domain", ret);
 		if (ret)
 			goto probe_failed;
 	}
 
-	if (trace)
-		liuqin_probe_enter(dev, "bind-driver-probe");
 	ret = call_driver_probe(dev, drv);
-	if (trace)
-		liuqin_probe_return(dev, "bind-driver-probe", ret);
 	if (ret) {
 		/*
 		 * If fw_devlink_best_effort is active (denoted by -EAGAIN), the

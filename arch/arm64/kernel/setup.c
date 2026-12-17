@@ -9,7 +9,6 @@
 #include <linux/acpi.h>
 #include <linux/export.h>
 #include <linux/kernel.h>
-#include <linux/liuqin_fbtext.h>
 #include <linux/stddef.h>
 #include <linux/ioport.h>
 #include <linux/delay.h>
@@ -298,63 +297,6 @@ u64 cpu_logical_map(unsigned int cpu)
 	return __cpu_logical_map[cpu];
 }
 
-/*
- * LIUQIN bring-up: paint a white bar across the top of the bootloader splash
- * buffer; its length encodes how far the kernel got (see init/main.c).
- *   8 = entered setup_arch, 9 = devicetree parsed, 10 = setup_arch finished
- */
-#define LIUQIN_FB_PHYS		0xb8000000UL
-#define LIUQIN_FB_STRIDE	11520		/* 2880 px * 4 */
-#define LIUQIN_FB_WIDTH		2880
-#define LIUQIN_FB_BAR_ROWS	40
-#define LIUQIN_FB_LINE_ROW	690
-
-/*
- * Self-test line: eight full-width rows in the middle of the panel. init/main.c
- * paints its progress bar below this, so if this line shows up we know
- * early_memremap works and the middle of the panel is really visible.
- */
-static void __init liuqin_mark_line(void)
-{
-	void *p;
-
-	if (!LIUQIN_FB_BOOT_BARS)
-		return;
-	p = early_memremap(LIUQIN_FB_PHYS + LIUQIN_FB_LINE_ROW * LIUQIN_FB_STRIDE,
-			   8 * LIUQIN_FB_STRIDE);
-	if (!p)
-		return;
-
-	memset(p, 0xff, 8 * LIUQIN_FB_STRIDE);
-	early_memunmap(p, 8 * LIUQIN_FB_STRIDE);
-}
-
-static void __init liuqin_mark(unsigned int stage)
-{
-	void *p;
-	int row, x, width;
-
-	if (!LIUQIN_FB_BOOT_BARS)
-		return;
-	p = early_memremap(LIUQIN_FB_PHYS,
-			   LIUQIN_FB_STRIDE * LIUQIN_FB_BAR_ROWS);
-	if (!p)
-		return;
-
-	width = LIUQIN_FB_WIDTH * stage / 10;
-	if (width > LIUQIN_FB_WIDTH)
-		width = LIUQIN_FB_WIDTH;
-
-	for (row = 0; row < LIUQIN_FB_BAR_ROWS; row++) {
-		u32 *line = p + row * LIUQIN_FB_STRIDE;
-
-		for (x = 0; x < width; x++)
-			line[x] = 0x00ffffff;
-	}
-
-	early_memunmap(p, LIUQIN_FB_STRIDE * LIUQIN_FB_BAR_ROWS);
-}
-
 void __init __no_sanitize_address setup_arch(char **cmdline_p)
 {
 	setup_initial_init_mm(_stext, _etext, _edata, _end);
@@ -373,11 +315,7 @@ void __init __no_sanitize_address setup_arch(char **cmdline_p)
 	early_fixmap_init();
 	early_ioremap_init();
 
-	liuqin_mark(8);		/* entered setup_arch */
-
 	setup_machine_fdt(__fdt_pointer);
-
-	liuqin_mark(9);		/* devicetree parsed */
 
 	/*
 	 * Initialise the static keys early as they may be enabled by the
@@ -428,9 +366,6 @@ void __init __no_sanitize_address setup_arch(char **cmdline_p)
 	kasan_init();
 
 	request_standard_resources();
-
-	liuqin_mark(10);		/* setup_arch finished */
-	liuqin_mark_line();
 
 	early_ioremap_reset();
 

@@ -24,9 +24,6 @@ SHIM = r"""
 #define UFSHCD_CAP_CRYPTO 0x200U
 #define dev_warn(...) ((void)0)
 #define dev_err(...) ((void)0)
-#define liuqin_probe_enter(...) ((void)0)
-#define liuqin_probe_return(...) ((void)0)
-#define liuqin_probe_return_void(...) ((void)0)
 #define trace_ufs_qcom_hce_enable_notify(...) ((void)0)
 #define dev_name(...) "fake"
 struct ufs_qcom_host;

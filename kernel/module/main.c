@@ -16,8 +16,6 @@
 #include <linux/kallsyms.h>
 #include <linux/buildid.h>
 #include <linux/fs.h>
-#include <linux/dcache.h>
-#include <linux/liuqin_fbtext.h>
 #include <linux/kernel.h>
 #include <linux/kernel_read_file.h>
 #include <linux/kstrtox.h>
@@ -2589,10 +2587,6 @@ static noinline int do_init_module(struct module *mod)
 	if (mod->init != NULL)
 		ret = do_one_initcall(mod->init);
 	if (ret < 0) {
-		/* Keep the actual error visible without publishing an uninitialized
-		 * provider as LIVE. Normal teardown must withdraw its exports.
-		 */
-		liuqin_fb_note_module(mod->name, ret);
 		goto fail_free_freeinit;
 	}
 	if (ret > 0) {
@@ -2924,15 +2918,6 @@ static int load_module(struct load_info *info, const char __user *uargs,
 	if (err)
 		goto free_copy;
 
-	/*
-	 * LIUQIN bring-up: stash the module name here, while it still points into
-	 * the live copy of the module. Reading info->name after load_module()
-	 * returns touches freed memory (free_copy releases info->hdr) and oopses.
-	 */
-	if (info->name) {
-		liuqin_fb_stash_module(info->name);
-	}
-
 	err = early_mod_check(info, flags);
 	if (err)
 		goto free_copy;
@@ -3222,17 +3207,6 @@ static int init_module_from_file(struct file *f, const char __user * uargs, int 
 	struct load_info info = { };
 	void *buf = NULL;
 	int len;
-	struct name_snapshot snapshot;
-	char module_file_name[MODULE_NAME_LEN];
-
-	/* Invalid old modules fail before ELF name extraction; do not blame the
-	 * last successfully loaded module (e.g. zram) for their layout mismatch.
-	 */
-	take_dentry_name_snapshot(&snapshot, file_dentry(f));
-	strscpy(module_file_name, (const char *)snapshot.name.name,
-		 sizeof(module_file_name));
-	liuqin_fb_stash_module(module_file_name);
-	release_dentry_name_snapshot(&snapshot);
 
 	len = kernel_read_file(f, 0, &buf, INT_MAX, NULL, READING_MODULE);
 	if (len < 0) {
@@ -3253,18 +3227,7 @@ static int init_module_from_file(struct file *f, const char __user * uargs, int 
 		info.len = len;
 	}
 
-	{
-		/*
-		 * LIUQIN bring-up: record which module failed and why, so the panel
-		 * can name it. info.name points into memory that free_copy() has
-		 * already released by now, so only the stashed copy is safe to use.
-		 */
-		int err = load_module(&info, uargs, flags);
-
-		if (err < 0)
-			liuqin_fb_note_module(module_file_name, err);
-		return err;
-	}
+	return load_module(&info, uargs, flags);
 }
 
 static int idempotent_init_module(struct file *f, const char __user * uargs, int flags)

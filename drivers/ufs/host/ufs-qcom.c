@@ -39,7 +39,6 @@
 #include <linux/nvmem-consumer.h>
 
 #include <soc/qcom/ice.h>
-#include <linux/liuqin_probe_trace.h>
 
 #include <ufs/ufshcd.h>
 #include "ufshcd-pltfrm.h"
@@ -1231,12 +1230,8 @@ static int ufs_qcom_hce_enable_notify(struct ufs_hba *hba,
 
 	switch (status) {
 	case PRE_CHANGE:
-		liuqin_probe_enter(hba->dev, "qcom-hce-mem-config");
 		ufs_qcom_force_mem_config(hba);
-		liuqin_probe_return_void(hba->dev, "qcom-hce-mem-config");
-		liuqin_probe_enter(hba->dev, "qcom-hce-power-up");
 		err = ufs_qcom_power_up_sequence(hba);
-		liuqin_probe_return(hba->dev, "qcom-hce-power-up", err);
 		if (err)
 			break;
 		/*
@@ -1244,9 +1239,7 @@ static int ufs_qcom_hce_enable_notify(struct ufs_hba *hba,
 		 * clocks, hence, enable the lane clocks only after PHY
 		 * is initialized.
 		 */
-		liuqin_probe_enter(hba->dev, "qcom-hce-lane-clocks");
 		err = ufs_qcom_enable_lane_clks(host);
-		liuqin_probe_return(hba->dev, "qcom-hce-lane-clocks", err);
 		if (err) {
 			dev_err(hba->dev, "%s: enable lane clks failed,	ret=%d\n",
 				__func__, err);
@@ -1257,9 +1250,7 @@ static int ufs_qcom_hce_enable_notify(struct ufs_hba *hba,
 		 * during resume as it is needed before reprogramming all
 		 * keys. So moving it to PRE_CHANGE.
 		 */
-		liuqin_probe_enter(hba->dev, "qcom-hce-ice-enable");
 		err = ufs_qcom_ice_enable(host);
-		liuqin_probe_return(hba->dev, "qcom-hce-ice-enable", err);
 		break;
 	case POST_CHANGE:
 		err = ufs_qcom_config_shared_ice(host);
@@ -1750,7 +1741,6 @@ static int ufs_qcom_disable_vreg(struct device *dev, struct ufs_vreg *vreg)
 out:
 	return ret;
 }
-
 
 static int ufs_qcom_mod_min_cpufreq(unsigned int cpu, s32 new_val)
 {
@@ -2580,7 +2570,6 @@ static void ufs_qcom_override_pa_h8time(struct ufs_hba *hba)
 		return;
 	}
 
-
 	/* 1 implies 100 us */
 	ret = ufshcd_dme_set(hba, UIC_ARG_MIB(PA_HIBERN8TIME),
 				pa_h8time + 1);
@@ -3376,7 +3365,6 @@ static int ufs_qcom_first_partial_cpu(struct ufs_qcom_host *host)
 	return index;
 }
 
-
 /**
  * ufs_qcom_update_esi_affinity_mask - Update esi affinity for all CQ.
  * THis is called only for partial cpu case to update esi_affinity mask
@@ -3486,7 +3474,6 @@ static void ufs_qcom_update_esi_affinity_mask(struct ufs_qcom_host *host, int nu
 	for (i = 0; i < last_cpu; i++)
 		cpumask_set_cpu(host->esi_affinity_mask[i], &host->esi_mask);
 }
-
 
 static void ufs_qcom_parse_irq_affinity(struct ufs_hba *hba)
 {
@@ -3653,7 +3640,6 @@ static int ufs_qcom_set_cur_therm_state(struct thermal_cooling_device *tcd,
 
 	return 0;
 }
-
 
 /**
  * ufs_qcom_enable_vccq_proxy_vote - read Device tree for
@@ -4135,9 +4121,7 @@ static struct ufs_vreg *ufs_qcom_setup_vreg_to_enable(struct ufs_qcom_host *host
 static int ufs_qcom_init(struct ufs_hba *hba)
 {
 	int err;
-	int trace_ret;
 	struct device *dev = hba->dev;
-	const char *stage = "core-reset";
 	struct ufs_qcom_host *host;
 	struct ufs_qcom_thermal *ut;
 	struct ufs_clk_info *clki;
@@ -4176,7 +4160,6 @@ static int ufs_qcom_init(struct ufs_hba *hba)
 		dev_warn(dev, "Failed to register reset controller\n");
 
 	if (!has_acpi_companion(dev)) {
-		stage = "get-phy";
 		host->generic_phy = devm_phy_get(dev, "ufsphy");
 		if (IS_ERR(host->generic_phy)) {
 			err = dev_err_probe(dev, PTR_ERR(host->generic_phy), "Failed to get PHY\n");
@@ -4184,14 +4167,10 @@ static int ufs_qcom_init(struct ufs_hba *hba)
 		}
 	}
 
-	stage = "interconnect";
-	liuqin_probe_enter(dev, stage);
 	err = ufs_qcom_icc_init(host);
-	liuqin_probe_return(dev, stage, err);
 	if (err)
 		goto out_variant_clear;
 
-	stage = "device-reset-gpio";
 	host->device_reset = devm_gpiod_get_optional(dev, "reset",
 						     GPIOD_OUT_HIGH);
 	if (IS_ERR(host->device_reset)) {
@@ -4221,10 +4200,7 @@ static int ufs_qcom_init(struct ufs_hba *hba)
 	err = ufs_qcom_parse_reg_info(host, "qcom,vddp-ref-clk",
 				      &host->vddp_ref_clk);
 
-	stage = "init-phy";
-	liuqin_probe_enter(dev, stage);
 	err = phy_init(host->generic_phy);
-	liuqin_probe_return(dev, stage, err);
 	if (err) {
 		dev_err(hba->dev, "%s: phy init failed, err %d\n",
 				__func__, err);
@@ -4233,7 +4209,6 @@ static int ufs_qcom_init(struct ufs_hba *hba)
 	mutex_init(&host->phy_mutex);
 
 	if (host->vddp_ref_clk) {
-		stage = "ref-clock-supply";
 		err = ufs_qcom_enable_vreg(dev, host->vddp_ref_clk);
 		if (err) {
 			dev_err(dev, "%s: failed enabling ref clk supply: %d\n",
@@ -4245,7 +4220,6 @@ static int ufs_qcom_init(struct ufs_hba *hba)
 	ufs_qcom_parse_limits(host);
 	host->parent_vreg = ufs_qcom_setup_vreg_to_enable(host);
 	if (host->parent_vreg) {
-		stage = "parent-supply";
 		err = ufs_qcom_enable_vreg(dev, host->parent_vreg);
 		if (err) {
 			dev_err(dev, "%s: failed to enable %s err=%d\n",
@@ -4262,10 +4236,7 @@ static int ufs_qcom_init(struct ufs_hba *hba)
 			host->ref_clki = clki;
 	}
 
-	stage = "lane-clocks";
-	liuqin_probe_enter(dev, stage);
 	err = ufs_qcom_init_lane_clks(host);
-	liuqin_probe_return(dev, stage, err);
 	if (err)
 		goto out_disable_parent_vreg;
 
@@ -4287,10 +4258,7 @@ static int ufs_qcom_init(struct ufs_hba *hba)
 	if (err)
 		dev_err(hba->dev, "Shared ICE Init failed, ret=%d\n", err);
 
-	stage = "ice";
-	liuqin_probe_enter(dev, stage);
 	err = ufs_qcom_ice_init(host);
-	liuqin_probe_return(dev, stage, err);
 	if (err)
 		goto out_variant_clear;
 
@@ -4300,108 +4268,66 @@ static int ufs_qcom_init(struct ufs_hba *hba)
 	 * If this is not defined, this API would return zero and
 	 * non-wrapped crypto capabilities will be instantiated.
 	 */
-	liuqin_probe_enter(dev, "crypto-capabilities");
 	err = ufshcd_qti_hba_init_crypto_capabilities(hba);
-	liuqin_probe_return(dev, "crypto-capabilities", err);
 	if (err)
 		goto out_variant_clear;
 #ifdef CONFIG_SCSI_UFS_CRYPTO
-	if (liuqin_probe_trace)
-		dev_info(dev, "liuqin-init-trace: crypto-state cap=%u slots=%u key_types=%u\n",
-			 hba->caps & UFSHCD_CAP_CRYPTO ? 1U : 0U,
-			 hba->crypto_profile.num_slots,
-			 hba->crypto_profile.key_types_supported);
 #endif
 
 	/* enable the device ref clock for HS mode*/
 	if (ufshcd_is_hs_mode(&hba->pwr_info)) {
-		liuqin_probe_enter(dev, "variant-ref-clock");
 		ufs_qcom_dev_ref_clk_ctrl(host, true);
-		liuqin_probe_return_void(dev, "variant-ref-clock");
 	}
 
-	liuqin_probe_enter(dev, "variant-host-index");
 	if (hba->dev->id < MAX_UFS_QCOM_HOSTS)
 		ufs_qcom_hosts[hba->dev->id] = host;
-	liuqin_probe_return_void(dev, "variant-host-index");
 
-	liuqin_probe_enter(dev, "variant-testbus");
 	ufs_qcom_get_default_testbus_cfg(host);
 	err = ufs_qcom_testbus_config(host);
-	liuqin_probe_return(dev, "variant-testbus", err);
 	if (err)
 		/* Failure is non-fatal */
 		dev_warn(dev, "%s: failed to configure the testbus %d\n",
 				__func__, err);
 
-	liuqin_probe_enter(dev, "variant-sysfs");
-	trace_ret = ufs_qcom_init_sysfs(hba);
-	liuqin_probe_return(dev, "variant-sysfs", trace_ret);
-	liuqin_probe_enter(dev, "variant-bus-sysfs");
-	trace_ret = ufs_qcom_init_bus_vote_sysfs(host);
-	liuqin_probe_return(dev, "variant-bus-sysfs", trace_ret);
+	ufs_qcom_init_sysfs(hba);
+	ufs_qcom_init_bus_vote_sysfs(host);
 
-	liuqin_probe_enter(dev, "variant-cooling");
 	ut->tcd = devm_thermal_of_cooling_device_register(dev,
 							  dev->of_node,
 							  "ufs",
 							  dev,
 							  &ufs_thermal_ops);
-	liuqin_probe_return(dev, "variant-cooling",
-			    IS_ERR(ut->tcd) ? PTR_ERR(ut->tcd) : 0);
 	if (IS_ERR(ut->tcd))
 		dev_warn(dev, "Thermal mitigation registration failed.\n");
 	else
 		host->uqt.curr_state = UFS_QCOM_LVL_NO_THERM;
 
-	liuqin_probe_enter(dev, "variant-host-alias");
 	ufs_qcom_save_host_ptr(hba);
-	liuqin_probe_return_void(dev, "variant-host-alias");
 
-	liuqin_probe_enter(dev, "variant-clusters");
 	ufs_qcom_populate_cluster_info(hba);
-	liuqin_probe_return_void(dev, "variant-clusters");
-	if (liuqin_probe_trace)
-		dev_info(dev, "liuqin-init-trace: cluster-state groups=%d info=%u qultivate=%u\n",
-			 host->num_cpus, host->cpu_info ? 1U : 0U,
-			 host->is_qultivate_support ? 1U : 0U);
-	liuqin_probe_enter(dev, "variant-qos");
 	ufs_qcom_qos_init(hba);
-	liuqin_probe_return_void(dev, "variant-qos");
-	liuqin_probe_enter(dev, "variant-irq-affinity");
 	ufs_qcom_parse_irq_affinity(hba);
-	liuqin_probe_return_void(dev, "variant-irq-affinity");
-	liuqin_probe_enter(dev, "variant-ber");
 	ufs_qcom_ber_mon_init(hba);
-	liuqin_probe_return_void(dev, "variant-ber");
-	liuqin_probe_enter(dev, "variant-storage-boost");
 	ufs_qcom_storage_boost_param_init(hba);
-	liuqin_probe_return_void(dev, "variant-storage-boost");
-	liuqin_probe_enter(dev, "variant-ipc-log");
 	host->ufs_ipc_log_ctx = ipc_log_context_create(UFS_QCOM_MAX_LOG_SZ,
 							"ufs-qcom", 0);
-	liuqin_probe_return_void(dev, "variant-ipc-log");
 	if (!host->ufs_ipc_log_ctx)
 		dev_warn(dev, "IPC Log init - failed\n");
 
 	/* register minidump */
 	if (msm_minidump_enabled()) {
-		liuqin_probe_enter(dev, "variant-minidump");
 		ufs_qcom_register_minidump((uintptr_t)host,
 					sizeof(struct ufs_qcom_host), "UFS_QHOST", 0);
 		ufs_qcom_register_minidump((uintptr_t)hba,
 					sizeof(struct ufs_hba), "UFS_HBA", 0);
 		ufs_qcom_register_minidump((uintptr_t)hba->host,
 					sizeof(struct Scsi_Host), "UFS_SHOST", 0);
-		liuqin_probe_return_void(dev, "variant-minidump");
 
 		/* Register Panic handler to dump more information in case of kernel panic */
 		host->ufs_qcom_panic_nb.notifier_call = ufs_qcom_panic_handler;
 		host->ufs_qcom_panic_nb.priority = INT_MAX - 1;
-		liuqin_probe_enter(dev, "variant-panic-notifier");
 		err = atomic_notifier_chain_register(&panic_notifier_list,
 				&host->ufs_qcom_panic_nb);
-		liuqin_probe_return(dev, "variant-panic-notifier", err);
 		if (err)
 			dev_err(host->hba->dev, "Fail to register UFS panic notifier\n");
 	}
@@ -4419,7 +4345,6 @@ out_phy_exit:
 	phy_exit(host->generic_phy);
 out_variant_clear:
 	ufshcd_set_variant(hba, NULL);
-	dev_dbg(dev, "liuqin: ufs variant %s err %d\n", stage, err);
 
 	return err;
 }
@@ -4628,7 +4553,6 @@ static int ufs_qcom_clk_scale_notify(struct ufs_hba *hba,
 			err = ufs_qcom_clk_scale_up_post_change(hba);
 		else
 			err = ufs_qcom_clk_scale_down_post_change(hba);
-
 
 		if (err || !dev_req_params) {
 			ufshcd_uic_hibern8_exit(hba);
@@ -5923,7 +5847,6 @@ static ssize_t dbg_state_show(struct device *dev,
 	return scnprintf(buf, PAGE_SIZE, "%d\n", host->dbg_en);
 }
 
-
 static DEVICE_ATTR_RW(dbg_state);
 
 static ssize_t crash_on_err_show(struct device *dev,
@@ -5953,7 +5876,6 @@ static ssize_t crash_on_err_store(struct device *dev,
 
 	return count;
 }
-
 
 static DEVICE_ATTR_RW(crash_on_err);
 
@@ -6471,7 +6393,6 @@ static bool ufs_qcom_read_boot_config(struct platform_device *pdev)
 	 */
 	data = *buf >> 1 & 0x1f;
 
-
 	/**
 	 *  The value in the boot_device_type in dtsi node should match with the
 	 * value read from the register for the probe to continue.
@@ -6618,7 +6539,6 @@ static int ufs_qcom_remove(struct platform_device *pdev)
 		platform_msi_domain_free_irqs(hba->dev);
 	return 0;
 }
-
 
 static void ufs_qcom_shutdown(struct platform_device *pdev)
 {

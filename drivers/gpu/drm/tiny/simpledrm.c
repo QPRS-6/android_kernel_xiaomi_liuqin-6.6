@@ -3,7 +3,6 @@
 #include <linux/clk.h>
 #include <linux/io.h>
 #include <linux/libnvdimm.h>
-#include <linux/liuqin_fbtext.h>
 #include <linux/of_clk.h>
 #include <linux/minmax.h>
 #include <linux/of_address.h>
@@ -969,9 +968,6 @@ static int simpledrm_probe(struct platform_device *pdev)
 	if (ret) {
 		return ret;
 	}
-	/* DRM owns the scanout now, including when fbdev setup must be retried. */
-	liuqin_fb_set_fbdev();
-
 	color_mode = drm_format_info_bpp(sdev->format, 0);
 	if (color_mode == 16)
 		color_mode = sdev->format->depth; // can be 15 or 16

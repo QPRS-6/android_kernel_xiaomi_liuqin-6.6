@@ -29,8 +29,6 @@ SHIM = r"""
 #define UFSHCI_QUIRK_BROKEN_HCE 1U
 #define UFSHCD_UIC_MASK 0x7fU
 #define dev_err(...) ((void)0)
-#define liuqin_probe_enter(...) ((void)0)
-#define liuqin_probe_return(...) ((void)0)
 enum ufs_notify_change_status { PRE_CHANGE, POST_CHANGE };
 struct variant_params { unsigned int hba_enable_delay_us; };
 struct ufs_hba { unsigned int quirks; void *dev; struct variant_params *vps; bool active; };

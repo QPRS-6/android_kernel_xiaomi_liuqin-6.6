@@ -1326,11 +1326,6 @@ static int __seccomp_filter(int this_syscall, const struct seccomp_data *sd,
 		 * syscall did not exist. Revisit once the system boots.
 		 */
 		seccomp_log(this_syscall, 0, action, true);
-		{
-			extern void liuqin_fb_paint_bits(unsigned int value);
-
-			liuqin_fb_paint_bits((unsigned int)this_syscall);
-		}
 		syscall_set_return_value(current, current_pt_regs(), -ENOSYS, 0);
 		goto skip;
 	}

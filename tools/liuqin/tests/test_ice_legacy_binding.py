@@ -41,10 +41,6 @@ SHIM = r"""
 #define dev_err(...) ((void)0)
 #define dev_dbg(...) ((void)0)
 #define dev_info(...) ((void)0)
-#define liuqin_probe_trace false
-#define liuqin_probe_enter(...) ((void)0)
-#define liuqin_probe_return(...) ((void)0)
-#define liuqin_probe_return_bool(...) ((void)0)
 #define guard(type) test_guard
 struct clk { int unused; };
 typedef uint32_t u32;

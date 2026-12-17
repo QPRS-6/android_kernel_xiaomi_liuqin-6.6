@@ -165,7 +165,6 @@ static void dsi_panel_doubleclick_enable(bool on)
 		pr_info("[NVT-ts] display doubleclick hook missing\n");
 	}
 }
-static inline void lpm_disable_for_dev(bool on, char event_dev) { }
 
 uint32_t ENG_RST_ADDR  = 0x7FFF80;
 uint32_t SPI_RD_FAST_ADDR = 0;	//read from dtsi
@@ -1302,8 +1301,6 @@ return:
 *******************************************************/
 void nvt_ts_pen_gesture_report(uint8_t pen_gesture_id)
 {
-	uint32_t keycode = 0;
-
 	NVT_LOG("pen_gesture_id = %d\n", pen_gesture_id);
 
 	switch (pen_gesture_id) {
@@ -1332,7 +1329,6 @@ void nvt_ts_pen_gesture_report(uint8_t pen_gesture_id)
 				input_sync(ts->pen_input_dev);
 			} else {
 				NVT_LOG("Gesture : Pen Click Not Enable.\n");
-				keycode = 0;
 			}
 			break;
 		default:
@@ -2226,9 +2222,6 @@ static irqreturn_t nvt_ts_work_func(int irq, void *data)
 	uint32_t pen_distance = 0;
 	int8_t pen_tilt_x = 0;
 	int8_t pen_tilt_y = 0;
-	uint32_t pen_btn1 = 0;
-	uint32_t pen_btn2 = 0;
-	uint32_t pen_battery = 0;
 	struct sched_param param = { .sched_priority = MAX_RT_PRIO - 1 };
 
 	if (unlikely(touch_task == NULL)) {
@@ -2245,7 +2238,6 @@ static irqreturn_t nvt_ts_work_func(int irq, void *data)
 	}
 #endif
 
-	lpm_disable_for_dev(true, 0x1);
 
 	/* start pm_qos low-latency request for touch-irq */
 	cpu_latency_qos_add_request(&ts->pm_qos_req_irq, 0);
@@ -2504,9 +2496,6 @@ static irqreturn_t nvt_ts_work_func(int irq, void *data)
 				pen_tilt_x = (s8)point_data[73];
 				pen_tilt_y = (s8)point_data[74];
 				pen_distance = (uint32_t)(point_data[75] << 8) + (uint32_t)(point_data[76]);
-				pen_btn1 = (uint32_t)(point_data[77] & 0x01);
-				pen_btn2 = (uint32_t)((point_data[77] >> 1) & 0x01);
-				pen_battery = (uint32_t)point_data[78];
 				if (READ_ONCE(pen_trace_packets)) {
 					static unsigned long pen_pkt_last;
 					if (time_after(jiffies, pen_pkt_last + HZ / 10)) {
@@ -2534,8 +2523,6 @@ static irqreturn_t nvt_ts_work_func(int irq, void *data)
 				input_report_abs(ts->pen_input_dev, ABS_TILT_Y, pen_tilt_y);
 				input_report_abs(ts->pen_input_dev, ABS_DISTANCE, pen_distance);
 				input_report_key(ts->pen_input_dev, BTN_TOOL_PEN, !!pen_distance || !!pen_pressure);
-				// TBD: pen battery event report
-				// NVT_LOG("pen_battery=%d\n", pen_battery);
 			} else if (pen_format_id == 0xF0) {
 				// report Pen ID
 			} else {
@@ -2564,7 +2551,6 @@ static irqreturn_t nvt_ts_work_func(int irq, void *data)
 XFER_ERROR:
 
 	mutex_unlock(&ts->lock);
-	lpm_disable_for_dev(false, 0x1);
 
 	/* stop pm_qos low-latency request for touch-irq */
 	cpu_latency_qos_remove_request(&ts->pm_qos_req_irq);

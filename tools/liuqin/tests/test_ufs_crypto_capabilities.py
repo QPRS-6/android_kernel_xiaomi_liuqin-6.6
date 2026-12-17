@@ -218,7 +218,6 @@ class UfsCryptoCapabilityTests(unittest.TestCase):
     def test_variant_init_does_not_ignore_crypto_initialization_errors(self):
         source = (KERNEL / "drivers/ufs/host/ufs-qcom.c").read_text()
         self.assertIn("err = ufshcd_qti_hba_init_crypto_capabilities(hba);\n"
-                      '\tliuqin_probe_return(dev, "crypto-capabilities", err);\n'
                       "\tif (err)\n\t\tgoto out_variant_clear;", source)
 
     def test_mock_ccap_layout_matches_production_union(self):

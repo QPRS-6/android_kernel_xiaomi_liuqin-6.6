@@ -843,9 +843,6 @@ static int parse_elf_properties(struct file *f, const struct elf_phdr *phdr,
 	return ret == -ENOENT ? 0 : ret;
 }
 
-/* LIUQIN bring-up probe: announced by init/main.c, numbered 1..5 */
-extern void liuqin_mark(unsigned int stage);
-
 static int load_elf_binary(struct linux_binprm *bprm)
 {
 	struct file *interpreter = NULL; /* to shut gcc up */

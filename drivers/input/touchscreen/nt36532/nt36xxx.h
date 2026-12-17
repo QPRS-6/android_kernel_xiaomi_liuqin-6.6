@@ -39,7 +39,6 @@
 
 #if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 6, 0)
 #define HAVE_PROC_OPS
-#define liuqin_stub_dsi_lockdown 1
 /* LIUQIN: provided by the vendor display driver on stock; optional here. */
 static inline int dsi_panel_lockdown_info_read(unsigned char *plockdowninfo)
 {

@@ -37,8 +37,6 @@
 #include <linux/context_tracking.h>
 #include <trace/events/error_report.h>
 #include <asm/sections.h>
-#include <asm/cacheflush.h>
-#include <asm/memory.h>
 
 #define PANIC_TIMER_STEP 100
 #define PANIC_BLINK_SPD 18
@@ -275,31 +273,6 @@ static void panic_other_cpus_shutdown(bool crash_kexec)
  *
  *	This function never returns.
  */
-/*
- * LIUQIN bring-up: make a panic unmistakable. The whole reserved splash area is
- * repainted with the stage bands plus a red last band, so a photo or a glance
- * at the panel says both "we panicked" and "how far we got". Guarded with
- * slab_is_available() because the linear map is only trusted once the
- * allocator is up.
- */
-extern unsigned int liuqin_fb_stage;
-extern void liuqin_fb_paint_panic(void);
-
-static void liuqin_panic_marker(void)
-{
-	if (!slab_is_available())
-		return;
-
-	/* Only the last chunk: repainting the whole area would wipe the bit
-	 * field that tells us where and why we died. */
-	{
-		extern bool liuqin_calibrate;
-
-		liuqin_calibrate = false;
-	}
-	liuqin_fb_paint_panic();
-}
-
 void panic(const char *fmt, ...)
 {
 	static char buf[1024];
@@ -308,8 +281,6 @@ void panic(const char *fmt, ...)
 	int state = 0;
 	int old_cpu, this_cpu;
 	bool _crash_kexec_post_notifiers = crash_kexec_post_notifiers;
-
-	liuqin_panic_marker();
 
 	if (panic_on_warn) {
 		/*
@@ -361,7 +332,6 @@ void panic(const char *fmt, ...)
 		buf[len - 1] = '\0';
 
 	pr_emerg("Kernel panic - not syncing: %s\n", buf);
-
 #ifdef CONFIG_DEBUG_BUGVERBOSE
 	/*
 	 * Avoid nested stack-dumping if a panic occurs during oops processing

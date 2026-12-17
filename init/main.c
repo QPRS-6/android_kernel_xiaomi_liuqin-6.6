@@ -18,7 +18,6 @@
 #include <linux/proc_fs.h>
 #include <linux/binfmts.h>
 #include <linux/kernel.h>
-#include <linux/liuqin_fbtext.h>
 #include <linux/syscalls.h>
 #include <linux/stackprotector.h>
 #include <linux/string.h>
@@ -105,7 +104,6 @@
 #include <net/net_namespace.h>
 
 #include <asm/io.h>
-#include <asm/memory.h>
 #include <asm/setup.h>
 #include <asm/sections.h>
 #include <asm/cacheflush.h>
@@ -1007,138 +1005,6 @@ static int __init task_struct_vendor_size_setup(char *str)
 early_param("android_arch_task_struct_size", task_struct_vendor_size_setup);
 #endif
 
-/*
- * LIUQIN bring-up markers. The bootloader keeps the panel scanning out its
- * splash buffer at 0xb8000000, and that is the only log channel this device
- * leaves us: ramoops never survives a reboot (the DDR is reinitialised), the
- * vendor kernel cannot expose /sys/fs/pstore, /dev/mem is blocked, and
- * pstore/blk needs UFS, which comes up far too late for an early panic.
- *
- * The buffer geometry is unknown - writing with an assumed 2880x4 stride only
- * produced interlaced stripes - so the stage is encoded without assuming any
- * row width: the reserved splash area is split into 14 equal byte chunks and
- * the first N are painted white. The buffer is linear, so that shows up as N
- * white horizontal bands whatever the real stride, and counting bands needs no
- * measuring instrument.
- *
- * Stage numbers:
- *   1 back from setup_arch   2 setup_boot_config   3 per-cpu areas
- *   4 boot_cpu_hotplug       5 trap_init           6 mm_core_init
- *   7 sched_init             8 init_IRQ (GIC)      9 time_init
- *  10 console_init          11 init thread        12 smp_init
- * The last chunk turns red once panic() is reached.
- */
-#define LIUQIN_FB_PHYS		0xb8000000UL
-/* Visible part of the splash buffer: 1800 x 2880 x 4 bytes. The reserved
- * region is 0x2b00000 (45 MiB) but only the first 20.7 MiB is scanned out,
- * which is why fourteen 3.2 MiB chunks all came out white. */
-#define LIUQIN_FB_BYTES		0x13c6800UL
-#define LIUQIN_CHUNKS		16
-#define LIUQIN_CHUNK_WORDS	((LIUQIN_FB_BYTES / LIUQIN_CHUNKS) / 4)
-
-/*
- * Independent indicators, so later updates cannot hide earlier results:
- *   chunks 0..8  : low field (9 bits)  - syscall number / execve return
- *   chunks 9..13 : high field (5 bits) - boot stage, then init's exit code
- *   chunk  14    : green once simpledrm set the framebuffer console up
- *   chunk  15    : red once panic() is reached
- */
-unsigned int liuqin_fb_low;
-unsigned int liuqin_fb_high;
-unsigned int liuqin_fb_stage;
-unsigned int liuqin_fb_fbdev;
-
-#if !IS_ENABLED(CONFIG_LIUQIN_FBTEXT)
-bool liuqin_calibrate;
-#endif
-
-void liuqin_fb_paint_fields(void)
-{
-	u32 *base;
-	unsigned int chunk, i;
-
-	if (!LIUQIN_FB_BOOT_BARS || READ_ONCE(liuqin_fb_fbdev))
-		return;
-	base = (u32 *)phys_to_virt(LIUQIN_FB_PHYS);
-	if (!base)
-		return;
-
-	for (chunk = 0; chunk < LIUQIN_CHUNKS; chunk++) {
-		u32 color = 0x00000000;
-		u32 *p = base + chunk * LIUQIN_CHUNK_WORDS;
-		unsigned int bar = LIUQIN_CHUNK_WORDS * 6 / 10;
-
-		if (chunk < 9 && ((liuqin_fb_low >> chunk) & 1))
-			color = 0x00ffffff;
-		if (chunk >= 9 && chunk < 14 &&
-		    ((liuqin_fb_high >> (chunk - 9)) & 1))
-			color = 0x00ffffff;
-		if (chunk == 14 && liuqin_fb_fbdev)
-			color = 0x0000ff00;
-
-		for (i = 0; i < bar; i++)
-			p[i] = color;
-		for (; i < LIUQIN_CHUNK_WORDS; i++)
-			p[i] = 0x00000000;
-	}
-
-	dcache_clean_poc((unsigned long)base,
-			 (unsigned long)base + LIUQIN_FB_BYTES);
-}
-
-/* Low field: a syscall number, or the value kernel_execve returned. */
-void liuqin_fb_paint_bits(unsigned int value)
-{
-	liuqin_fb_low = value & 0x1ff;
-	liuqin_fb_paint_fields();
-}
-
-/* High field: init's exit code (masked to the low five bits). */
-void liuqin_fb_paint_exit(unsigned int value)
-{
-	liuqin_fb_high = value & 0x1f;
-	liuqin_fb_paint_fields();
-}
-
-/* Once DRM is registered, progress painting must not overwrite its scanout. */
-void liuqin_fb_set_fbdev(void)
-{
-	WRITE_ONCE(liuqin_fb_fbdev, 1);
-}
-
-/* Panic: only touch the last chunk, so any bit field painted earlier survives. */
-void liuqin_fb_paint_panic(void)
-{
-	u32 *base = (u32 *)phys_to_virt(LIUQIN_FB_PHYS);
-	u32 *p;
-	unsigned int i;
-
-	if (!base)
-		return;
-
-	p = base + (LIUQIN_CHUNKS - 1) * LIUQIN_CHUNK_WORDS;
-	for (i = 0; i < LIUQIN_CHUNK_WORDS; i++)
-		p[i] = 0x00ff0000;
-
-	dcache_clean_poc((unsigned long)p,
-			 (unsigned long)p + LIUQIN_CHUNK_WORDS * 4);
-}
-
-void liuqin_fb_paint(unsigned int panic)
-{
-	liuqin_fb_paint_fields();
-}
-
-/* Not __init: initcall and exec-path markers run after init memory is freed. */
-void liuqin_mark(unsigned int stage)
-{
-	/* The stage lives in the high field so it cannot be confused with the
-	 * syscall number in the low field. */
-	liuqin_fb_stage = stage;
-	liuqin_fb_high = stage & 0x3f;
-	liuqin_fb_paint_fields();
-}
-
 asmlinkage __visible __init __no_sanitize_address __noreturn __no_stack_protector
 void start_kernel(void)
 {
@@ -1167,17 +1033,12 @@ void start_kernel(void)
 #endif
 	early_security_init();
 	setup_arch(&command_line);
-	liuqin_mark(1);		/* back from setup_arch */
 	setup_boot_config();
-	liuqin_mark(2);		/* setup_boot_config done */
 	setup_command_line(command_line);
 	setup_nr_cpu_ids();
 	setup_per_cpu_areas();
-	liuqin_mark(3);		/* per-cpu areas done */
 	smp_prepare_boot_cpu();	/* arch-specific boot-cpu hooks */
 	boot_cpu_hotplug_init();
-
-	liuqin_mark(4);		/* boot cpu hotplug done */
 
 	print_kernel_cmdline(saved_command_line);
 	/* parameters may set static keys */
@@ -1206,9 +1067,7 @@ void start_kernel(void)
 	vfs_caches_init_early();
 	sort_main_extable();
 	trap_init();
-	liuqin_mark(5);		/* trap_init done */
 	mm_core_init();
-	liuqin_mark(6);	/* mm_core_init done */
 	poking_init();
 	ftrace_init();
 
@@ -1221,7 +1080,6 @@ void start_kernel(void)
 	 * time - but meanwhile we still have a functioning scheduler.
 	 */
 	sched_init();
-	liuqin_mark(7);	/* sched_init done */
 
 	if (WARN(!irqs_disabled(),
 		 "Interrupts were enabled *very* early, fixing it\n"))
@@ -1254,7 +1112,6 @@ void start_kernel(void)
 	/* init some links before init_ISA_irqs() */
 	early_irq_init();
 	init_IRQ();
-	liuqin_mark(8);	/* init_IRQ done (GIC) */
 	tick_init();
 	rcu_init_nohz();
 	init_timers();
@@ -1263,7 +1120,6 @@ void start_kernel(void)
 	softirq_init();
 	timekeeping_init();
 	time_init();
-	liuqin_mark(9);	/* time_init done (arch timer) */
 
 	/* This must be after timekeeping is initialized */
 	random_init();
@@ -1288,7 +1144,6 @@ void start_kernel(void)
 	 * this. But we do want output early, in case something goes wrong.
 	 */
 	console_init();
-	liuqin_mark(10);	/* console_init done */
 	if (panic_later)
 		panic("Too many boot %s vars at `%s'", panic_later,
 		      panic_param);
@@ -1571,8 +1426,6 @@ static void __init do_initcall_level(int level, char *command_line)
 {
 	initcall_entry_t *fn;
 
-	liuqin_mark(level + 1);	/* 1..8: initcall level reached */
-
 	parse_args(initcall_level_names[level],
 		   command_line, __start___param,
 		   __stop___param - __start___param,
@@ -1631,7 +1484,6 @@ static void __init do_pre_smp_initcalls(void)
 static int run_init_process(const char *init_filename)
 {
 	const char *const *p;
-	int ret;
 
 	argv_init[0] = init_filename;
 	pr_info("Run %s as init process\n", init_filename);
@@ -1641,20 +1493,7 @@ static int run_init_process(const char *init_filename)
 	pr_debug("  with environment:\n");
 	for (p = envp_init; *p; p++)
 		pr_debug("    %s\n", *p);
-
-	/*
-	 * Show the exec errno as five bits (chunk 0..4 = 1,2,4,8,16) so the exact
-	 * value can be read off the panel. kernel_execve() only returns on
-	 * failure, so reaching here always means the exec did not happen.
-	 */
-	ret = kernel_execve(init_filename, argv_init, envp_init);
-	/*
-	 * Distinguish "execve came back" (all nine bits, i.e. 511) from a real
-	 * syscall number such as the 31 seccomp reports for ioprio_get. Eight
-	 * bands must show up for the former.
-	 */
-	liuqin_fb_paint_bits(ret < 0 ? (unsigned int)-ret : 0x1ff);
-	return ret;
+	return kernel_execve(init_filename, argv_init, envp_init);
 }
 
 static int try_to_run_init_process(const char *init_filename)
@@ -1821,8 +1660,6 @@ void __init console_on_rootfs(void)
 
 static noinline void __init kernel_init_freeable(void)
 {
-	liuqin_mark(11);		/* init thread running */
-
 	/* Now the scheduler is fully set up and can do blocking allocations */
 	gfp_allowed_mask = __GFP_BITS_MASK;
 
@@ -1844,25 +1681,18 @@ static noinline void __init kernel_init_freeable(void)
 	lockup_detector_init();
 
 	smp_init();
-	liuqin_mark(0);		/* CPUs are up; initcalls not started yet */
 	sched_init_smp();
 
 	workqueue_init_topology();
 	padata_init();
 	page_alloc_init_late();
 
-	liuqin_mark(0);		/* everything up to do_basic_setup is done */
-
 	do_basic_setup();
-
-	liuqin_mark(9);		/* all initcalls finished */
 
 	kunit_run_all_tests();
 
 	wait_for_initramfs();
 	console_on_rootfs();
-
-	liuqin_mark(10);	/* about to exec the userspace init */
 
 	/*
 	 * check if there is an early userspace init.  If yes, let it do all
