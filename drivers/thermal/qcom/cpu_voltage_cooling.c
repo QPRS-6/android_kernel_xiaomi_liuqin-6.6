@@ -449,8 +449,8 @@ static int cc_cooling_probe(struct platform_device *pdev)
 			of_node_put(dev_phandle);
 
 		if (count == 0) {
-			dev_err(dev, "No cluster available\n");
-			return -EINVAL;
+			dev_dbg(dev, "No cluster available\n");
+			return -ENODEV;
 		}
 
 		if (count == CPU_MAP_CT)

@@ -60,6 +60,8 @@ static const struct handoff_directory directories[] = {
 	{ HANDOFF_ROOT "/vendor-lower/etc/wifi", CONFIG_LABEL },
 	{ HANDOFF_ROOT "/vendor-lower/etc/audio", CONFIG_LABEL },
 	{ HANDOFF_ROOT "/vendor-lower/etc/audio/sku_cape_qssi", CONFIG_LABEL },
+	{ HANDOFF_ROOT "/vendor-lower/lib", VENDOR_LABEL },
+	{ HANDOFF_ROOT "/vendor-lower/lib/modules", VENDOR_LABEL },
 };
 
 /* Held dentries survive SwitchRoot; only these newly created RAM objects. */

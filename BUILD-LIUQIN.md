@@ -20,9 +20,11 @@
 | `dist/*.dtb` | `build-liuqin.sh` | 平台设备树 |
 | `dist/vendor_ramdisk.lz4` | `build-vendor.sh ramdisk` | vendor_boot 的模块 ramdisk |
 | `dist/boot.img` | `pack-liuqin.sh` | boot 分区 |
-| `dist/vendor_boot.selfdt.img` | `pack-liuqin.sh` | vendor_boot 分区 |
-| `dist/dtbo.img` | `pack-liuqin.sh` | dtbo 分区（默认用 stock overlay） |
-| `dist/vbmeta.img` | `pack-liuqin.sh` | AVB 关闭后的 vbmeta |
+| `dist/vendor_boot.img` | `release/build-release.sh` + `pack-liuqin.sh` | vendor_boot 分区（release 版） |
+| `dist/vendor_boot.selfdt.img` | `pack-liuqin.sh`（手动指定 `PLATFORM_DTB`/`SELF_DT`） | vendor_boot 分区（手动打包名） |
+| `dist/dtbo.img` | `release/build-release.sh` + `pack-liuqin.sh` | dtbo 分区（原厂 overlay 禁用 PMR735B） |
+| `dist/platform.dtb` | `release/rebuild-platform-dtb.py` | 从原厂 3.0.7.0 DTB 复刻的平台 DTB |
+| `dist/vbmeta-stock.img` | `release/build-release.sh` | 原厂 vbmeta（禁止刷生成的空 `vbmeta.img`） |
 
 当前 release 包的成品、哈希和逐项校验在：
 
@@ -391,17 +393,34 @@ $DIST_DIR/vbmeta.img
 
 ### 7.1 使用平台 DTB
 
-`pack-liuqin.sh` 默认从 stock `vendor_boot.img` 取平台 DTB。若要复用当前已验证 v03 的平台 DTB：
+release 完整构建由 `release/rebuild-platform-dtb.py` 从原厂 OS3.0.7.0
+`vendor_boot.img` 的 14-DTB 拼接段出发，依次加入 camera GPIO 绑定和 EVA ICC
+绑定，并严格校验：
 
-```bash
-python3 tools/liuqin/unpack_bootimg.py \
-  --boot_img dist/bringup-liuqin-pen-20261126-03/vendor_boot.selfdt.img \
-  --out /tmp/v03-vb --format mkbootimg > /tmp/v03-vb.args
-
-PLATFORM_DTB=/tmp/v03-vb/dtb ./pack-liuqin.sh --no-vendor-dlkm
+```text
+原厂 3.0.7.0 DTB  285dcdb0… (6,443,739 B)
+  -> camera GPIO  95b0c4d3… (6,443,994 B)
+  -> EVA ICC      ce0b99d0… (6,444,162 B)  # release 产物
 ```
 
-平台 DTB 必须和 `dtbo.img` 的 overlay 标签匹配；否则 ABL 会跳过启动或停在 fastboot。不要混用 stock 默认 DTB 和已经改过的 `dtbo.img`。
+`release/build-release.sh` 会把复刻出的 `dist/platform.dtb` 通过
+`PLATFORM_DTB=...` 传给 `pack-liuqin.sh`，并在打包后再次校验
+`vendor_boot.img` 内的 DTB 段。若要手动复刻或校验：
+
+```bash
+python3 release/rebuild-platform-dtb.py \
+  --stock-vendor-boot ../incoming/liuqin/vendor_boot.img \
+  --stock-dtbo ../incoming/liuqin/dtbo.img \
+  --output dist/platform.dtb
+
+python3 release/rebuild-platform-dtb.py \
+  --verify-vendor-boot dist/vendor_boot.img --output dist/platform.dtb
+```
+
+`pack-liuqin.sh` 默认从 stock `vendor_boot.img` 取平台 DTB；手动指定
+`PLATFORM_DTB` 时会以该 DTB 为准。平台 DTB 必须和 `dtbo.img` 的 overlay 标签
+匹配；否则 ABL 会跳过启动或停在 fastboot。不要混用 stock 默认 DTB 和已经改过
+的 `dtbo.img`。
 
 ### 7.2 vendor_dlkm 说明
 

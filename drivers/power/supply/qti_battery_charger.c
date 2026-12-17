@@ -287,7 +287,7 @@ int get_property_id(struct psy_state *pst,
 			return i;
 
 	if (pst->psy)
-		pr_err("No property id for property %d in psy %s\n", prop,
+		pr_debug("No property id for property %d in psy %s\n", prop,
 			pst->psy->desc->name);
 
 	return -ENOENT;
@@ -471,7 +471,7 @@ static bool validate_message(struct battery_chg_dev *bcdev,
 	}
 
 	if (resp_msg->ret_code) {
-		pr_err_ratelimited("Error in response for opcode %#x prop_id %u, rc=%d\n",
+		pr_debug("Error in response for opcode %#x prop_id %u, rc=%d\n",
 			resp_msg->hdr.opcode, resp_msg->property_id,
 			(int)resp_msg->ret_code);
 		bcdev->error_prop = true;
@@ -2891,11 +2891,11 @@ static void qti_battery_register_panel_notifier_work(struct work_struct *work)
 		cookie = panel_event_notifier_register(PANEL_EVENT_NOTIFICATION_PRIMARY,
 				PANEL_EVENT_NOTIFIER_CLIENT_CHARGE, active_panel,
 				screen_state_for_charge_callback, (void *)pvt_data);
-		pr_err("ERROR: cookie:%p", cookie);
+		pr_debug("cookie:%p", cookie);
 		if (IS_ERR(cookie))
-			printk(KERN_ERR "%s:Failed to register for panel events\n", __func__);
+			pr_err("%s:Failed to register for panel events\n", __func__);
 		else
-			printk(KERN_ERR "%s:panel_event_notifier_register register succeed\n", __func__);
+			pr_debug("%s:panel_event_notifier_register register succeed\n", __func__);
 	} else if(retry_count > 0){
 		printk(KERN_ERR "%s:active_panel is NULL Failed to register for panel events\n", __func__);
 		retry_count--;
@@ -3212,7 +3212,7 @@ static int battery_chg_probe(struct platform_device *pdev)
 		INIT_DELAYED_WORK(&bcdev->panel_sec_notify_register_work, qti_battery_register_panel_sec_notifier_work);
 		schedule_delayed_work(&bcdev->panel_sec_notify_register_work, msecs_to_jiffies(5000));
 	}
-	pr_err("reading mi,support-dual-panel = %d\n", bcdev->support_dual_panel);
+	pr_debug("reading mi,support-dual-panel = %d\n", bcdev->support_dual_panel);
 #endif
 #if defined(CONFIG_BQ_FG_UPDATE)
 	schedule_delayed_work(&bcdev->batt_update_work, 0);

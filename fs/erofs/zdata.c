@@ -1329,7 +1329,8 @@ static int z_erofs_decompress_pcluster(struct z_erofs_decompress_backend *be,
 					.fillgaps = pcl->multibases,
 					.gfp = pcl->besteffort ?
 						GFP_KERNEL | __GFP_NOFAIL :
-						GFP_NOWAIT | __GFP_NORETRY
+						GFP_NOWAIT | __GFP_NORETRY |
+						__GFP_NOWARN
 				 }, be->pagepool);
 
 out:

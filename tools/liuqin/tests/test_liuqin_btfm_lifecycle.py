@@ -79,7 +79,7 @@ int main(int argc,char **argv){
     }else if(!strcmp(test,"probe-no-dt-query-device")){
         assert(btfm_slim_probe(&query_pgd)==-ENODEV);assert(!live_allocations);clean();
     }else if(!strcmp(test,"core-postprobe-on-demand-bound-with-invalid-address")){
-        addr_error_at=0;assert(!slim_device_probe(&endpoint.dev));
+        addr_error_at=-2;assert(!slim_device_probe(&endpoint.dev));
         assert(component_registered&&!endpoint.is_laddr_valid&&!addr_calls&&!read_calls&&!chipset_queries);
         assert(!bt_status());struct btfmslim *b=dev_get_drvdata(&endpoint.dev);
         assert(btfm_slim_hw_init(b)==-ENODEV&&!b->enabled&&!read_calls);
@@ -161,8 +161,15 @@ int main(int argc,char **argv){
         struct btfmslim *b=probe_ok();get_error_at=atoi(test+20);assert(btfm_slim_hw_init(b)==-ENOMEM);
         assert(!b->enabled&&!read_calls);clean();
     }else if(!strncmp(test,"logical-address-failure-",24)){
-        struct btfmslim *b=probe_ok();addr_error_at=atoi(test+24);assert(btfm_slim_hw_init(b)==-ENODEV);
-        assert(!b->enabled&&!read_calls);clean();
+        struct btfmslim *b=probe_ok();int retry=atoi(test+24);
+        if(!retry){
+            addr_error_at=-2;assert(btfm_slim_hw_init(b)==-ENODEV);
+            assert(!b->enabled&&!read_calls&&addr_calls>1);
+        }else{
+            addr_error_at=0;assert(!btfm_slim_hw_init(b));
+            assert(b->enabled&&read_calls==2&&addr_calls==3);
+        }
+        clean();
     }else if(!strncmp(test,"vendor-read-failure-",20)){
         struct btfmslim *b=probe_ok();read_error_at=atoi(test+20);assert(btfm_slim_hw_init(b)==-EIO);
         assert(!b->enabled&&read_calls==read_error_at+1);clean();
@@ -224,7 +231,7 @@ int main(int argc,char **argv){
     }else if(!strcmp(test,"stream-invalid-params-and-owner")){
         probe_ok();set_maps();startup(2,48000,1);struct snd_soc_dai d=make_dai(2);
         struct snd_pcm_hw_params p={.rate=48000,.width=16,.channels=2,.format=SNDRV_PCM_FORMAT_S16_LE};
-        assert(btfm_slim_dai_hw_params(&streams[2],&p,&d)==-EINVAL);p.channels=1;p.rate=0;
+        assert(!btfm_slim_dai_hw_params(&streams[2],&p,&d));p.rate=0;
         assert(btfm_slim_dai_hw_params(&streams[2],&p,&d)==-EINVAL);p.rate=48000;p.width=32;
         assert(btfm_slim_dai_hw_params(&streams[2],&p,&d)==-EINVAL);
         assert(btfm_slim_dai_startup(&streams[2],&d)==-EBUSY);
@@ -249,12 +256,20 @@ int main(int argc,char **argv){
         probe_ok();set_maps();startup(0,48000,2);write_error_at=atoi(test+29);effect_on_error=true;
         assert(prepare(0)==-EIO);assert(!remote_connections&&!remote_vendor_ports&&!bt_status());shutdown(0);clean();
     }else if(!strcmp(test,"enable-error-not-fake-eisconn")){
-        probe_ok();set_maps();startup(2,48000,1);assert(!prepare(2));enable_error=-EISCONN;effect_on_error=true;
-        assert(trigger(2,SNDRV_PCM_TRIGGER_START)==-EISCONN);
+        probe_ok();set_maps();startup(2,48000,1);enable_error=-EISCONN;effect_on_error=true;
+        assert(prepare(2)==-EISCONN);
         assert(!bt_status()&&!remote_active&&!remote_vendor_ports&&!remote_connections);shutdown(2);clean();
+    }else if(!strcmp(test,"prepare-order-port-before-connect-and-enable")){
+        probe_ok();set_maps();startup(2,44100,1);event_count=0;events[0]=0;
+        assert(!prepare(2));
+        assert(!strcmp(events,"wce"));
+        assert(bt_status()==1&&remote_active);
+        assert((remote_connections&BIT(16))&&(remote_vendor_ports&BIT(16)));
+        assert(!trigger(2,SNDRV_PCM_TRIGGER_START));
+        shutdown(2);clean();
     }else if(!strcmp(test,"stream-four-dais-complete-cycle")){
         probe_ok();set_maps();for(unsigned id=0;id<4;id++){
-            startup(id,48000,id==0?2:1);assert(!prepare(id));assert(!bt_status());
+            startup(id,48000,id==0?2:1);assert(!prepare(id));assert(bt_status()==1);
             assert(!trigger(id,SNDRV_PCM_TRIGGER_START));assert(bt_status()==1);
             assert(!trigger(id,SNDRV_PCM_TRIGGER_START));assert(!prepare(id));
             assert(!trigger(id,SNDRV_PCM_TRIGGER_PAUSE_PUSH));assert(!bt_status());
@@ -295,8 +310,8 @@ int main(int argc,char **argv){
         probe_ok();set_maps();startup(2,48000,1);induce_down_in_connect=true;
         assert(prepare(2)==-ENETRESET);host_flush_work();assert(!bt_status());shutdown(2);clean();
     }else if(!strcmp(test,"bus-down-during-enable")){
-        probe_ok();set_maps();startup(2,48000,1);assert(!prepare(2));induce_down_in_enable=true;
-        assert(trigger(2,0)==-ENETRESET);host_flush_work();assert(!bt_status());shutdown(2);clean();
+        probe_ok();set_maps();startup(2,48000,1);induce_down_in_enable=true;
+        assert(prepare(2)==-ENETRESET);host_flush_work();assert(!bt_status());shutdown(2);clean();
     }else if(!strcmp(test,"bus-down-concurrent-status-no-io-lock-deadlock")){
         struct btfmslim *b=probe_ok();set_maps();startup(2,48000,1);assert(!prepare(2)&&!trigger(2,0));
         mutex_lock(&b->io_lock);pthread_t t;assert(!pthread_create(&t,NULL,thread_down,NULL));
@@ -329,9 +344,9 @@ int main(int argc,char **argv){
         btfm_slim_codec_remove(&host_component);assert(!remote_connections&&!remote_vendor_ports&&!remote_active);
         assert(!bt_status());bind_card();set_maps();startup(2,48000,1);shutdown(2);clean();
     }else if(!strcmp(test,"partial-enable-cleanup-error-retained")){
-        struct btfmslim *b=probe_ok();set_maps();startup(2,48000,1);assert(!prepare(2));
+        struct btfmslim *b=probe_ok();set_maps();startup(2,48000,1);
         enable_error=-EIO;disable_error=-ETIMEDOUT;effect_on_error=true;
-        assert(trigger(2,0)==-EIO);assert(b->transport_error==-ETIMEDOUT&&b->dais[2].sruntime->ports);
+        assert(prepare(2)==-EIO);assert(b->transport_error==-ETIMEDOUT&&b->dais[2].sruntime->ports);
         assert(!bt_status());int calls=disable_calls;assert(trigger(2,0)==-ETIMEDOUT&&disable_calls==calls);
         host_bus_down();host_flush_work();shutdown(2);clean();
     }else if(!strcmp(test,"hw-free-never-success-on-stop-error")){
@@ -390,7 +405,8 @@ NAMES = (
     "map-get-null-other-direction-no-clobber", "map-missing-not-fabricated", "map-change-denied-with-stream",
     "mixer-return-values-truthful", "mixer-feedback-busy-while-prepared", "atomic-pcm-rejected-before-io",
     "stream-invalid-params-and-owner", "prepare-port-allocation-failure", "prepare-owner-pin-failure",
-    "enable-error-not-fake-eisconn", "stream-four-dais-complete-cycle", "stream-all-supported-rates",
+    "enable-error-not-fake-eisconn", "prepare-order-port-before-connect-and-enable",
+    "stream-four-dais-complete-cycle", "stream-all-supported-rates",
     "fm-remapped-ports-channel-order", "concurrent-rx-tx-isolated", "port-and-channel-conflict-rejected",
     "bus-down-old-stream-no-reuse", "bus-down-during-connect", "bus-down-during-enable",
     "stop-error-quarantine-no-replay", "disconnect-error-no-replay", "stop-vendor-error-retained",

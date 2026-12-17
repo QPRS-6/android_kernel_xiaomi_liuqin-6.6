@@ -1039,9 +1039,8 @@ static void screen_state_check(struct work_struct *work)
 				       __func__);
 		}
 	} else if (retry_count_sec > 0) {
-		printk(KERN_ERR
-		       "%s:sec_panel is NULL Failed to register for panel events\n",
-		       __func__);
+		pr_debug("%s:sec_panel is NULL, skipping secondary panel events\n",
+			 __func__);
 		retry_count_sec--;
 		queue_delayed_work(screen_state_wq, &screen_state_dw, 5 * HZ);
 	}

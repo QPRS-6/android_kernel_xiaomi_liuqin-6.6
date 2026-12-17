@@ -18,7 +18,17 @@ set -euo pipefail
 KERNEL_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 cd "${KERNEL_DIR}"
 
-MODULES_DIR="${MODULES_DIR:-${KERNEL_DIR}/../android_kernel_xiaomi_sm8450-modules-6.6}"
+if [ -z "${MODULES_DIR:-}" ]; then
+	for candidate in \
+		"${KERNEL_DIR}/../android_kernel_xiaomi_liuqin-modules" \
+		"${KERNEL_DIR}/../android_kernel_xiaomi_sm8450-modules-6.6"; do
+		if [ -d "${candidate}/qcom/opensource" ]; then
+			MODULES_DIR="${candidate}"
+			break
+		fi
+	done
+fi
+MODULES_DIR="${MODULES_DIR:-${KERNEL_DIR}/../android_kernel_xiaomi_liuqin-modules}"
 OUT_DIR="${OUT_DIR:-${KERNEL_DIR}/out}"
 DIST_DIR="${DIST_DIR:-${KERNEL_DIR}/dist}"
 STOCK_DIR="${STOCK_DIR:-${KERNEL_DIR}/../incoming/liuqin}"
@@ -33,7 +43,15 @@ die() { printf '\033[1;31m!!!\033[0m %s\n' "$*" >&2; exit 1; }
 
 [ -d "${QCOM}" ] || die "modules tree not found: ${QCOM}"
 [ -f "${OUT_DIR}/.config" ] || die "kernel not configured, run ./build-liuqin.sh config"
-TOOLCHAIN_ROOT="${TOOLCHAIN_ROOT:-${KERNEL_DIR}/../toolchains}"
+if [ -z "${TOOLCHAIN_ROOT:-}" ]; then
+	if [ -x "${KERNEL_DIR}/../toolchains/clang-r510928/bin/clang" ]; then
+		TOOLCHAIN_ROOT="${KERNEL_DIR}/../toolchains"
+	elif [ -x "${KERNEL_DIR}/../../toolchains/clang-r510928/bin/clang" ]; then
+		TOOLCHAIN_ROOT="${KERNEL_DIR}/../../toolchains"
+	else
+		TOOLCHAIN_ROOT="${KERNEL_DIR}/../toolchains"
+	fi
+fi
 TOOLCHAIN_BIN="${LIUQIN_TOOLCHAIN:-${TOOLCHAIN_ROOT}/clang-r510928/bin}"
 export PATH="${TOOLCHAIN_BIN}:${TOOLCHAIN_ROOT}/local/bin:${PATH}"
 
@@ -259,7 +277,11 @@ all)
 	build_launch_boost
 	build_camera
 	build_eva
-	collect
+	if [ "${COLLECT:-1}" = 1 ]; then
+		collect
+	else
+		msg "skipping vendor_dlkm staging (COLLECT=0)"
+	fi
 	;;
 mmrm) build_mmrm ;;
 display) build_display ;;

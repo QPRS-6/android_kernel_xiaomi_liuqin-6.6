@@ -273,13 +273,13 @@ static int msm_hang_detect_probe(struct platform_device *pdev)
 
 	name = of_get_property(node, "label", NULL);
 	if (!name) {
-		pr_err("%s: Can't get label property\n", __func__);
-		return -EINVAL;
+		pr_debug("%s: Can't get label property\n", __func__);
+		return -ENODEV;
 	}
 
 	ret = of_property_read_u32(node, "cluster-id", &fw_cluster_id);
 	if (ret) {
-		pr_err("%s: Missing cluster-id.\n", __func__);
+		pr_debug("%s: Missing cluster-id.\n", __func__);
 	} else {
 
 		for_each_possible_cpu(cpu) {
@@ -301,9 +301,9 @@ static int msm_hang_detect_probe(struct platform_device *pdev)
 	num_chd_entry =
 		of_count_phandle_with_args(node, "qcom,chd-percpu-info", NULL);
 	if (num_chd_entry <= 0) {
-		pr_err("%s: Failed to get qcom,chd-percpu-info DT property\n",
+		pr_debug("%s: Failed to get qcom,chd-percpu-info DT property\n",
 				__func__);
-		return -EINVAL;
+		return -ENODEV;
 	}
 	num_chd_entry /= (MAX_CHD_PERCPU_INFO_ARGS + 1);
 

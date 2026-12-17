@@ -226,6 +226,10 @@ static void host_flush_work(void){
 }
 static unsigned sleep_calls;
 static void msleep(unsigned n){assert(n==200);sleep_calls++;}
+static unsigned long jiffies=1;
+#define msecs_to_jiffies(n) ((unsigned long)(n))
+#define time_before(a,b) ((long)((a)-(b))<0)
+static void usleep_range(unsigned int lo,unsigned int hi){assert(lo<=hi);jiffies++;}
 struct inode {int unused;};struct file {void *private_data;};
 struct file_operations {
     struct module *owner;int(*open)(struct inode *,struct file *);int(*release)(struct inode *,struct file *);
@@ -433,7 +437,7 @@ def source():
     ))
     addr_boundary = r'''
 static int slim_device_alloc_laddr(struct slim_device *s,bool present){
-    (void)present;if(addr_calls++==addr_error_at)return -ENODEV;
+    (void)present;int call=addr_calls++;if(addr_error_at==-2||call==addr_error_at)return -ENODEV;
     s->laddr=s->e_addr.dev_index?4:5;s->is_laddr_valid=true;
     slim_device_update_status(s,SLIM_DEVICE_STATUS_UP);return 0;
 }

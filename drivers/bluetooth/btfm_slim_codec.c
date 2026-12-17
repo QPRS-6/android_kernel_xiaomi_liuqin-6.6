@@ -277,8 +277,16 @@ static int btfm_slim_dai_prepare(struct snd_pcm_substream *substream,
 		ret = -ENODEV;
 	else if (btfmslim->dais[dai->id].owner != substream)
 		ret = -EINVAL;
-	else
+	else {
+		/* Stock 5.10 activated the SLIMbus stream during .prepare().
+		 * AGM's hardware-offload path only calls pcm_prepare() before
+		 * graph_start(); deferring activation to .trigger(START) leaves
+		 * the DSP transmitting on an inactive SLIMbus channel.
+		 */
 		ret = btfm_slim_prepare_ch(btfmslim, dai->id);
+		if (!ret)
+			ret = btfm_slim_enable_ch(btfmslim, dai->id);
+	}
 	mutex_unlock(&btfmslim->io_lock);
 	return ret;
 }

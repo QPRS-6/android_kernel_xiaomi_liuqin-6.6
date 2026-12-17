@@ -581,12 +581,11 @@ int btfm_slim_prepare_ch(struct btfmslim *btfmslim, unsigned int id)
 			ret = -ENETRESET;
 			goto failed;
 		}
-		/* Even a failed transaction may have reached the remote hardware. */
-		data->connected_ports |= bit;
-		ret = btfm_slim_port_xfer(btfmslim, port, true);
-		if (ret)
-			goto failed;
-		port->ch.state = SLIM_CH_STATE_ASSOCIATED;
+		/* Stock 5.10 enables the WCN3990 physical port before connecting
+		 * the SLIMbus port.  Programming CONNECT_SINK while the port is
+		 * still disabled leaves the offload data path silent even though
+		 * every transaction succeeds.
+		 */
 		data->vendor_ports |= bit;
 		ret = btfmslim->vendor_port_en(btfmslim, port->id, rxport, 1);
 		if (ret)
@@ -596,6 +595,12 @@ int btfm_slim_prepare_ch(struct btfmslim *btfmslim, unsigned int id)
 			ret = -ENETRESET;
 			goto failed;
 		}
+		/* Even a failed transaction may have reached the remote hardware. */
+		data->connected_ports |= bit;
+		ret = btfm_slim_port_xfer(btfmslim, port, true);
+		if (ret)
+			goto failed;
+		port->ch.state = SLIM_CH_STATE_ASSOCIATED;
 	}
 	return 0;
 

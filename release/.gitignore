@@ -6,3 +6,10 @@ reference-modules/
 vendor-rebuilt.cpio
 *.log
 __pycache__/
+stub_sla/sla.ko
+stub_sla/*.o
+stub_sla/*.mod
+stub_sla/*.mod.c
+stub_sla/Module.symvers
+stub_sla/modules.order
+stub_sla/.*.cmd

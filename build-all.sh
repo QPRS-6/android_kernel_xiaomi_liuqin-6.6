@@ -8,7 +8,17 @@
 set -euo pipefail
 
 KERNEL_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-MODULES_DIR="${MODULES_DIR:-${KERNEL_DIR}/../android_kernel_xiaomi_sm8450-modules-6.6}"
+if [ -z "${MODULES_DIR:-}" ]; then
+	for candidate in \
+		"${KERNEL_DIR}/../android_kernel_xiaomi_liuqin-modules" \
+		"${KERNEL_DIR}/../android_kernel_xiaomi_sm8450-modules-6.6"; do
+		if [ -d "${candidate}/qcom/opensource" ]; then
+			MODULES_DIR="${candidate}"
+			break
+		fi
+	done
+fi
+MODULES_DIR="${MODULES_DIR:-${KERNEL_DIR}/../android_kernel_xiaomi_liuqin-modules}"
 JOBS="${JOBS:-$(nproc)}"
 export JOBS
 

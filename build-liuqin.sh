@@ -40,7 +40,15 @@ DIST_DIR="${DIST_DIR:-${KERNEL_DIR}/dist}"
 # AOSP prebuilt clang matching build.config.constants (CLANG_VERSION=r510928).
 CLANG_VERSION="${CLANG_VERSION:-r510928}"
 CLANG_TAG="${CLANG_TAG:-android-15.0.0_r1}"
-TOOLCHAIN_ROOT="${TOOLCHAIN_ROOT:-${KERNEL_DIR}/../toolchains}"
+if [ -z "${TOOLCHAIN_ROOT:-}" ]; then
+	if [ -x "${KERNEL_DIR}/../toolchains/clang-${CLANG_VERSION}/bin/clang" ]; then
+		TOOLCHAIN_ROOT="${KERNEL_DIR}/../toolchains"
+	elif [ -x "${KERNEL_DIR}/../../toolchains/clang-${CLANG_VERSION}/bin/clang" ]; then
+		TOOLCHAIN_ROOT="${KERNEL_DIR}/../../toolchains"
+	else
+		TOOLCHAIN_ROOT="${KERNEL_DIR}/../toolchains"
+	fi
+fi
 CLANG_DIR="${CLANG_DIR:-${TOOLCHAIN_ROOT}/clang-${CLANG_VERSION}}"
 CLANG_URL="${CLANG_URL:-https://android.googlesource.com/platform/prebuilts/clang/host/linux-x86/+archive/refs/tags/${CLANG_TAG}/clang-${CLANG_VERSION}.tar.gz}"
 # Locally built host helpers (bc, ...) so the build does not depend on the host

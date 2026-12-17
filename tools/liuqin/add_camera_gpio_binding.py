@@ -70,14 +70,15 @@ def verify_only_binding_changed(before, after, merged=False):
         validate_merged_camera(new, expected)
 
 
-def add_single_camera_gpio_binding(platform, overlay):
+def add_single_camera_gpio_binding(platform, overlay=None):
     old, _ = tree_snapshot(platform)
     if PROPERTY in old.get(RESOURCE, {}):
         raise ValueError("camera binding already present; do not replay or override")
     binding = shared_binding(old)
-    original_merged = apply_overlay(platform, overlay)
-    merged, _ = tree_snapshot(original_merged)
-    validate_merged_camera(merged, shared_binding(merged))
+    if overlay is not None:
+        original_merged = apply_overlay(platform, overlay)
+        merged, _ = tree_snapshot(original_merged)
+        validate_merged_camera(merged, shared_binding(merged))
     dt = libfdt.Fdt(platform)
     dt.resize(dt.totalsize() + 1024)
     resource = dt.path_offset(RESOURCE, quiet=(libfdt.NOTFOUND,))
@@ -87,7 +88,8 @@ def add_single_camera_gpio_binding(platform, overlay):
     dt.pack()
     result = bytes(dt.as_bytearray())
     verify_only_binding_changed(platform, result)
-    verify_only_binding_changed(original_merged, apply_overlay(result, overlay), merged=True)
+    if overlay is not None:
+        verify_only_binding_changed(original_merged, apply_overlay(result, overlay), merged=True)
     return result
 
 

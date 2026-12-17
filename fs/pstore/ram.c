@@ -653,9 +653,9 @@ static int ramoops_parse_dt(struct platform_device *pdev,
 
 	res = platform_get_resource(pdev, IORESOURCE_MEM, 0);
 	if (!res) {
-		dev_err(&pdev->dev,
+		dev_dbg(&pdev->dev,
 			"failed to locate DT /reserved-memory resource\n");
-		return -EINVAL;
+		return -ENODEV;
 	}
 
 	pdata->mem_size = resource_size(res);

@@ -17,7 +17,7 @@ inputs = Path(os.environ.get("LIUQIN_RELEASE_INPUTS", work / "inputs"))
 dist = Path(os.environ.get("LIUQIN_IMAGE_DIST", work / "out"))
 external = Path(os.environ.get("LIUQIN_EXTERNAL_MODULES",
                               root / "android_kernel_xiaomi_liuqin-modules"))
-out = kernel / "out"
+out = Path(os.environ.get("OUT_DIR", kernel / "out"))
 toolchain = Path(os.environ.get("LIUQIN_TOOLCHAIN",
                                 root / "toolchains" / "clang-r510928" / "bin"))
 reference_cpio = Path(os.environ.get("LIUQIN_REFERENCE_CPIO",
@@ -121,11 +121,10 @@ def make_payloads():
     return inventory, stage
 
 
-# Prebuilt WLAN/BT modules cached in the reference ramdisk; their source tree is
-# not part of this checkout, so they are validated only against themselves.
-PREBUILT_MODULES = {
-    "bt_fm_slim.ko",
-}
+# Prebuilt modules cached in the reference ramdisk whose source tree is not
+# part of this checkout would be listed here and validated only against
+# themselves. All modules shipped now have in-tree or external sources.
+PREBUILT_MODULES = set()
 
 
 def validate_symbols(inventory):
@@ -180,6 +179,7 @@ def build_preserve(payloads):
                 "vendor-lower/etc/audio/sku_cape_qssi/audio_policy_configuration.xml",
                 CONFIG_LABEL,
             ),
+            "sla.ko": ("vendor-lower/lib/modules/sla.ko", VENDOR_LABEL),
         }.get(src.name, (src.name, VENDOR_LABEL))
         files.append(File("/" + PREFIX + "/" + src.name, dest,
                           src.read_bytes(), label))

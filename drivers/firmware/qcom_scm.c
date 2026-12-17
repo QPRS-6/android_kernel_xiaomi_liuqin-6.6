@@ -2536,7 +2536,7 @@ static int qcom_scm_query_wq_queue_info(struct qcom_scm *scm)
 	scm->waitq.wq_feature = QCOM_SCM_SINGLE_SMC_ALLOW;
 	ret = qcom_scm_call_atomic(__scm->dev, &desc, &res);
 	if (ret) {
-		pr_err("%s: Failed to get wq queue info: %d\n", __func__, ret);
+		pr_debug("%s: Failed to get wq queue info: %d\n", __func__, ret);
 		return ret;
 	}
 

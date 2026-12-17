@@ -1196,6 +1196,6 @@ void unpriv_ebpf_notify(int new_state)
 		return;
 
 	if (!new_state)
-		pr_err("WARNING: %s", EBPF_WARN);
+		pr_debug("%s", EBPF_WARN);
 }
 #endif

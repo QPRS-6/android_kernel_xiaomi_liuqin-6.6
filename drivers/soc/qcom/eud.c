@@ -707,6 +707,8 @@ static int msm_eud_probe(struct platform_device *pdev)
 		return PTR_ERR(chip->eud_reg_base);
 
 	chip->eud_irq = platform_get_irq_byname(pdev, "eud_irq");
+	if (chip->eud_irq < 0)
+		return chip->eud_irq;
 
 	chip->secure_eud_en = of_property_read_bool(pdev->dev.of_node,
 			      "qcom,secure-eud-en");

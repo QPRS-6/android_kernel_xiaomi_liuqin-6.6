@@ -153,14 +153,14 @@ if [ -f "${DIST_DIR}/vendor_ramdisk.lz4" ]; then
 		rm -f "${WORK_DIR}/dtb.self.img"
 		cat "${PLATFORM_DTB}" > "${WORK_DIR}/dtb.self.img"
 		VB_DTB="${WORK_DIR}/dtb.self.img"
-		VB_OUT="${DIST_DIR}/vendor_boot.selfdt.img"
+		VB_OUT="${VENDOR_BOOT_OUT:-${DIST_DIR}/vendor_boot.selfdt.img}"
 	elif [ "${SELF_DT:-0}" = 1 ]; then
 		msg "dtb section: our own devicetree (capep + cape + cape-family, plain concat)"
 		rm -f "${WORK_DIR}/dtb.self.img"
 		cat "${DIST_DIR}/capep.dtb" "${DIST_DIR}/cape.dtb" \
 			"${DIST_DIR}/cape-family.dtb" > "${WORK_DIR}/dtb.self.img"
 		VB_DTB="${WORK_DIR}/dtb.self.img"
-		VB_OUT="${DIST_DIR}/vendor_boot.selfdt.img"
+		VB_OUT="${VENDOR_BOOT_OUT:-${DIST_DIR}/vendor_boot.selfdt.img}"
 	else
 		msg "dtb section: stock (${STOCK_DIR}/vendor_boot.img)"
 		VB_DTB="${WORK_DIR}/vendor_boot/dtb"
@@ -184,6 +184,7 @@ if [ -f "${DIST_DIR}/vendor_ramdisk.lz4" ]; then
 		-e 's/(^| )video=vfb[^ ]*//g' \
 		-e 's/(^| )androidboot\.selinux=permissive//g' \
 		-e 's/(^| )enforcing=0//g' \
+		-e 's/(^| )cnss2\.disable_nv_mac=1//g' \
 		-e 's/  +/ /g' -e 's/^ //' -e 's/ $//')
 	grep -v '^androidboot\.selinux=permissive$' "${VB_BOOTCONFIG}" \
 		> "${WORK_DIR}/vendor_boot/bootconfig.enforcing" || true

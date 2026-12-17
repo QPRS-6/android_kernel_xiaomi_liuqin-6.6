@@ -629,7 +629,7 @@ static int qcom_cpuss_read_lpm_and_residency_cfg_informaion(struct qcom_target_i
 		addr = t_info->per_cpu_lpm_cfg[j];
 		ret = qcom_scm_io_readl(addr, &val);
 		if (ret)
-			return -EINVAL;
+			return ret == -EPROBE_DEFER ? ret : -ENODEV;
 
 		ret = qcom_cpuss_sleep_stats_create_cpu_debugfs(t_info, i, val);
 		if (ret)
@@ -639,7 +639,7 @@ static int qcom_cpuss_read_lpm_and_residency_cfg_informaion(struct qcom_target_i
 		addr += (t_info->offsets[APSS_CPU_LPM_RESIDENCY_CNTR_CFG_n] + OFFSET_4BYTES * i);
 		ret = qcom_scm_io_readl(addr, &val);
 		if (ret)
-			return -EINVAL;
+			return ret == -EPROBE_DEFER ? ret : -ENODEV;
 
 		ret = qcom_cpuss_sleep_stats_create_cpu_residency_debugfs(t_info, i, val);
 		if (ret)
@@ -650,7 +650,7 @@ static int qcom_cpuss_read_lpm_and_residency_cfg_informaion(struct qcom_target_i
 	addr = t_info->l3_seq_lpm_cfg;
 	ret = qcom_scm_io_readl(addr, &val);
 	if (ret)
-		return -EINVAL;
+		return ret == -EPROBE_DEFER ? ret : -ENODEV;
 
 	ret = qcom_cpuss_sleep_stats_create_cluster_debugfs(t_info, val);
 	if (ret)
@@ -660,7 +660,7 @@ static int qcom_cpuss_read_lpm_and_residency_cfg_informaion(struct qcom_target_i
 	addr = t_info->apss_seq_mem_base + t_info->offsets[APSS_CL_LPM_RESIDENCY_CNTR_CFG];
 	ret = qcom_scm_io_readl(addr, &val);
 	if (ret)
-		return -EINVAL;
+		return ret == -EPROBE_DEFER ? ret : -ENODEV;
 
 	ret = qcom_cpuss_sleep_stats_create_cl_residency_debugfs(t_info, val);
 
