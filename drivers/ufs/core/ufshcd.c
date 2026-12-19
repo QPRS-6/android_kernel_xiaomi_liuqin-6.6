@@ -55,8 +55,16 @@ EXPORT_TRACEPOINT_SYMBOL_GPL(ufshcd_command);
 
 /* UIC command timeout, unit: ms */
 enum {
-	UIC_CMD_TIMEOUT_DEFAULT	= 500,
-	UIC_CMD_TIMEOUT_MAX	= 5000,
+	UIC_CMD_TIMEOUT_MIN	= 500,
+	/*
+	 * Match the vendor 5.10 UFS driver: ufshcd_uic_pwr_ctrl() waits
+	 * 3750 jiffies at HZ=250 (15 seconds).  DME_HIBERNATE_ENTER can
+	 * complete just after 500 ms on liuqin's Samsung UFS; the upstream
+	 * 500 ms default makes the driver treat a completed command as a
+	 * timeout and enter a reset/retry loop.
+	 */
+	UIC_CMD_TIMEOUT_DEFAULT	= 15000,
+	UIC_CMD_TIMEOUT_MAX	= 15000,
 };
 /* NOP OUT retries waiting for NOP IN response */
 #define NOP_OUT_RETRIES    10
@@ -126,7 +134,7 @@ static unsigned int uic_cmd_timeout = UIC_CMD_TIMEOUT_DEFAULT;
 
 static int uic_cmd_timeout_set(const char *val, const struct kernel_param *kp)
 {
-	return param_set_uint_minmax(val, kp, UIC_CMD_TIMEOUT_DEFAULT,
+	return param_set_uint_minmax(val, kp, UIC_CMD_TIMEOUT_MIN,
 				     UIC_CMD_TIMEOUT_MAX);
 }
 
@@ -137,7 +145,7 @@ static const struct kernel_param_ops uic_cmd_timeout_ops = {
 
 module_param_cb(uic_cmd_timeout, &uic_cmd_timeout_ops, &uic_cmd_timeout, 0644);
 MODULE_PARM_DESC(uic_cmd_timeout,
-		 "UFS UIC command timeout in milliseconds. Defaults to 500ms. Supported values range from 500ms to 5 seconds inclusively");
+		 "UFS UIC command timeout in milliseconds. Defaults to 15000ms (vendor 5.10 value). Supported values range from 500ms to 15 seconds inclusively");
 
 static unsigned int dev_cmd_timeout = QUERY_REQ_TIMEOUT_DEFAULT;
 
