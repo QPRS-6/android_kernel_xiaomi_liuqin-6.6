@@ -1,0 +1,105 @@
+name: 构建 Kernel-6.6 for Xiaomi Pad 6 Pro (liuqin)
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build:
+    name: 构建内核
+    runs-on: ubuntu-latest
+
+    steps:
+      # 1. 检出内核仓库
+      - name: 检出内核仓库
+        uses: actions/checkout@v4
+        with:
+          repository: QPRS-6/android_kernel_xiaomi_liuqin-6.6
+          ref: liuqin-6.6
+          path: android_kernel_xiaomi_liuqin-6.6
+
+      # 2. 安装系统依赖
+      - name: 安装系统依赖
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            build-essential git python3 bc bison flex ccache \
+            gzip xz-utils zstd lz4 cpio libssl-dev libelf-dev \
+            device-tree-compiler dwarves kmod curl tar rsync perl
+          for t in make git python3 bc bison flex lz4 cpio openssl pahole depmod dtc; do
+            printf '%-10s ' "$t"; command -v "$t" || echo "MISSING"
+          done
+
+      # 3. 安装 payload-dumper-rust
+      - name: 安装 payload-dumper-rust
+        run: |
+          bash <(curl -sSL "https://raw.githubusercontent.com/rhythmcache/payload-dumper-rust/main/scripts/install.sh")
+          echo "$HOME/.extra/bin" >> $GITHUB_PATH   # 关键：让后续步骤能找到 payload_dumper
+
+      # 4. 在线提取 Stock 镜像
+      - name: 在线提取 Stock 镜像
+        run: |
+          OTA_URL="https://bkt-sgp-miui-ota-update-alisgp.oss-ap-southeast-1.aliyuncs.com/OS3.0.7.0.VMYCNXM/liuqin-ota_full-OS3.0.7.0.VMYCNXM-user-15.0-7f569a5149.zip"
+          OUT_DIR="android_kernel_xiaomi_liuqin-6.6/incoming/liuqin"
+          mkdir -p "$OUT_DIR"
+
+          # 只提取打包所需的三个分区，工具会按需下载，不会拉取整个 OTA 包
+          payload_dumper "$OTA_URL" -i boot,vendor_boot,dtbo -o "$OUT_DIR"
+
+          # 验证镜像是否成功落地
+          ls -la "$OUT_DIR"
+          for img in boot.img vendor_boot.img dtbo.img; do
+            if [ ! -f "$OUT_DIR/$img" ]; then
+              echo "❌ 提取失败: $img"
+              exit 1
+            fi
+          done
+          echo "✅ 三个 Stock 镜像提取成功"
+
+      # 5. 安装 AOSP Clang r510928
+      - name: 安装 AOSP Clang r510928
+        run: |
+          cd android_kernel_xiaomi_liuqin-6.6
+          mkdir -p ../toolchains
+          curl -L --fail -o /tmp/clang-r510928.tar.gz \
+            'https://android.googlesource.com/platform/prebuilts/clang/host/linux-x86/+archive/refs/tags/android-15.0.0_r1/clang-r510928.tar.gz'
+          mkdir -p ../toolchains/clang-r510928
+          tar -C ../toolchains/clang-r510928 -xf /tmp/clang-r510928.tar.gz
+          ../toolchains/clang-r510928/bin/clang --version
+
+      # 6. 克隆 vendor 模块仓库
+      - name: 克隆 vendor 模块仓库
+        run: |
+          git clone -b liuqin-24.0 \
+            https://github.com/QPRS-6/android_kernel_xiaomi_liuqin-modules.git \
+            android_kernel_xiaomi_sm8450-modules-6.6
+
+      # 7. 设置构建环境变量
+      - name: 设置构建环境变量
+        run: |
+          cd android_kernel_xiaomi_liuqin-6.6
+          echo "CONFIG_SEED=$PWD/arch/arm64/configs/liuqin_clean3_defconfig" >> $GITHUB_ENV
+          echo "OUT_DIR=$PWD/out" >> $GITHUB_ENV
+          echo "DIST_DIR=$PWD/dist" >> $GITHUB_ENV
+          echo "JOBS=$(nproc)" >> $GITHUB_ENV
+          echo "MODULES_DIR=$PWD/../android_kernel_xiaomi_sm8450-modules-6.6" >> $GITHUB_ENV
+          echo "STOCK_DIR=$PWD/incoming/liuqin" >> $GITHUB_ENV
+          echo "KBUILD_BUILD_VERSION=176" >> $GITHUB_ENV
+
+      # 8. 构建发布候选（release pipeline）
+      # Do not use build-vendor.sh + pack-liuqin.sh directly here: the release
+      # pipeline drops camera.ko from first-stage modules, builds the handoff
+      # ramdisk, patches the stock DTBO PMR735B node, reproduces the stock
+      # OS3.0.7.0 platform DTB (camera GPIO + EVA ICC), and stages stock vbmeta.
+      - name: 构建发布候选
+        run: |
+          cd android_kernel_xiaomi_liuqin-6.6
+          ./release/build-release.sh --clean
+
+      # 11. 上传构建产物
+      - name: 上传构建产物
+        uses: actions/upload-artifact@v4
+        with:
+          name: liuqin-kernel-dist
+          path: android_kernel_xiaomi_liuqin-6.6/dist/
+          if-no-files-found: error
+          retention-days: 7
