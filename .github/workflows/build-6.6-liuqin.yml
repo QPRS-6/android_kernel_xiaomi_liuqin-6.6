@@ -22,12 +22,13 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y \
-            build-essential git python3 bc bison flex ccache \
+            build-essential git python3 python3-libfdt bc bison flex ccache \
             gzip xz-utils zstd lz4 cpio libssl-dev libelf-dev \
             device-tree-compiler dwarves kmod curl tar rsync perl
           for t in make git python3 bc bison flex lz4 cpio openssl pahole depmod dtc; do
             printf '%-10s ' "$t"; command -v "$t" || echo "MISSING"
           done
+          python3 -c 'import libfdt; print("python3-libfdt OK")'
 
       # 3. 安装 payload-dumper-rust
       - name: 安装 payload-dumper-rust
